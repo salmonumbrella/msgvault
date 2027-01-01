@@ -626,9 +626,12 @@ values and provenance.
 ## Ask about people
 
 On unreleased `main`, you can ask a plain question about the people you have
-saved, such as "Who do I know in Lisbon?" There is no Ask page or command yet,
-so you send the question to the API. First set `MSGVAULT_API_KEY` in your shell
-to your server's API key:
+saved, such as "Who do I know in Lisbon?" In the Web UI, open
+[**Ask**](../web-ui.md#ask) in the sidebar, type the question, and press `Enter`.
+The words that matched are marked, and selecting a person opens their page.
+
+There is no Ask command yet. Scripts can send the question to the API. First set
+`MSGVAULT_API_KEY` in your shell to your server's API key:
 
 ```bash
 curl http://localhost:8080/api/v1/people/ask \
@@ -741,7 +744,8 @@ Ask does not read "not" as an exclusion. "Who is not in Lisbon?" lists people in
 
 An answer holds up to 30 people, and `total` counts everyone who matched. When
 more than 30 match, `narrow` can suggest up to six narrower questions, each with
-the number of people it finds.
+the number of people it finds. The Ask page shows them as buttons beside
+**Narrow**.
 
 ### How places match
 

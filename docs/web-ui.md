@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -20,6 +20,7 @@ deletions, or people edits you make in one place show up in the others.
 | Where is that message, conversation, or meeting? | Messages |
 | What happened on a day, or lately with one person? | Timeline |
 | Who have I been in contact with? | People |
+| Who do I know in a city, at a company, or with an interest? | Ask |
 | Where is an attachment, image, or video? | Files |
 | What do I know about this person? | People → Details |
 | Which identity matches or profile facts need my decision? | People: Possible duplicates or Facts |
@@ -28,8 +29,8 @@ deletions, or people edits you make in one place show up in the others.
 | What is staged for deletion? | Staged deletions |
 | How do I change the daemon's configuration? | Settings |
 
-The sidebar gives you **Messages**, **Timeline**, **People**, **Files**, and **Sources**,
-with saved views nested under **Messages** or **Files**. At the bottom of the
+The sidebar gives you **Messages**, **Timeline**, **People**, **Ask**, **Files**, and
+**Sources**, with saved views nested under **Messages** or **Files**. At the bottom of the
 sidebar, you have **Settings**, **Help**, and a status dot. **Staged
 deletions** appears in the sidebar whenever a listed batch is pending, running,
 or failed. When that entry is hidden, you can still reach its history with **Go
@@ -47,8 +48,9 @@ pixels wide. You can also change the theme and density under **Appearance** in
 web address. By default, the port changes if the daemon's saved port is missing or
 unavailable when it starts. To keep the same port, set a fixed `server.api_port`.
 
-Global search works from every workspace. Press `/` outside a text field to
-focus the search box. In Messages and Files, results update as you type, and
+Global search works from every workspace except **Ask**, which has its own
+question box. Press `/` outside a text field to focus the search box, or the
+question box on Ask. In Messages and Files, results update as you type, and
 pressing `Enter` moves focus into the results. In any other workspace, `Enter`
 opens Messages with your query and search mode.
 
@@ -623,6 +625,33 @@ fact rather than an inferred organization identity. Selecting any group in
 Messages opens its inspector with the item count, date range, activity, and the
 people who appear with it most. Person and domain inspectors also show related
 files and meeting activity when meetings exist.
+
+## Ask
+
+On unreleased `main`, **Ask** finds saved people from a plain question, such as
+"Who do I know in Lisbon?" Type three or more letters and press `Enter` or
+select **Ask**.
+
+- Labels above the results show what Ask recognized, such as a place or
+  category.
+- Each person shows up to three details that matched, with the matching words
+  marked. **Approximate** means the name is spelled slightly differently from
+  your question.
+- Select a person to open their page. Going back returns to the answer.
+- When more people match than the page shows, **Narrow** can offer more specific
+  questions. Select one to ask it.
+
+A place, organization, or category limits the list, and other words only change
+its order: "dentist in Lisbon" lists everyone in Lisbon, dentists first. See
+[Ask about people](usage/people.md#ask-about-people) for what you can ask and
+which details it reads.
+
+The question is part of the page's address, so a reload, bookmark, or link asks
+it again. It also stays in your browser history.
+
+If a search in **People** ends in **No matches**, select **Ask about "…"** to ask
+the same words. The button needs three or more letters and does not appear for
+**Domains**.
 
 ## Saved views
 
