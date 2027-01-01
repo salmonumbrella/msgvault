@@ -14,22 +14,51 @@ var completionCmd = &cobra.Command{
 To load completions:
 
 Bash:
-  $ source <(msgvault completion bash)
-  # To load completions for each session, execute once:
-  # Linux:
-  $ msgvault completion bash > /etc/bash_completion.d/msgvault
-  # macOS:
-  $ msgvault completion bash > $(brew --prefix)/etc/bash_completion.d/msgvault
+  Completion needs the bash-completion package, loaded before the msgvault
+  script. Without it, pressing Tab prints an error.
+
+  Install bash-completion with your package manager on Linux, or with Homebrew on
+  macOS (for the built-in Bash 3.2; if you use Homebrew's Bash, install
+  bash-completion@2 instead):
+
+    brew install bash-completion
+
+  Save the script in your home directory:
+
+    msgvault completion bash > ~/.msgvault-completion.bash
+
+  On macOS, add these lines to the end of ~/.bash_profile. If you don't have that
+  file, use ~/.bash_login if it exists, or else ~/.profile if that exists.
+  Creating ~/.bash_profile would stop Bash from reading them.
+
+    . "$(brew --prefix)/etc/profile.d/bash_completion.sh"
+    . ~/.msgvault-completion.bash
+
+  On Linux, add these lines to the end of ~/.bashrc:
+
+    . /etc/profile.d/bash_completion.sh
+    . ~/.msgvault-completion.bash
+
+  Then open a new terminal. On macOS, if Bash isn't your default shell, start it
+  with bash -l so it reads these lines.
 
 Zsh:
-  # If shell completion is not already enabled in your environment,
-  # enable it by executing the following once:
-  $ echo "autoload -U compinit; compinit" >> ~/.zshrc
-  # To load completions for each session, execute once:
-  $ msgvault completion zsh > "${fpath[1]}/_msgvault"
+  Save the script in your home directory:
+
+    mkdir -p ~/.zfunc
+    msgvault completion zsh > ~/.zfunc/_msgvault
+
+  Add these lines to ~/.zshrc. If it already runs compinit or loads Oh My Zsh,
+  add only the fpath line, above that:
+
+    fpath=(~/.zfunc $fpath)
+    autoload -U compinit; compinit
+
+  Then open a new terminal.
 
 Fish:
-  $ msgvault completion fish > ~/.config/fish/completions/msgvault.fish
+    mkdir -p ~/.config/fish/completions
+    msgvault completion fish > ~/.config/fish/completions/msgvault.fish
 
 PowerShell:
   PS> msgvault completion powershell | Out-String | Invoke-Expression
