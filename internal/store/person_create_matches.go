@@ -354,18 +354,18 @@ func (s *Store) matchSavedContactsTx(ctx context.Context, tx *loggedTx, apply bo
 		if len(bound) != 0 {
 			continue
 		}
-		owner, err := s.savedContactOwner(ctx, tx, members, &formatted)
-		if err != nil {
-			return false, err
-		}
-		if owner == 0 {
-			continue
-		}
 		held, err := importPairOutsideTx(ctx, tx, members)
 		if err != nil {
 			return false, err
 		}
 		if held {
+			continue
+		}
+		owner, err := s.savedContactOwner(ctx, tx, members, &formatted)
+		if err != nil {
+			return false, err
+		}
+		if owner == 0 {
 			continue
 		}
 		if !apply {

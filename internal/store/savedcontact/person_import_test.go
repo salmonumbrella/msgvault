@@ -1,9 +1,11 @@
 package savedcontact_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/contactfile"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/sqltrace"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
@@ -404,6 +407,19 @@ func TestPersonImportUnsavedSenders(t *testing.T) {
 				require.Len(t, people, 1)
 				return people[0].ParticipantIDs
 			}
+			t.Run("held sender queries", func(t *testing.T) {
+				var logs bytes.Buffer
+				previous := slog.Default()
+				sqltrace.Configure(sqltrace.Options{FullTrace: true})
+				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				defer func() {
+					slog.SetDefault(previous)
+					sqltrace.Configure(sqltrace.Options{})
+				}()
+				st.AttachSavedContacts(ctx)
+				require.Positive(t, strings.Count(logs.String(), "stmt="))
+				assert.Zero(t, strings.Count(logs.String(), "SELECT kind, value, CAST(NULL AS TEXT)"))
+			})
 			assert.Empty(t, members())
 			pairs, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
 			require.NoError(t, err)
