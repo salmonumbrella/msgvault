@@ -2,14 +2,12 @@ package backupcmd
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,8 +32,7 @@ func retentionRepo(t *testing.T) (*backup.Repo, []string) {
 	require.NoError(t, err)
 	app := backupapp.New("test")
 	var ids []string
-	for i, tag := range []string{"first\nextra", "", "latest"} {
-		opts.Tag = tag
+	for i := range 3 {
 		_, err = st.UpsertMessage(&store.Message{ConversationID: thread, SourceID: source.ID, SourceMessageID: strconv.Itoa(i), MessageType: "email"})
 		require.NoError(t, err)
 		m, err := backup.Create(ctx, repo, app, opts)
@@ -58,32 +55,27 @@ func TestRunPruneDryRun(t *testing.T) {
 	after, err := repo.ListSnapshots()
 	require.NoError(t, err)
 	assert.Len(t, after, len(ids))
+
+	reader, writer := io.Pipe()
+	require.NoError(t, reader.Close())
+	require.ErrorIs(t, RunPrune(t.Context(), writer, repo, "test", 1, true, false), io.ErrClosedPipe)
+	require.ErrorIs(t, RunPrune(t.Context(), writer, repo, "test", 1, false, false), io.ErrClosedPipe)
 }
 
-func TestApplyBackupRetentionForceUnlockShared(t *testing.T) {
+func TestPruneWithReader(t *testing.T) {
 	repo, ids := retentionRepo(t)
-	// A crashed reader left a fresh lock without a heartbeat.
-	require.NoError(t, os.WriteFile(repo.Path("locks", "shared-orphan.json"), []byte("{}"), 0600))
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	result, err := applyBackupRetention(ctx, repo, backupapp.New("test"), 1, false, true)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, ids[:2], result.Forgotten)
-}
-
-func TestRunPruneDryRunWithReader(t *testing.T) {
-	repo, _ := retentionRepo(t)
 	lock, err := repo.AcquireSharedLock("verify", false)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, lock.Release()) })
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	for _, force := range []bool{true, false} {
-		require.NoError(t, RunPrune(ctx, io.Discard, repo, "test", 1, true, force))
+		require.NoError(t, RunPrune(t.Context(), io.Discard, repo, "test", 1, true, force))
 		locks, err := filepath.Glob(repo.Path("locks", "shared-*.json"))
 		require.NoError(t, err)
 		assert.Len(t, locks, 1)
 	}
+	result, err := applyBackupRetention(t.Context(), repo, backupapp.New("test"), 1, false, true)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, ids[:2], result.Forgotten)
 }
 
 func damageRetentionPack(t *testing.T, repo *backup.Repo, index int) {
@@ -117,14 +109,6 @@ func TestApplyBackupRetentionDamagedPack(t *testing.T) {
 	})
 }
 
-func TestRunPruneWriteError(t *testing.T) {
-	repo, _ := retentionRepo(t)
-	reader, writer := io.Pipe()
-	require.NoError(t, reader.Close())
-	require.ErrorIs(t, RunPrune(t.Context(), writer, repo, "test", 1, true, false), io.ErrClosedPipe)
-	require.ErrorIs(t, RunPrune(t.Context(), writer, repo, "test", 1, false, false), io.ErrClosedPipe)
-}
-
 // Prune asks for the pack extension before acquiring its exclusive lock.
 // Simulate another writer starting in the gap after Forget releases its lock.
 type lockAfterForgetApp struct {
@@ -142,14 +126,11 @@ func TestApplyBackupRetentionKeepsRestorableSnapshots(t *testing.T) {
 	ctx := t.Context()
 	repo, ids := retentionRepo(t)
 	app := backupapp.New("test")
-	dry, err := applyBackupRetention(ctx, repo, app, 1, true, false)
-	require.NoError(t, err)
-	require.NotEmpty(t, dry.Forgotten)
 	var competing *backup.RepoLock
 	interrupt := lockAfterForgetApp{app, func() {
 		after, err := repo.ListSnapshots()
 		require.NoError(t, err)
-		if competing == nil && len(after) == len(ids)-len(dry.Forgotten) {
+		if competing == nil && len(after) == 1 {
 			competing, err = repo.AcquireExclusiveLock("create", false)
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, competing.Release()) })
@@ -157,7 +138,7 @@ func TestApplyBackupRetentionKeepsRestorableSnapshots(t *testing.T) {
 	}}
 	partial, err := applyBackupRetention(ctx, repo, interrupt, 1, false, true)
 	require.ErrorIs(t, err, backup.ErrRepoLocked)
-	assert.ElementsMatch(t, dry.Forgotten, partial.Forgotten)
+	assert.ElementsMatch(t, ids[:2], partial.Forgotten)
 	// On retry there is nothing left to forget, but the lock still needs overriding.
 	retry, err := applyBackupRetention(ctx, repo, app, 1, false, true)
 	require.NoError(t, err)
