@@ -84,15 +84,22 @@ func doSharedSettingsRequest(
 	return resp
 }
 
-func TestPeopleInferenceSharedProvider(t *testing.T) {
+func newInferenceTestProvider(t *testing.T, authorization string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
 	var calls atomic.Int32
 	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		assert.Equal(t, authorization, r.Header.Get("Authorization"))
 		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
 		_, err := io.WriteString(w, `{"model":"model","choices":[{"message":{"content":"{\"claims\":[]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":3}}`)
 		assert.NoError(t, err)
 	}))
 	t.Cleanup(providerServer.Close)
+	return providerServer, &calls
+}
+
+func TestPeopleInferenceSharedProvider(t *testing.T) {
+	providerServer, calls := newInferenceTestProvider(t, "")
 	initial := "[people.sweep.shared]\nlabel = 'Local app'\nendpoint = '" + providerServer.URL + "/v1'\nmodel = 'model'\n"
 	srv, st, path := newSharedSettingsServer(t, initial)
 	read := doSharedSettingsRequest(t, srv, http.MethodGet, sharedPeopleInferenceSettingsPath, nil, "")
@@ -136,6 +143,7 @@ func TestPeopleInferenceSharedProvider(t *testing.T) {
 	require.NoError(t, json.Unmarshal(read.Body.Bytes(), &body))
 	assert.Equal(t, "New app", body.SharedLabel)
 	assert.Equal(t, "Local app", body.Profiles[0].SupplierLabel)
+	assert.True(t, body.Profiles[0].SharedOfferWithdrawn)
 
 	withdrawn := strings.Replace(relabeled, "\nlabel = 'New app'", "\nlabel = ''", 1)
 	require.NoError(t, os.WriteFile(path, []byte(withdrawn), 0o600))
@@ -225,14 +233,7 @@ func TestPeopleInferenceSharedProviderConsentAfterChange(t *testing.T) {
 func checkedSharedEnvironmentProvider(t *testing.T) sharedEnvFixture {
 	t.Helper()
 	t.Setenv("MSGVAULT_SHARED_TEST_KEY", "synthetic-token")
-	var calls atomic.Int32
-	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		assert.Equal(t, "Bearer synthetic-token", r.Header.Get("Authorization"))
-		_, err := io.WriteString(w, `{"model":"model","choices":[{"message":{"content":"{\"claims\":[]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":3}}`)
-		assert.NoError(t, err)
-	}))
-	t.Cleanup(providerServer.Close)
+	providerServer, calls := newInferenceTestProvider(t, "Bearer synthetic-token")
 	initial := "[people.sweep.shared]\nlabel = 'Local app'\nendpoint = '" + providerServer.URL + "/v1'\nmodel = 'model'\nkey_env = 'MSGVAULT_SHARED_TEST_KEY'\n"
 	srv, st, path := newSharedSettingsServer(t, initial)
 	read := doSharedSettingsRequest(t, srv, http.MethodGet, sharedPeopleInferenceSettingsPath, nil, "")
@@ -246,7 +247,7 @@ func checkedSharedEnvironmentProvider(t *testing.T) sharedEnvFixture {
 	assert.True(t, checked.OK)
 	assert.EqualValues(t, 1, calls.Load())
 
-	return sharedEnvFixture{srv: srv, st: st, path: path, checked: checked, calls: &calls}
+	return sharedEnvFixture{srv: srv, st: st, path: path, checked: checked, calls: calls}
 }
 
 func TestPeopleInferenceSharedProviderEnvironmentCredential(t *testing.T) {
@@ -266,14 +267,7 @@ func TestPeopleInferenceSharedProviderFileCredential(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 	require.NoError(t, fileutil.SecureChmod(file.Name(), 0o600))
-	var calls atomic.Int32
-	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		assert.Equal(t, "Bearer synthetic-token", r.Header.Get("Authorization"))
-		_, err := io.WriteString(w, `{"model":"model","choices":[{"message":{"content":"{\"claims\":[]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":3}}`)
-		assert.NoError(t, err)
-	}))
-	t.Cleanup(providerServer.Close)
+	providerServer, calls := newInferenceTestProvider(t, "Bearer synthetic-token")
 	initial := "[people.sweep.shared]\nlabel = 'Local app'\nendpoint = '" + providerServer.URL + "/v1'\nmodel = 'model'\nkey_file = '" + file.Name() + "'\n"
 	srv, st, configPath := newSharedSettingsServer(t, initial)
 	read := doSharedSettingsRequest(t, srv, http.MethodGet, sharedPeopleInferenceSettingsPath, nil, "")
@@ -330,4 +324,64 @@ func TestSharedProviderRejectsInvalidEnvironmentOffer(t *testing.T) {
 	resp := doSharedSettingsRequest(t, srv, http.MethodPut, sharedPeopleInferenceSettingsPath+"/providers/shared", request, read.Header().Get("ETag"))
 	assert.Equal(t, http.StatusConflict, resp.Code, resp.Body.String())
 	assert.Contains(t, resp.Body.String(), "shared_provider_unavailable")
+}
+
+func TestPeopleInferenceCustomProvider(t *testing.T) {
+	srv, st, _ := newSharedSettingsServer(t, "[people.sweep.commitments]\nenabled = true\n")
+	const path = sharedPeopleInferenceSettingsPath
+	read := doSharedSettingsRequest(t, srv, http.MethodGet, path, nil, "")
+	tag := read.Header().Get("ETag")
+	create := func(name, transport string) *httptest.ResponseRecorder {
+		body := []byte(`{"model":"model","retention_posture":"zero","training_posture":"none","allowed_sources":["conversation_text"],"source_since":"2025-01-01","allow_sensitive":true` + transport + `}`)
+		return doSharedSettingsRequest(t, srv, http.MethodPut, path+"/providers/"+name, body, tag)
+	}
+	const anthropic = `,"custom":{"protocol":"anthropic_messages","endpoint":"https://models.example.com/v1"}`
+	const remoteNoKey = `,"custom":{"protocol":"openai_chat","endpoint":"https://models.example.com","without_key":true}`
+	for transport, message := range map[string]string{
+		"":                                  "exactly one",
+		`,"preset_id":"shared"` + anthropic: "exactly one",
+		strings.Replace(anthropic, "https:", "http:", 1): "remote endpoint must use HTTPS",
+		remoteNoKey: "loopback",
+	} {
+		resp := create("invalid", transport)
+		require.Equal(t, http.StatusUnprocessableEntity, resp.Code, resp.Body.String())
+		assert.Contains(t, resp.Body.String(), "invalid_provider")
+		assert.Contains(t, resp.Body.String(), message)
+	}
+	resp := create("remote", anthropic)
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	var status api.PeopleInferenceSettingsResponse
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &status))
+	require.Len(t, status.Profiles, 1)
+	assert.Equal(t, "anthropic_messages", status.Profiles[0].Protocol)
+	assert.Empty(t, status.Profiles[0].PresetID)
+	assert.False(t, status.Profiles[0].CredentialConfigured)
+	tag = resp.Header().Get("ETag")
+
+	providerServer, calls := newInferenceTestProvider(t, "")
+	resp = create("local", `,"custom":{"protocol":"openai_chat","endpoint":"`+providerServer.URL+`/v1","without_key":true}`)
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	assert.Zero(t, calls.Load())
+	status = api.PeopleInferenceSettingsResponse{}
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &status))
+	require.Len(t, status.Profiles, 2)
+	profile := status.Profiles[0]
+	assert.Equal(t, "none", profile.CredentialSource)
+	assert.True(t, profile.CredentialConfigured)
+	tag = resp.Header().Get("ETag")
+	post := func(route, body string) *httptest.ResponseRecorder {
+		result := doSharedSettingsRequest(t, srv, http.MethodPost, path+route, []byte(body), tag)
+		require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+		return result
+	}
+	post("/providers/local/check", "")
+	post("/providers/local/consent", `{"fingerprint":"`+profile.Fingerprint+`","confirmed":true}`)
+	_, _, err := st.GrantPersonCommitmentConsent(t.Context(), profile.Fingerprint, "test")
+	require.NoError(t, err)
+	selected := post("/select", `{"name":"local"}`)
+	require.NoError(t, json.Unmarshal(selected.Body.Bytes(), &status))
+	assert.Equal(t, "local", status.ConfiguredName)
+	assert.True(t, status.BriefEnabled)
+	assert.True(t, status.CommitmentsEnabled)
+	assert.True(t, status.CommitmentConsentActive)
 }

@@ -58,6 +58,7 @@
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import CardDAVSettingsWorkspace from './CardDAVSettingsWorkspace.svelte';
   import PeopleInferenceSettings from './PeopleInferenceSettings.svelte';
+  import ModelFeaturesList from './ModelFeaturesList.svelte';
   import PersonEnrichmentProviderCard from './PersonEnrichmentProviderCard.svelte';
   import PersonEnrichmentProviderCreator from './PersonEnrichmentProviderCreator.svelte';
   import SecretField from './SecretField.svelte';
@@ -850,6 +851,14 @@
           {:else}
             {#if activeId === 'search' && searchTabRow}
               {@render featureStatus(features.filter(row => row.id === 'message_embedding').map(row => row.action?.kind === 'settings' ? { ...row, action: undefined } : row))}
+            {/if}
+
+            {#if activeId === 'people_catalog' && inference.status}
+              <section class="block" aria-label="What uses which model">
+                <h3>What uses which model</h3>
+                <ModelFeaturesList people={inference.status} lookupProviders={providers}
+                  lookupsEnabled={settings.some((setting) => setting.key === 'people.enrichment.enabled' && persistedValue(setting) === true)} />
+              </section>
             {/if}
 
             {#if activeId === 'browser'}

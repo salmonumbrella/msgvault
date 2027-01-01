@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 // Credential values and Codex authentication state are intentionally absent.
 type PeopleInferenceProfileSetting struct {
 	Name                 string   `json:"name"`
+	SharedOfferWithdrawn bool     `json:"shared_offer_withdrawn,omitempty"`
 	Selected             bool     `json:"selected"`
 	PresetID             string   `json:"preset_id,omitempty"`
 	SupplierLabel        string   `json:"supplier_label,omitempty"`
@@ -48,34 +50,41 @@ type PeopleInferenceProfileSetting struct {
 // PeopleInferenceSettingsResponse distinguishes disk configuration from the
 // policy the daemon loaded at startup. A saved change takes effect on restart.
 type PeopleInferenceSettingsResponse struct {
-	SharedLabel           string                          `json:"shared_label,omitempty"`
-	SharedModel           string                          `json:"shared_model,omitempty"`
-	Profiles              []PeopleInferenceProfileSetting `json:"profiles"`
-	ConfiguredName        string                          `json:"configured_name,omitempty"`
-	ConfiguredEnabled     bool                            `json:"configured_enabled"`
-	ConfiguredFingerprint string                          `json:"configured_fingerprint,omitempty"`
-	RunningName           string                          `json:"running_name,omitempty"`
-	RunningEnabled        bool                            `json:"running_enabled"`
-	RunningFingerprint    string                          `json:"running_fingerprint,omitempty"`
-	PendingRestart        bool                            `json:"pending_restart"`
+	BriefEnabled            bool                            `json:"brief_enabled"`
+	CommitmentsEnabled      bool                            `json:"commitments_enabled"`
+	CommitmentConsentActive bool                            `json:"commitment_consent_active"`
+	SharedLabel             string                          `json:"shared_label,omitempty"`
+	SharedModel             string                          `json:"shared_model,omitempty"`
+	Profiles                []PeopleInferenceProfileSetting `json:"profiles"`
+	ConfiguredName          string                          `json:"configured_name,omitempty"`
+	ConfiguredEnabled       bool                            `json:"configured_enabled"`
+	ConfiguredFingerprint   string                          `json:"configured_fingerprint,omitempty"`
+	RunningName             string                          `json:"running_name,omitempty"`
+	RunningEnabled          bool                            `json:"running_enabled"`
+	RunningFingerprint      string                          `json:"running_fingerprint,omitempty"`
+	PendingRestart          bool                            `json:"pending_restart"`
 }
 
 type PeopleInferenceSelectionRequest struct {
 	Name string `json:"name" minLength:"1"`
 }
 
-// PeopleInferencePresetCreateRequest intentionally has no endpoint or key
-// field. The daemon binds the selected vendor destination before a separate
-// credential write can occur.
+type PeopleInferenceCustomTransport struct {
+	Protocol   peoplesweep.Protocol `json:"protocol" enum:"openai_chat,openai_responses,anthropic_messages,google_generate_content"`
+	Endpoint   string               `json:"endpoint" minLength:"1"`
+	WithoutKey bool                 `json:"without_key,omitempty"`
+}
+
 type PeopleInferencePresetCreateRequest struct {
-	PresetID         string   `json:"preset_id" enum:"openai,openrouter,venice,shared"`
-	Model            string   `json:"model" minLength:"1"`
-	RetentionPosture string   `json:"retention_posture" minLength:"1"`
-	TrainingPosture  string   `json:"training_posture" minLength:"1"`
-	AllowedSources   []string `json:"allowed_sources" minItems:"1"`
-	SourceSince      string   `json:"source_since"`
-	SourceUntil      string   `json:"source_until,omitempty"`
-	AllowSensitive   bool     `json:"allow_sensitive"`
+	PresetID         *string                         `json:"preset_id,omitempty" enum:"openai,openrouter,venice,shared"`
+	Custom           *PeopleInferenceCustomTransport `json:"custom,omitempty"`
+	Model            string                          `json:"model" minLength:"1"`
+	RetentionPosture string                          `json:"retention_posture" minLength:"1"`
+	TrainingPosture  string                          `json:"training_posture" minLength:"1"`
+	AllowedSources   []string                        `json:"allowed_sources" minItems:"1"`
+	SourceSince      string                          `json:"source_since"`
+	SourceUntil      string                          `json:"source_until,omitempty"`
+	AllowSensitive   bool                            `json:"allow_sensitive"`
 }
 
 type PeopleInferenceKeyWriteRequest struct {
@@ -127,6 +136,7 @@ type PeopleCodexProfileRequest struct {
 // PeopleInferenceStore supplies the daemon's provider policy and authority records.
 type PeopleInferenceStore interface {
 	personenrollment.ProfileRevocationStore
+	HasActivePersonCommitmentConsent(ctx context.Context, fingerprint string) (bool, error)
 	EnsurePersonInferenceProfile(ctx context.Context, profile peoplesweep.ProviderProfile) (bool, error)
 	RecordPersonInferenceCheck(ctx context.Context, check store.PersonInferenceCheck) error
 	GrantPersonInferenceConsent(ctx context.Context, fingerprint, actor string) (*providerconsent.Record, bool, error)
@@ -160,7 +170,7 @@ func registerPeopleInferenceSettingsRoute(api huma.API) {
 	apiwire.RegisterRawRoute(api, selectOperation, withServer((*Server).handleSelectPeopleInferenceSettings))
 
 	createOperation := rawAPIV1Operation("putSettingsPeopleInferencePreset", http.MethodPut,
-		"/settings/people-inference/providers/{name}", "Create a vendor-bound people inference provider")
+		"/settings/people-inference/providers/{name}", "Create a people inference provider")
 	createOperation.Parameters = append(createOperation.Parameters,
 		&huma.Param{Name: nameKey, In: apiwire.PathKey, Required: true, Schema: &huma.Schema{Type: huma.TypeString}},
 		&huma.Param{Name: apiwire.IfMatchHeaderName, In: apiwire.HeaderParamLocation, Required: true,
@@ -345,6 +355,10 @@ func (s *Server) handleGetPeopleInferenceSettings(w http.ResponseWriter, r *http
 		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read settings")
 		return
 	}
+	s.writePeopleInferenceSettings(w, r, snapshot, configured)
+}
+
+func (s *Server) writePeopleInferenceSettings(w http.ResponseWriter, r *http.Request, snapshot config.ConfigFile, configured *config.Config) {
 	response, err := s.buildPeopleInferenceSettingsResponse(r.Context(), configured)
 	if err != nil {
 		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read people provider status")
@@ -388,20 +402,8 @@ func (s *Server) handleSelectPeopleInferenceSettings(w http.ResponseWriter, r *h
 		}
 		return
 	}
-	snapshot, configured, err := s.readPersistedSettings()
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read settings")
-		return
-	}
 	s.settingsPendingRestart.Store(true)
-	w.Header().Set(apiwire.ETagHeaderName, snapshot.ETag)
-	w.Header().Set("Cache-Control", "no-store")
-	response, err := s.buildPeopleInferenceSettingsResponse(r.Context(), configured)
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read people provider status")
-		return
-	}
-	apiwire.WriteJSON(w, http.StatusOK, response)
+	s.handleGetPeopleInferenceSettings(w, r)
 }
 
 func (s *Server) handleCreatePeopleInferencePreset(w http.ResponseWriter, r *http.Request) {
@@ -419,7 +421,13 @@ func (s *Server) handleCreatePeopleInferencePreset(w http.ResponseWriter, r *htt
 	}
 	var provider peoplesweep.ProviderConfig
 	var err error
-	if request.PresetID == peoplesweep.PresetShared {
+	if (request.PresetID == nil) == (request.Custom == nil) {
+		apiwire.WriteError(w, http.StatusUnprocessableEntity, "invalid_provider", "Specify exactly one of preset_id or custom")
+		return
+	}
+	if custom := request.Custom; custom != nil {
+		provider, err = peoplesweep.CustomProviderConfig(custom.Protocol, custom.Endpoint, request.Model, custom.WithoutKey)
+	} else if *request.PresetID == peoplesweep.PresetShared {
 		_, configured, readErr := s.readPersistedSettings()
 		if readErr != nil {
 			s.writeSettingsConfigError(w, readErr)
@@ -436,10 +444,13 @@ func (s *Server) handleCreatePeopleInferencePreset(w http.ResponseWriter, r *htt
 		}
 		provider = shared.ProviderConfig()
 	} else {
-		provider, err = peoplesweep.PresetProviderConfig(request.PresetID, request.Model)
+		provider, err = peoplesweep.PresetProviderConfig(*request.PresetID, request.Model)
+		if err != nil {
+			err = errors.New("choose a supported provider preset and enter a model name")
+		}
 	}
 	if err != nil {
-		apiwire.WriteError(w, http.StatusUnprocessableEntity, "invalid_provider", "People inference provider preset is invalid")
+		apiwire.WriteError(w, http.StatusUnprocessableEntity, "invalid_provider", err.Error())
 		return
 	}
 	provider.RetentionPosture = request.RetentionPosture
@@ -458,26 +469,14 @@ func (s *Server) handleCreatePeopleInferencePreset(w http.ResponseWriter, r *htt
 		case errors.Is(err, personenrollment.ErrProfileExists):
 			apiwire.WriteError(w, http.StatusConflict, "provider_exists", "People inference provider already exists")
 		case errors.Is(err, personenrollment.ErrInvalidProfile):
-			apiwire.WriteError(w, http.StatusUnprocessableEntity, "invalid_provider", "People inference provider settings are invalid")
+			apiwire.WriteError(w, http.StatusUnprocessableEntity, "invalid_provider", "Check the retention and training policies, allowed sources and date range")
 		default:
 			s.writeSettingsConfigError(w, err)
 		}
 		return
 	}
-	snapshot, configured, err := s.readPersistedSettings()
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read settings")
-		return
-	}
 	s.settingsPendingRestart.Store(true)
-	w.Header().Set(apiwire.ETagHeaderName, snapshot.ETag)
-	w.Header().Set("Cache-Control", "no-store")
-	response, err := s.buildPeopleInferenceSettingsResponse(r.Context(), configured)
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read people provider status")
-		return
-	}
-	apiwire.WriteJSON(w, http.StatusOK, response)
+	s.handleGetPeopleInferenceSettings(w, r)
 }
 
 func (s *Server) handlePutPeopleInferenceKey(w http.ResponseWriter, r *http.Request) {
@@ -522,7 +521,7 @@ func writePeopleKeyError(w http.ResponseWriter, err error, fallback string) {
 	case errors.Is(err, personenrollment.ErrSettingsRead):
 		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read settings")
 	case errors.Is(err, personenrollment.ErrProfileMissing):
-		apiwire.WriteError(w, http.StatusNotFound, "provider_not_found", "A stored-key preset provider was not found")
+		apiwire.WriteError(w, http.StatusNotFound, "provider_not_found", "A stored-key provider was not found")
 	case errors.Is(err, personenrollment.ErrBindingChanged):
 		apiwire.WriteError(w, http.StatusConflict, "provider_binding_changed", "Provider destination changed; reload settings")
 	case errors.Is(err, personenrollment.ErrInvalidProfile):
@@ -770,14 +769,7 @@ func (s *Server) handleConsentPeopleInferenceProvider(w http.ResponseWriter, r *
 		apiwire.WriteError(w, http.StatusInternalServerError, "consent_store_failed", "Could not record provider consent")
 		return
 	}
-	response, err := s.buildPeopleInferenceSettingsResponse(r.Context(), configured)
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read people provider status")
-		return
-	}
-	w.Header().Set(apiwire.ETagHeaderName, snapshot.ETag)
-	w.Header().Set("Cache-Control", "no-store")
-	apiwire.WriteJSON(w, http.StatusOK, response)
+	s.writePeopleInferenceSettings(w, r, snapshot, configured)
 }
 
 func (s *Server) handleRevokePeopleInferenceProvider(w http.ResponseWriter, r *http.Request) {
@@ -811,14 +803,7 @@ func (s *Server) handleRevokePeopleInferenceProvider(w http.ResponseWriter, r *h
 			}
 		}
 	}
-	response, err := s.buildPeopleInferenceSettingsResponse(r.Context(), configured)
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read people provider status")
-		return
-	}
-	w.Header().Set(apiwire.ETagHeaderName, snapshot.ETag)
-	w.Header().Set("Cache-Control", "no-store")
-	apiwire.WriteJSON(w, http.StatusOK, response)
+	s.writePeopleInferenceSettings(w, r, snapshot, configured)
 }
 
 func (s *Server) handleDisablePeopleInference(w http.ResponseWriter, r *http.Request) {
@@ -839,19 +824,7 @@ func (s *Server) handleDisablePeopleInference(w http.ResponseWriter, r *http.Req
 		return
 	}
 	s.settingsPendingRestart.Store(true)
-	snapshot, configured, err := s.readPersistedSettings()
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read settings")
-		return
-	}
-	response, err := s.buildPeopleInferenceSettingsResponse(r.Context(), configured)
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read people provider status")
-		return
-	}
-	w.Header().Set(apiwire.ETagHeaderName, snapshot.ETag)
-	w.Header().Set("Cache-Control", "no-store")
-	apiwire.WriteJSON(w, http.StatusOK, response)
+	s.handleGetPeopleInferenceSettings(w, r)
 }
 
 func (s *Server) handleRemovePeopleInferenceProvider(w http.ResponseWriter, r *http.Request) {
@@ -886,19 +859,7 @@ func (s *Server) handleRemovePeopleInferenceProvider(w http.ResponseWriter, r *h
 		return
 	}
 	s.settingsPendingRestart.Store(true)
-	snapshot, configured, err := s.readPersistedSettings()
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read settings")
-		return
-	}
-	response, err := s.buildPeopleInferenceSettingsResponse(r.Context(), configured)
-	if err != nil {
-		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read people provider status")
-		return
-	}
-	w.Header().Set(apiwire.ETagHeaderName, snapshot.ETag)
-	w.Header().Set("Cache-Control", "no-store")
-	apiwire.WriteJSON(w, http.StatusOK, response)
+	s.handleGetPeopleInferenceSettings(w, r)
 }
 
 func (s *Server) buildPeopleInferenceSettingsResponse(ctx context.Context, configured *config.Config) (PeopleInferenceSettingsResponse, error) {
@@ -906,50 +867,40 @@ func (s *Server) buildPeopleInferenceSettingsResponse(ctx context.Context, confi
 	credentials := peoplesweep.NewStoredCredentials(configured.TokensDir())
 	for index := range response.Profiles {
 		profile := &response.Profiles[index]
-		if profile.Protocol == string(peoplesweep.ProtocolCodexAppServer) {
+		var err error
+		switch {
+		case profile.Protocol == string(peoplesweep.ProtocolCodexAppServer):
 			profile.CredentialConfigured = codexAuthFileConfigured(configured.TokensDir())
+		case profile.CredentialSource == string(peoplesweep.CredentialNone):
+			profile.CredentialConfigured = profile.Fingerprint != ""
+		case profile.CredentialSource == string(peoplesweep.CredentialEnv):
+			profile.CredentialConfigured = os.Getenv(profile.CredentialEnv) != ""
+		case profile.CredentialSource == string(peoplesweep.CredentialFile):
+			_, readErr := peoplesweep.ReadFileCredential(configured.People.Sweep.Providers[profile.Name].CredentialFile)
+			profile.CredentialConfigured = readErr == nil
+		case profile.CredentialSource == string(peoplesweep.CredentialStored):
+			profile.CredentialRevision, profile.CredentialConfigured, err = credentials.Revision(profile.Name, profile.Endpoint)
+			if err != nil {
+				return PeopleInferenceSettingsResponse{}, err
+			}
+		}
+		authority := s.peopleInferenceStore
+		if authority == nil || profile.Fingerprint == "" {
 			continue
 		}
-		if profile.PresetID == peoplesweep.PresetShared && profile.CredentialSource == string(peoplesweep.CredentialNone) {
-			profile.CredentialConfigured = true
-			continue
-		}
-		if profile.CredentialSource == string(peoplesweep.CredentialEnv) {
-			value, exists := os.LookupEnv(profile.CredentialEnv)
-			profile.CredentialConfigured = exists && value != ""
-			continue
-		}
-		if profile.CredentialSource == string(peoplesweep.CredentialFile) {
-			_, err := peoplesweep.ReadFileCredential(configured.People.Sweep.Providers[profile.Name].CredentialFile)
-			profile.CredentialConfigured = err == nil
-			continue
-		}
-		if profile.CredentialSource != string(peoplesweep.CredentialStored) {
-			continue
-		}
-		revision, exists, err := credentials.Revision(profile.Name, profile.Endpoint)
+		profile.Checked, err = authority.HasSuccessfulPersonInferenceCheck(ctx, profile.Fingerprint)
 		if err != nil {
 			return PeopleInferenceSettingsResponse{}, err
 		}
-		profile.CredentialRevision = revision
-		profile.CredentialConfigured = exists
-	}
-	if authority := s.peopleInferenceStore; authority != nil {
-		for index := range response.Profiles {
-			profile := &response.Profiles[index]
-			if profile.Fingerprint == "" {
-				continue
-			}
-			checked, err := authority.HasSuccessfulPersonInferenceCheck(ctx, profile.Fingerprint)
+		profile.ConsentActive, err = authority.HasActivePersonInferenceConsent(ctx, profile.Fingerprint)
+		if err != nil {
+			return PeopleInferenceSettingsResponse{}, err
+		}
+		if profile.Selected {
+			response.CommitmentConsentActive, err = authority.HasActivePersonCommitmentConsent(ctx, profile.Fingerprint)
 			if err != nil {
 				return PeopleInferenceSettingsResponse{}, err
 			}
-			consented, err := authority.HasActivePersonInferenceConsent(ctx, profile.Fingerprint)
-			if err != nil {
-				return PeopleInferenceSettingsResponse{}, err
-			}
-			profile.Checked = checked
-			profile.ConsentActive = consented
 		}
 	}
 	response.PendingRestart = response.PendingRestart || s.settingsPendingRestart.Load()
@@ -969,22 +920,19 @@ func codexAuthFileConfigured(tokensDir string) bool {
 
 func peopleInferenceSettingsResponse(configured, running peoplesweep.Config) PeopleInferenceSettingsResponse {
 	result := PeopleInferenceSettingsResponse{
-		Profiles:          make([]PeopleInferenceProfileSetting, 0, len(configured.Providers)),
-		ConfiguredName:    configured.Provider.Name,
-		ConfiguredEnabled: configured.Enabled,
-		RunningName:       running.Provider.Name,
-		RunningEnabled:    running.Enabled,
+		BriefEnabled:       configured.Brief.IsEnabled(),
+		CommitmentsEnabled: configured.Commitments.Enabled,
+		Profiles:           make([]PeopleInferenceProfileSetting, 0, len(configured.Providers)),
+		ConfiguredName:     configured.Provider.Name,
+		ConfiguredEnabled:  configured.Enabled,
+		RunningName:        running.Provider.Name,
+		RunningEnabled:     running.Enabled,
 	}
 	if configured.Shared.Available() {
 		result.SharedLabel = configured.Shared.Label
 		result.SharedModel = configured.Shared.Model
 	}
-	names := make([]string, 0, len(configured.Providers))
-	for name := range configured.Providers {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(configured.Providers)) {
 		provider := configured.Providers[name]
 		entry := PeopleInferenceProfileSetting{
 			Name: name, Selected: name == configured.Provider.Name,
@@ -1004,6 +952,7 @@ func peopleInferenceSettingsResponse(configured, running peoplesweep.Config) Peo
 		profileConfig.Enabled = true
 		profileConfig.Provider = peoplesweep.ProviderSelection{Name: name}
 		if profile, err := profileConfig.Profile(); err == nil {
+			entry.SharedOfferWithdrawn = profile.PresetID == peoplesweep.PresetShared && !profileConfig.MatchesSharedOffer(profile, configured.Shared)
 			entry.Fingerprint = profile.Fingerprint
 			entry.Endpoint = profile.Endpoint
 			if entry.Selected {

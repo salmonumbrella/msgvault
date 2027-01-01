@@ -118,8 +118,28 @@ a named profile yourself, follow the steps below. Every profile must pass a
 synthetic check (a request containing fixed example text) and receive your
 separate consent before it can send archive text.
 
-If you do not want catalog discovery, add a profile with explicit custom
-values. This path does not contact models.dev:
+On unreleased `main`, you can also connect a provider in **Settings › People**.
+Under **People sweep**, use **Add a profile** and choose a named provider, or
+**Other provider** for Claude, Gemini, your own server, or a model on your own
+computer. Other provider asks for the **API style**, **Endpoint** (the server's
+web address), and **Model**. Creating the profile doesn't contact the provider.
+Next, check it, give consent, select it, and restart msgvault.
+
+If the endpoint is on the computer running msgvault (`localhost`, `127.0.0.1`,
+or `::1`), you can choose **No key (local server only)** with either OpenAI API
+style. Any other address needs a key and `https`.
+
+Settings uses only the default request format for each API style. If the check
+fails because your server doesn't accept that format, add the provider with
+`provider add`, which also tries other formats.
+
+**What uses which model**, at the top of the **People** settings page, shows the
+model or provider for profile details from messages, briefs, promises in
+[open loops](open-loops.md#promises), and web lookups, or **Off**. A provider you
+chose but haven't allowed isn't shown as in use.
+
+To use the command line without catalog discovery, add a profile with explicit
+custom values. This path does not contact models.dev:
 
 ```bash
 export ZAI_API_KEY="..."

@@ -35661,7 +35661,7 @@ func (c *Client) DeleteSettingsPeopleInferenceProviderWithResponse(ctx context.C
 	}
 }
 
-// PutSettingsPeopleInferencePreset Create a vendor-bound people inference provider
+// PutSettingsPeopleInferencePreset Create a people inference provider
 func (c *Client) PutSettingsPeopleInferencePresetWithResponse(ctx context.Context, options *PutSettingsPeopleInferencePresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PutSettingsPeopleInferencePresetResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

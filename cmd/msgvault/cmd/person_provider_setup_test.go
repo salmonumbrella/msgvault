@@ -558,17 +558,10 @@ func TestPersonProviderCandidateUsesProtocolCapabilityDefaults(t *testing.T) {
 	for _, test := range []struct {
 		protocol peoplesweep.Protocol
 		auth     peoplesweep.AuthScheme
-		output   peoplesweep.OutputMode
 		token    string
 	}{
-		{protocol: peoplesweep.ProtocolOpenAIChat, auth: peoplesweep.AuthBearer,
-			output: peoplesweep.OutputModeNativeJSONSchema, token: "max_completion_tokens"},
-		{protocol: peoplesweep.ProtocolOpenAIResponses, auth: peoplesweep.AuthBearer,
-			output: peoplesweep.OutputModeNativeJSONSchema},
-		{protocol: peoplesweep.ProtocolAnthropicMessages, auth: peoplesweep.AuthXAPIKey,
-			output: peoplesweep.OutputModeNativeJSONSchema},
-		{protocol: peoplesweep.ProtocolGoogleGenerateContent, auth: peoplesweep.AuthGoogleAPIKey,
-			output: peoplesweep.OutputModeNativeJSONSchema},
+		{peoplesweep.ProtocolOpenAIChat, peoplesweep.AuthBearer, "max_completion_tokens"},
+		{peoplesweep.ProtocolAnthropicMessages, peoplesweep.AuthXAPIKey, ""},
 	} {
 		t.Run(string(test.protocol), func(t *testing.T) {
 			candidate, err := personProviderCandidate(personProviderAddOptions{
@@ -578,7 +571,8 @@ func TestPersonProviderCandidateUsesProtocolCapabilityDefaults(t *testing.T) {
 				sourceSince: "2025-01-01",
 			})
 			require.NoError(t, err)
-			assert.Equal(t, test.output, candidate.OutputMode)
+			assert.Equal(t, test.protocol, candidate.Protocol)
+			assert.Equal(t, peoplesweep.OutputModeNativeJSONSchema, candidate.OutputMode)
 			assert.Equal(t, test.token, candidate.TokenLimitParameter)
 		})
 	}

@@ -574,6 +574,7 @@ func TestConfigValidationRejectsUnsafeOrAmbiguousPolicies(t *testing.T) {
 	}{
 		{"missing model", providerMutation(func(p *peoplesweep.ProviderConfig) { p.Model = "" }), "model"},
 		{"unsupported protocol", providerMutation(func(p *peoplesweep.ProviderConfig) { p.Protocol = "other" }), "protocol"},
+		{"port without host", providerMutation(func(p *peoplesweep.ProviderConfig) { p.Endpoint = "https://:443/v1" }), "scheme and host"},
 		{"remote http", providerMutation(func(p *peoplesweep.ProviderConfig) { p.Endpoint = "http://api.example.test/v1" }), "HTTPS"},
 		{"URL credentials", providerMutation(func(p *peoplesweep.ProviderConfig) { p.Endpoint = "https://user:pass@api.example.test/v1" }), "credentials"},
 		{"URL query", providerMutation(func(p *peoplesweep.ProviderConfig) { p.Endpoint = "https://api.example.test/v1?x=1" }), "query"},
@@ -983,4 +984,31 @@ func TestSharedProviderRequiresSupplierLabel(t *testing.T) {
 	})
 	_, err := config.Profile()
 	require.Error(t, err)
+}
+
+func TestCustomProviderConfig(t *testing.T) {
+	for _, test := range []struct {
+		protocol peoplesweep.Protocol
+		auth     peoplesweep.AuthScheme
+		token    string
+	}{
+		{peoplesweep.ProtocolOpenAIChat, peoplesweep.AuthBearer, "max_completion_tokens"},
+		{peoplesweep.ProtocolOpenAIResponses, peoplesweep.AuthBearer, ""},
+		{peoplesweep.ProtocolAnthropicMessages, peoplesweep.AuthXAPIKey, ""},
+		{peoplesweep.ProtocolGoogleGenerateContent, peoplesweep.AuthGoogleAPIKey, ""},
+	} {
+		t.Run(string(test.protocol), func(t *testing.T) {
+			provider, err := peoplesweep.CustomProviderConfig(test.protocol, "https://models.example.com/v1", "model", false)
+			require.NoError(t, err)
+			assert.Equal(t, test.auth, provider.Auth)
+			assert.Equal(t, peoplesweep.CredentialStored, provider.Credential)
+			assert.Equal(t, peoplesweep.OutputModeNativeJSONSchema, provider.OutputMode)
+			assert.Equal(t, test.token, provider.TokenLimitParameter)
+		})
+	}
+	_, err := peoplesweep.CustomProviderConfig(peoplesweep.ProtocolOpenAIChat, "http://models.example.com", "model", false)
+	require.EqualError(t, err, "remote endpoint must use HTTPS")
+
+	_, err = peoplesweep.CustomProviderConfig(peoplesweep.ProtocolCodexAppServer, "https://models.example.com", "model", false)
+	assert.Error(t, err)
 }

@@ -12087,6 +12087,28 @@ func (p PeopleInferenceConsentRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type PeopleInferenceCustomTransport struct {
+	Endpoint   string                                 `json:"endpoint" validate:"required,min=1"`
+	Protocol   PeopleInferenceCustomTransportProtocol `json:"protocol" validate:"required"`
+	WithoutKey *bool                                  `json:"without_key,omitempty"`
+}
+
+func (p PeopleInferenceCustomTransport) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Endpoint, "required,min=1"); err != nil {
+		errors = errors.Append("Endpoint", err)
+	}
+	if v, ok := any(p.Protocol).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Protocol", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PeopleInferenceKeyWriteRequest struct {
 	Value string `json:"value" validate:"required,min=1"`
 }
@@ -12096,14 +12118,15 @@ func (p PeopleInferenceKeyWriteRequest) Validate() error {
 }
 
 type PeopleInferencePresetCreateRequest struct {
-	AllowSensitive   bool                                       `json:"allow_sensitive"`
-	AllowedSources   []string                                   `json:"allowed_sources" validate:"required"`
-	Model            string                                     `json:"model" validate:"required,min=1"`
-	PresetID         PeopleInferencePresetCreateRequestPresetID `json:"preset_id" validate:"required"`
-	RetentionPosture string                                     `json:"retention_posture" validate:"required,min=1"`
-	SourceSince      string                                     `json:"source_since" validate:"required"`
-	SourceUntil      *string                                    `json:"source_until,omitzero"`
-	TrainingPosture  string                                     `json:"training_posture" validate:"required,min=1"`
+	AllowSensitive   bool                                        `json:"allow_sensitive"`
+	AllowedSources   []string                                    `json:"allowed_sources" validate:"required"`
+	Custom           *PeopleInferenceCustomTransport             `json:"custom,omitempty"`
+	Model            string                                      `json:"model" validate:"required,min=1"`
+	PresetID         *PeopleInferencePresetCreateRequestPresetID `json:"preset_id,omitempty"`
+	RetentionPosture string                                      `json:"retention_posture" validate:"required,min=1"`
+	SourceSince      string                                      `json:"source_since" validate:"required"`
+	SourceUntil      *string                                     `json:"source_until,omitzero"`
+	TrainingPosture  string                                      `json:"training_posture" validate:"required,min=1"`
 }
 
 func (p PeopleInferencePresetCreateRequest) Validate() error {
@@ -12114,12 +12137,21 @@ func (p PeopleInferencePresetCreateRequest) Validate() error {
 	if p.AllowedSources != nil && len(p.AllowedSources) < 1 {
 		errors = errors.Add("AllowedSources", fmt.Sprintf("must have at least 1 items, got %d", len(p.AllowedSources)))
 	}
+	if p.Custom != nil {
+		if v, ok := any(p.Custom).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Custom", err)
+			}
+		}
+	}
 	if err := typesValidator.Var(p.Model, "required,min=1"); err != nil {
 		errors = errors.Append("Model", err)
 	}
-	if v, ok := any(p.PresetID).(runtime.Validator); ok {
-		if err := v.Validate(); err != nil {
-			errors = errors.Append("PresetID", err)
+	if p.PresetID != nil {
+		if v, ok := any(p.PresetID).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PresetID", err)
+			}
 		}
 	}
 	if err := typesValidator.Var(p.RetentionPosture, "required,min=1"); err != nil {
@@ -12155,6 +12187,7 @@ type PeopleInferenceProfileSetting struct {
 	Protocol             string   `json:"protocol" validate:"required"`
 	RetentionPosture     string   `json:"retention_posture" validate:"required"`
 	Selected             bool     `json:"selected"`
+	SharedOfferWithdrawn *bool    `json:"shared_offer_withdrawn,omitempty"`
 	SourceSince          string   `json:"source_since" validate:"required"`
 	SourceUntil          *string  `json:"source_until,omitzero"`
 	SupplierLabel        *string  `json:"supplier_label,omitzero"`
@@ -12174,16 +12207,19 @@ func (p PeopleInferenceSelectionRequest) Validate() error {
 }
 
 type PeopleInferenceSettingsResponse struct {
-	ConfiguredEnabled     bool                            `json:"configured_enabled"`
-	ConfiguredFingerprint *string                         `json:"configured_fingerprint,omitzero"`
-	ConfiguredName        *string                         `json:"configured_name,omitzero"`
-	PendingRestart        bool                            `json:"pending_restart"`
-	Profiles              []PeopleInferenceProfileSetting `json:"profiles" validate:"required"`
-	RunningEnabled        bool                            `json:"running_enabled"`
-	RunningFingerprint    *string                         `json:"running_fingerprint,omitzero"`
-	RunningName           *string                         `json:"running_name,omitzero"`
-	SharedLabel           *string                         `json:"shared_label,omitzero"`
-	SharedModel           *string                         `json:"shared_model,omitzero"`
+	BriefEnabled            bool                            `json:"brief_enabled"`
+	CommitmentConsentActive bool                            `json:"commitment_consent_active"`
+	CommitmentsEnabled      bool                            `json:"commitments_enabled"`
+	ConfiguredEnabled       bool                            `json:"configured_enabled"`
+	ConfiguredFingerprint   *string                         `json:"configured_fingerprint,omitzero"`
+	ConfiguredName          *string                         `json:"configured_name,omitzero"`
+	PendingRestart          bool                            `json:"pending_restart"`
+	Profiles                []PeopleInferenceProfileSetting `json:"profiles" validate:"required"`
+	RunningEnabled          bool                            `json:"running_enabled"`
+	RunningFingerprint      *string                         `json:"running_fingerprint,omitzero"`
+	RunningName             *string                         `json:"running_name,omitzero"`
+	SharedLabel             *string                         `json:"shared_label,omitzero"`
+	SharedModel             *string                         `json:"shared_model,omitzero"`
 }
 
 func (p PeopleInferenceSettingsResponse) Validate() error {

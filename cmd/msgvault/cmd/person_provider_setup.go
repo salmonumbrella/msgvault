@@ -397,9 +397,12 @@ func personProviderCandidate(options personProviderAddOptions) (peoplesweep.Prov
 			return peoplesweep.ProviderConfig{}, fmt.Errorf("people provider preset %q cannot use a different protocol, endpoint, or auth", options.presetID)
 		}
 	} else {
-		candidate.Protocol = peoplesweep.Protocol(options.protocol)
-		candidate.Endpoint = options.endpoint
-		candidate.Model = options.model
+		var err error
+		candidate, err = peoplesweep.CustomProviderConfig(peoplesweep.Protocol(options.protocol),
+			options.endpoint, options.model, options.auth == string(peoplesweep.AuthNone))
+		if err != nil {
+			return peoplesweep.ProviderConfig{}, err
+		}
 		candidate.Auth = peoplesweep.AuthScheme(options.auth)
 	}
 	candidate.RetentionPosture = options.retentionPosture
@@ -413,20 +416,10 @@ func personProviderCandidate(options personProviderAddOptions) (peoplesweep.Prov
 	for _, source := range options.allowedSources {
 		candidate.AllowedSources = append(candidate.AllowedSources, peoplesweep.SourceClass(source))
 	}
-	if candidate.Auth == peoplesweep.AuthNone {
-		candidate.Credential = peoplesweep.CredentialNone
-	} else if options.credentialEnv != "" {
+	if options.credentialEnv != "" {
 		candidate.Credential = peoplesweep.CredentialEnv
 		candidate.CredentialEnv = options.credentialEnv
-	} else {
-		candidate.Credential = peoplesweep.CredentialStored
 	}
-	capability, ok := peoplesweep.ProtocolCapabilityFor(candidate.Protocol)
-	if !ok || len(capability.OutputModes) == 0 || len(capability.TokenParameters) == 0 {
-		return peoplesweep.ProviderConfig{}, fmt.Errorf("unsupported people inference protocol %q", candidate.Protocol)
-	}
-	candidate.OutputMode = capability.OutputModes[0]
-	candidate.TokenLimitParameter = capability.TokenParameters[0]
 	return candidate, nil
 }
 

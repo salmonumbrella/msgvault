@@ -4,6 +4,9 @@
 import type { PeopleInferenceProfileSetting } from "./peopleInferenceProfileSetting";
 
 export interface PeopleInferenceSettingsResponse {
+  brief_enabled: boolean;
+  commitment_consent_active: boolean;
+  commitments_enabled: boolean;
   configured_enabled: boolean;
   configured_fingerprint?: string;
   configured_name?: string;

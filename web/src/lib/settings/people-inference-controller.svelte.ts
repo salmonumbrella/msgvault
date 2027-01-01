@@ -214,6 +214,8 @@ export class PeopleInferenceController {
   }
 }
 
+export const PRESET_NAMES: Record<string, string> = { openai: 'OpenAI Platform', openrouter: 'OpenRouter', venice: 'Venice' };
+
 export function credentialStatus(profile: PeopleInferenceProfileSetting): string {
   if (profile.protocol === 'codex_app_server') return 'Codex is unavailable in this release';
   if (profile.credential_source === 'none') return 'No key needed';

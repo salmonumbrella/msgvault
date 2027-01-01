@@ -354,6 +354,29 @@ func defaultProviderConfig() ProviderConfig {
 	}
 }
 
+// CustomProviderConfig builds an HTTP transport before the caller adds archive policy.
+func CustomProviderConfig(protocol Protocol, endpoint, model string, withoutKey bool) (ProviderConfig, error) {
+	capability, ok := ProtocolCapabilityFor(protocol)
+	if !ok {
+		return ProviderConfig{}, errors.New("choose a supported API style")
+	}
+	if strings.TrimSpace(model) == "" {
+		return ProviderConfig{}, errors.New("enter a model name")
+	}
+	provider := ProviderConfig{
+		Protocol: protocol, Endpoint: endpoint, Model: model,
+		Auth: capability.CatalogDefaultAuth, Credential: CredentialStored,
+		OutputMode: capability.OutputModes[0], TokenLimitParameter: capability.TokenParameters[0],
+	}
+	if withoutKey {
+		provider.Auth, provider.Credential = AuthNone, CredentialNone
+	}
+	if err := (Config{}).validateHTTPProvider(provider, capability); err != nil {
+		return ProviderConfig{}, errors.New(strings.Replace(err.Error(), "[people.sweep.provider] ", "", 1))
+	}
+	return provider, nil
+}
+
 // PresetProviderConfig binds a named HTTP provider to its first-party API base.
 // The caller still supplies the credential source and explicit disclosure policy.
 func PresetProviderConfig(id, model string) (ProviderConfig, error) {
@@ -972,8 +995,8 @@ func (capability ProtocolCapability) validateReasoning(provider ProviderConfig) 
 
 func validateEndpoint(raw string) (*url.URL, bool, error) {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return nil, false, fmt.Errorf("invalid [people.sweep.provider] endpoint %q", raw)
+	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
+		return nil, false, errors.New("invalid [people.sweep.provider] endpoint: enter a full URL with scheme and host")
 	}
 	if parsed.User != nil {
 		return nil, false, errors.New("[people.sweep.provider] endpoint must not contain credentials")

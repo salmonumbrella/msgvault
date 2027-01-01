@@ -83,12 +83,15 @@ func (s *Service) keyTarget(name, revision string, requireExisting bool) (keyTar
 	}
 	saved := cfg.People.Sweep
 	provider, exists := saved.Providers[name]
-	if !exists || provider.Credential != peoplesweep.CredentialStored || provider.PresetID == "" {
+	if !exists || provider.Credential != peoplesweep.CredentialStored {
 		return keyTarget{}, ErrProfileMissing
 	}
-	bound, err := peoplesweep.PresetProviderConfig(provider.PresetID, provider.Model)
-	if err != nil || provider.Endpoint != bound.Endpoint || provider.Protocol != bound.Protocol || provider.Auth != bound.Auth {
-		return keyTarget{}, ErrBindingChanged
+	// A preset stays bound to its vendor; a custom profile is bound to the endpoint it was saved with.
+	if provider.PresetID != "" {
+		bound, err := peoplesweep.PresetProviderConfig(provider.PresetID, provider.Model)
+		if err != nil || provider.Endpoint != bound.Endpoint || provider.Protocol != bound.Protocol || provider.Auth != bound.Auth {
+			return keyTarget{}, ErrBindingChanged
+		}
 	}
 	saved.Enabled = true
 	saved.Provider = peoplesweep.ProviderSelection{Name: name}

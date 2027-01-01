@@ -812,6 +812,8 @@ export * from "./peopleCodexModelsResponse";
 export * from "./peopleCodexProfileRequest";
 export * from "./peopleInferenceCheckResponse";
 export * from "./peopleInferenceConsentRequest";
+export * from "./peopleInferenceCustomTransport";
+export * from "./peopleInferenceCustomTransportProtocol";
 export * from "./peopleInferenceKeyWriteRequest";
 export * from "./peopleInferencePresetCreateRequest";
 export * from "./peopleInferencePresetCreateRequestPresetId";
