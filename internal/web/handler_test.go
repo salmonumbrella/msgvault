@@ -185,6 +185,8 @@ func TestWebHandlerDelegatesUnsafeFallbacks(t *testing.T) {
 func TestWebHandlerSupportsHEADWithoutResponseBodies(t *testing.T) {
 	handler := NewHandler(fstest.MapFS{
 		"index.html":               {Data: []byte(testIndex)},
+		"manifest.webmanifest":     {Data: []byte(`{}`)},
+		"icons/app.png":            {Data: []byte("png")},
 		".vite/manifest.json":      {Data: []byte(testViteManifest)},
 		"assets/index-DV9xHoWC.js": {Data: []byte(`console.log("bundle")`)},
 	}, jsonNotFoundHandler(t))
@@ -196,6 +198,18 @@ func TestWebHandlerSupportsHEADWithoutResponseBodies(t *testing.T) {
 		wantCache  string
 		wantLength string
 	}{
+		{
+			name:       "app manifest",
+			path:       "/manifest.webmanifest",
+			wantType:   "application/manifest+json",
+			wantLength: "2",
+		},
+		{
+			name:       "app icon",
+			path:       "/icons/app.png",
+			wantType:   "image/png",
+			wantLength: "3",
+		},
 		{
 			name:       "shell",
 			path:       "/everything",

@@ -181,3 +181,38 @@ test('requires immutable release assets to carry Vite hash-bearing names', (t) =
   writeFileSync(resolve(paths.embedded, '.vite/manifest.json'), JSON.stringify(manifest));
   assert.throws(() => validateWebAssets(paths), /immutable release asset lacks a content hash/);
 });
+
+test('walks app and shortcut icons relative to the web manifest', (t) => {
+  const paths = releaseCopy(t);
+  appendReleaseFile(paths, 'index.html', '<link rel="manifest" href="/demo/app.webmanifest">');
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({
+    icons: [{ src: '/demo/app.png' }],
+    shortcuts: [{ icons: [{ src: 'shortcut.png' }] }]
+  }));
+  writeReleaseFile(paths, 'demo/app.png', 'app');
+  writeReleaseFile(paths, 'demo/shortcut.png', 'shortcut');
+  validateWebAssets(paths);
+});
+
+test('rejects missing or external web manifest icons', (t) => {
+  const paths = releaseCopy(t);
+  appendReleaseFile(paths, 'index.html', '<link rel="manifest" href="/demo.webmanifest">');
+  writeReleaseFile(paths, 'demo.webmanifest', JSON.stringify({ icons: [{ src: '/missing.png' }] }));
+  assert.throws(() => validateWebAssets(paths), /release asset is missing: missing\.png/);
+  writeReleaseFile(paths, 'demo.webmanifest', JSON.stringify({
+    shortcuts: [{ icons: [{ src: 'https://example.com/icon.png' }] }]
+  }));
+  assert.throws(() => validateWebAssets(paths), /uses an external icon URL/);
+});
+
+test('public app icons have their advertised PNG dimensions', () => {
+  const dir = resolve(root, 'web/public');
+  const manifest = JSON.parse(readFileSync(resolve(dir, 'manifest.webmanifest'), 'utf8'));
+  for (const { icons } of [manifest, ...manifest.shortcuts]) {
+    for (const { src, sizes } of icons) {
+      const png = readFileSync(resolve(dir, '.' + src));
+      assert.equal(png.toString('ascii', 1, 4), 'PNG', src);
+      assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, sizes, src);
+    }
+  }
+});

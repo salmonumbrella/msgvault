@@ -136,8 +136,18 @@ function ignorableReference(value) {
 }
 
 function inspectReferencedFile(path, logicalPath, enqueue, parsers, allowSourceMaps) {
-  if (!/\.(?:css|js|mjs)$/i.test(logicalPath)) return;
+  if (!/\.(?:css|js|mjs|webmanifest)$/i.test(logicalPath)) return;
   const text = readFileSync(path, 'utf8');
+  if (/\.webmanifest$/i.test(logicalPath)) {
+    const manifest = JSON.parse(text);
+    for (const entry of [manifest, ...(manifest.shortcuts ?? [])]) {
+      for (const icon of entry.icons ?? []) {
+        if (typeof icon?.src !== 'string') throw new Error('web app manifest icon src must be a string');
+        enqueue(icon.src, logicalPath, `${logicalPath} icon`, 'external icon URL');
+      }
+    }
+    return;
+  }
   for (const value of sourceMapReferences(text)) {
     if (!allowSourceMaps) throw new Error(`source map is present in release graph: ${value}`);
     enqueue(value, logicalPath, `${logicalPath} source map`);

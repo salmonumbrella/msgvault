@@ -68,6 +68,8 @@ cat > "$home_dir/config.toml" <<'EOF'
 api_port = 0
 bind_addr = "127.0.0.1"
 api_key = "release-smoke-api-key"
+# Fetch the entire release graph anonymously in one burst.
+rate_limit_burst = 512
 
 [analytics]
 engine = "duckdb"

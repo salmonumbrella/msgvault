@@ -35,6 +35,37 @@ describe('appearance preferences', () => {
     expect(document.documentElement.dataset.density).toBe('compact');
   });
 
+  it('matches both browser bar colours to the active surface', async () => {
+    const style = document.createElement('style');
+    style.textContent = `
+      :root { --bg-surface: #fafaf8 }
+      :root.dark { --bg-surface: #14151a }
+      :root.dark[data-kit-theme="terminal"] { --bg-surface: #101010 }
+    `;
+    const metas = ['light', 'dark'].map((scheme) => {
+      const meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      meta.media = `(prefers-color-scheme: ${scheme})`;
+      return meta;
+    });
+    document.head.append(style, ...metas);
+    try {
+      const appearance = await visit();
+      expect(metas.map(meta => meta.content)).toEqual(['#fafaf8', '#fafaf8']);
+      appearance.setTheme('dark');
+      await Promise.resolve();
+      expect(metas.map(meta => meta.content)).toEqual(['#14151a', '#14151a']);
+
+      otherTabSets('msgvault.appearance.theme-name', 'terminal');
+      await Promise.resolve();
+      expect(metas.map(meta => meta.content)).toEqual(['#101010', '#101010']);
+    } finally {
+      document.documentElement.removeAttribute('data-kit-theme');
+      style.remove();
+      metas.forEach(meta => meta.remove());
+    }
+  });
+
   it('keeps a pick in the browser for the next visit', async () => {
     const first = await visit();
     first.setTheme('dark');
