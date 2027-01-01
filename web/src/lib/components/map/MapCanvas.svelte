@@ -251,7 +251,8 @@
   /** Frames these people: the densest stretch when they are spread wider than the map can show. */
   export function fit(shown: PlacedPerson[] = people, animate = true): void {
     if (!map) return;
-    const degrees = 360 * (map.getContainer().clientWidth - 2 * FIT_PADDING) / (512 * 2 ** map.getMinZoom());
+    // At the farthest zoom a wider box stays centred and spills into the padding, so only a pin's 32px face needs room.
+    const degrees = 360 * (map.getContainer().clientWidth - 32) / (512 * 2 ** map.getMinZoom());
     const box = frame(shown, Math.max(0, Math.min(360, degrees)));
     if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: FIT_PADDING, maxZoom: FIT_ZOOM, animate });
   }
@@ -445,8 +446,8 @@
       {#if cardPerson}
         <div class="card kit-popover-card" role="group" aria-label={cardPerson.display_name} {@attach (node) => escapeLayer(dismiss, node)}>
           <strong>{cardPerson.display_name}</strong>
-          {#if cardPerson.organizations.length}<span class="muted">{cardPerson.organizations.join(', ')}</span>{/if}
-          <span class="muted">{placeName(cardPerson)}{#if cardPerson.pin_source === 'town_center'}{' · town center'}{/if}</span>
+          {#if cardPerson.organizations.length}<span class="muted clamped">{cardPerson.organizations.join(', ')}</span>{/if}
+          <span class="muted clamped">{placeName(cardPerson)}{#if cardPerson.pin_source === 'town_center'}{' · town center'}{/if}</span>
           <span class:overdue={cardPerson.days_overdue != null}>{urgentFact(cardPerson)}</span>
           <div class="card-action"><Button size="sm" tone="info" surface="solid" label="Open person" onclick={() => onOpenPerson(cardPerson.id)} /></div>
         </div>
@@ -625,6 +626,15 @@
 
   .muted {
     color: var(--text-secondary);
+  }
+
+  /* Long organizations and addresses would push Open person off a short map. */
+  .clamped {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   .overdue {

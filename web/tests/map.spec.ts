@@ -145,14 +145,20 @@ test('keeps a pin on its place while zooming in', async ({ page }) => {
   }).toBeLessThan(2);
 });
 
-test('fits people far apart north to south on a phone held sideways', async ({ page }) => {
+test('fits people far apart on a phone held either way', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
-  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: [
-    { ...people[3], longitude: 15.6, latitude: 78.2 }, { ...people[4], longitude: -68.3, latitude: -54.8 },
-  ] } }));
+  let apart = [{ ...people[3], longitude: 15.6, latitude: 78.2 }, { ...people[4], longitude: -68.3, latitude: -54.8 }];
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: apart } }));
   await openMap(page);
   await page.getByRole('button', { name: 'Fit all' }).first().click();
   await expect(status(page)).toHaveText('2 in view, of 2 on the map');
+
+  // Upright, these are wider apart than the padded map and still fit across the whole of it.
+  apart = [-87, 0, 87].map((longitude, index) => ({ ...people[index]!, longitude, latitude: 0 }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openMap(page);
+  await page.getByRole('button', { name: 'Fit all' }).first().click();
+  await expect(status(page)).toHaveText('3 in view, of 3 on the map');
 });
 
 test('keeps the zoom when a phone turns sideways and back', async ({ page }) => {
@@ -179,13 +185,25 @@ test('filters by organization and limits the map to a link\'s people', async ({ 
   await expect(pin(page, 'Ana Example')).toBeVisible();
 });
 
-test('keeps the list card inside a phone held sideways', async ({ page }) => {
+test('keeps cards inside a phone held sideways', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   const crowd = Array.from({ length: 60 }, (_, index) => ({ ...people[2], id: index + 1, display_name: `Crowd ${index}` }));
   await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: crowd } }));
   await openMap(page);
   await pin(page, '60 people here, list them').click();
   await expect(card(page)).toContainText('and 10 more');
+  await expectCardInside(page);
+
+  // A long organization and address leave Open person on the map.
+  const wordy = {
+    ...people[4],
+    organizations: ['Example Institute of Applied Mathematics and Computational Sciences', 'Sample University Department of Applied Mathematics'],
+    address: `${'Example Business Park, '.repeat(20)}2 Example Road, Madrid`,
+  };
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: [wordy] } }));
+  await openMap(page, '&mapPeople=5');
+  await pin(page, 'Eli Fictive').click();
+  await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
   await expectCardInside(page);
 });
 
