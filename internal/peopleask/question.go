@@ -102,7 +102,7 @@ func (index *knownValues) typed(kind, value string) Facet {
 		kind = "category"
 	}
 	if !strings.HasPrefix(value, `"`) {
-		if f, n := index.lookup([]string{value}, []string{kind}, false); n > 0 {
+		if f, n := index.lookup([]string{value}, []string{kind}, ""); n > 0 {
 			return f
 		}
 	}
@@ -225,7 +225,9 @@ func (index *knownValues) build() {
 
 // Leave ambiguous values and phrases like "Lisbon office" as words.
 // A shorter filter would hide people who match the whole phrase.
-func (index *knownValues) lookup(words, kinds []string, savedOnly bool) (Facet, int) {
+func (index *knownValues) lookup(words, kinds []string, prep string) (Facet, int) {
+	savedOnly := prep == "at" || prep == "for"
+	allowLowercaseUS := prep == "" || prep == "in" || prep == "from"
 	if index.values == nil {
 		index.build()
 	}
@@ -236,6 +238,9 @@ func (index *knownValues) lookup(words, kinds []string, savedOnly bool) (Facet, 
 			value := strings.TrimRight(run, cutset)
 			var match Facet
 			for _, kind := range kinds {
+				if kind == "place" && !allowLowercaseUS && strings.TrimRight(value, ".") == "us" {
+					continue
+				}
 				facet := Facet{kind, value}
 				if saved, ok := index.values[facet.key()]; ok && (saved || !savedOnly) {
 					if match.Kind != "" {
@@ -272,8 +277,7 @@ func placeQualifier(word string) bool {
 func (q *question) extractKnown(words []string, index *knownValues) string {
 	var rest []string
 	for i := 0; i < len(words); i++ {
-		prep := strings.ToLower(words[i])
-		kinds := after[prep]
+		kinds := after[strings.ToLower(words[i])]
 		start := i + 1
 		if start < len(words) {
 			if pair := after[strings.ToLower(words[i]+" "+words[start])]; pair != nil {
@@ -282,7 +286,7 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 			}
 		}
 		if kinds != nil {
-			if f, n := index.lookup(words[start:], kinds, prep == "at" || prep == "for"); n > 0 {
+			if f, n := index.lookup(words[start:], kinds, strings.ToLower(words[start-1])); n > 0 {
 				q.filters = append(q.filters, f)
 				q.plainFilter = true
 				i = start + n - 1

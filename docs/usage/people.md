@@ -751,8 +751,11 @@ the number of people it finds.
 In plain words, Ask uses the longest name it recognizes. Use `place:"Paris, Texas"`
 or `organization:"Acme Labs"` to match the whole name.
 
-A place matches as you saved it, ignoring capitals and accents: `sao paulo`
-finds São Paulo. If you saved someone in York, "Who do I know in York?" excludes
+A place usually matches regardless of capitals and accents, so `sao paulo`
+finds São Paulo. In plain questions, Ask reads lowercase "us" as the United
+States only after "in" or "from". For the country, use "near US" or `place:us`.
+
+If you saved someone in York, "Who do I know in York?" excludes
 New York. Otherwise, Ask searches for the word "York".
 
 You can also ask about a region or country that a postal address leaves out. Ask
