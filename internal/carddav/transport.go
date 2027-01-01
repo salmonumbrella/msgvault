@@ -178,6 +178,8 @@ func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
 			target = next
 			continue
 		}
+		effectiveURL := *target
+		response.EffectiveURL = &effectiveURL
 		if status >= http.StatusBadRequest {
 			body := response.Body
 			if c.redactResponseBody {
@@ -191,8 +193,6 @@ func (c *Client) Do(ctx context.Context, request Request) (*Response, error) {
 				Precondition: davErrorPrecondition(response.Body),
 			}
 		}
-		effectiveURL := *target
-		response.EffectiveURL = &effectiveURL
 		return response, nil
 	}
 }

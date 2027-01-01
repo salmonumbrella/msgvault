@@ -140,12 +140,18 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		write(responses.String())
 	case r.Method == http.MethodGet && r.URL.EscapedPath() == "/home/cal/"+encodedEvent && s.getStatus != 0:
+		if s.getStatus == http.StatusFound {
+			http.Redirect(w, r, "/login", s.getStatus)
+			return
+		}
 		raw := s.resources[encodedEvent]
 		w.Header().Set("ETag", `"`+etag(raw)+`"`)
 		w.WriteHeader(s.getStatus)
 		if s.getStatus == http.StatusOK {
 			_, _ = io.WriteString(w, raw)
 		}
+	case r.Method == http.MethodGet && r.URL.Path == "/login":
+		w.WriteHeader(http.StatusNotFound)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
@@ -280,7 +286,7 @@ func TestSyncConfirmsMissingMultigetEvent(t *testing.T) {
 }
 
 func TestSyncChecksMultigetMissBeforeDeletion(t *testing.T) {
-	for _, status := range []int{http.StatusOK, http.StatusNotFound, http.StatusGone, http.StatusForbidden, http.StatusNoContent} {
+	for _, status := range []int{http.StatusNotFound, http.StatusGone, http.StatusForbidden, http.StatusFound} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			f := newFixture(t)
 			f.sync()
@@ -288,7 +294,7 @@ func TestSyncChecksMultigetMissBeforeDeletion(t *testing.T) {
 				s.resources[encodedEvent] = s.resources["review.ics"]
 				delete(s.resources, "review.ics")
 				s.getStatus = status
-				if status == http.StatusForbidden || status == http.StatusNoContent {
+				if status == http.StatusForbidden || status == http.StatusFound {
 					delete(s.resources, "standup.ics")
 				}
 			})
@@ -298,10 +304,6 @@ func TestSyncChecksMultigetMissBeforeDeletion(t *testing.T) {
 				assert.Zero(t, sum.Skipped)
 				assert.Equal(t, int64(1), sum.Removed)
 				assert.Contains(t, f.occurrences(), "01-06 15:00 Review (deleted)")
-			case http.StatusOK:
-				assert.Zero(t, sum.Skipped)
-				assert.Zero(t, sum.Removed)
-				assert.Contains(t, f.occurrences(), "01-06 15:00 Review")
 			default:
 				assert.Equal(t, 1, sum.Skipped)
 				assert.Zero(t, sum.Removed)

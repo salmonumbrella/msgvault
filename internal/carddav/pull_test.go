@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -851,6 +853,66 @@ func TestSyncRecoversPendingGroupBeforeImport(t *testing.T) {
 				require.ErrorIs(t, err, carddavrecord.ErrPublicationNotFound)
 			}
 			assert.Equal(t, 1, puts)
+		})
+	}
+}
+
+func TestReadCalendarKeepsBatchesWhenConfirmationTimesOut(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusMultiStatus, http.StatusMethodNotAllowed} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const missed = "/cal/000.ics"
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var responses strings.Builder
+					switch r.Method {
+					case "PROPFIND":
+						responses.WriteString(collectionResponse("/cal/"))
+						for i := range multigetBatch + 1 {
+							responses.WriteString(changedResponse(fmt.Sprintf("/cal/%03d.ics", i), "etag"))
+						}
+					case "REPORT":
+						hrefs := requestedHrefs(readRequestBody(t, r))
+						if len(hrefs) == 1 && status == http.StatusMethodNotAllowed {
+							w.WriteHeader(status)
+							return
+						}
+						for _, href := range hrefs {
+							if href == missed {
+								responses.WriteString(`<D:response><D:href>` + href + `</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`)
+								continue
+							}
+							responses.WriteString(testutil.DAVPropResponse(href, `<D:getetag>etag</D:getetag><C:calendar-data>event</C:calendar-data>`))
+						}
+					case http.MethodGet:
+						if r.URL.Path == missed {
+							<-r.Context().Done()
+							return
+						}
+						w.Header().Set("ETag", "etag")
+						_, _ = io.WriteString(w, "event")
+						return
+					}
+					writeDAVXML(t, w, testutil.DAVMultiStatus(responses.String(), calDAVNamespace))
+				}))
+				transport, ok := server.Client().Transport.(*http.Transport)
+				require.True(t, ok)
+				const origin = "http://127.0.0.1:80"
+				client := newFixtureClient(t, origin, "alice", "secret")
+				client.dialContext = transport.DialContext
+				client.operationTimeout = 250 * time.Millisecond
+				cal := DiscoveredBook{URL: mustParseURL(t, origin+"/cal/"), SupportsMultiget: true}
+				members, err := ReadCalendar(t.Context(), client, cal)
+				require.NoError(t, err)
+				require.Len(t, members, multigetBatch+1)
+				for _, member := range members {
+					if member.Href == origin+missed {
+						assert.ErrorIs(t, member.Err, context.DeadlineExceeded)
+					} else {
+						assert.Equal(t, "event", string(member.Body))
+					}
+				}
+			})
 		})
 	}
 }

@@ -241,8 +241,7 @@ func (r *davRemote) fetchSyncCollection(
 
 // fetchMembers retrieves the bodies for hrefs in multiget batches when the book
 // advertises multiget, downgrading to individual GETs when the advertisement
-// proves wrong. Members that vanished between listing and fetch are returned
-// separately as missing.
+// proves wrong. CardDAV needs vanished members separately for incremental sync.
 func (r *davRemote) fetchMembers(
 	ctx context.Context, book davCollection, collection *url.URL, hrefs []string, budget *Budget,
 ) ([]Member, []string, error) {
@@ -254,37 +253,36 @@ func (r *davRemote) fetchMembers(
 	for offset := 0; offset < len(hrefs); offset += multigetBatch {
 		end := min(offset+multigetBatch, len(hrefs))
 		cards, absent, err := r.fetchMultiget(ctx, collection, hrefs[offset:end], budget)
-		if isStatus(err, http.StatusMethodNotAllowed) || isStatus(err, http.StatusNotImplemented) {
+		fallback := isStatus(err, http.StatusMethodNotAllowed) || isStatus(err, http.StatusNotImplemented)
+		if fallback {
 			cards, absent, err = r.fetchMembersIndividually(ctx, collection, hrefs[offset:], budget)
-			if err != nil {
-				return nil, nil, err
-			}
-			return append(resources, cards...), append(missing, absent...), nil
 		}
 		if err != nil {
 			return nil, nil, err
 		}
 		resources = append(resources, cards...)
-		if !r.calendar {
-			missing = append(missing, absent...)
-			continue
-		}
-		// Some CalDAV servers return 404 for escaped hrefs only in
-		// multiget. Confirm each miss with GET before reconciling deletions.
-		for _, href := range absent {
-			members, gone, err := r.fetchMembersIndividually(ctx, collection, []string{href}, budget)
-			if err != nil {
-				if ctx.Err() != nil || errors.Is(err, ErrOperationLimit) {
-					return nil, nil, err
-				}
-				resources = append(resources, Member{Href: href, Err: err})
-				continue
-			}
-			resources = append(resources, members...)
-			missing = append(missing, gone...)
+		missing = append(missing, absent...)
+		if fallback {
+			break
 		}
 	}
-	return resources, missing, nil
+	if !r.calendar {
+		return resources, missing, nil
+	}
+	// Some CalDAV servers miss escaped hrefs only in multiget. Finish
+	// every batch before spending the remaining deadline on confirmation.
+	for _, href := range missing {
+		members, _, err := r.fetchMembersIndividually(ctx, collection, []string{href}, budget)
+		if err != nil {
+			if errors.Is(err, ErrOperationLimit) {
+				return nil, nil, err
+			}
+			resources = append(resources, Member{Href: href, Err: err})
+			continue
+		}
+		resources = append(resources, members...)
+	}
+	return resources, nil, nil
 }
 
 // fetchEnumeratedSnapshot replaces the book's contents by listing its members
@@ -452,7 +450,11 @@ func (r *davRemote) fetchMembersIndividually(
 	for _, href := range hrefs {
 		response, err := r.do(ctx, Request{Method: http.MethodGet, URL: href}, budget)
 		if isAbsentStatus(err) {
-			missing = append(missing, href)
+			if !r.calendar {
+				missing = append(missing, href)
+			} else if response == nil || response.EffectiveURL == nil || response.EffectiveURL.String() != href {
+				resources = append(resources, Member{Href: href, Err: err})
+			}
 			continue
 		}
 		if errors.Is(err, ErrResponseLimit) {
@@ -461,10 +463,6 @@ func (r *davRemote) fetchMembersIndividually(
 		}
 		if err != nil {
 			return nil, nil, err
-		}
-		if r.calendar && response.StatusCode != http.StatusOK {
-			resources = append(resources, Member{Href: href, Err: &StatusError{StatusCode: response.StatusCode}})
-			continue
 		}
 		effective := response.EffectiveURL
 		if effective == nil {

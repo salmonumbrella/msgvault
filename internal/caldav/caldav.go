@@ -57,8 +57,8 @@ type Summary struct {
 	// Events counts the events the server holds; Changed the ones archived
 	// or replaced by this run.
 	Events, Changed int
-	// Skipped counts resources that could not be read as iCalendar. While
-	// any remain, events missing from the server are not marked deleted.
+	// Skipped counts resources that could not be fetched or parsed.
+	// A skip prevents marking events deleted in that calendar for this run.
 	Skipped  int
 	Removed  int64
 	Duration time.Duration
