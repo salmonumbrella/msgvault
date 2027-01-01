@@ -78,14 +78,12 @@
   const peopleKey = $derived(searchable ? JSON.stringify([text, facets]) : '');
   const valuesKey = $derived(typing ? JSON.stringify([typing.field, typing.partial]) : '');
   /** The last search's outcome. `people` is missing when it failed. */
-  let answer = $state.raw<{ key: string; people?: PalettePerson[] }>();
+  let answer = $state.raw<{ key: string; day: string; people?: PalettePerson[] }>();
   /** The last value list's outcome. `values` is missing when it failed. */
   let choices = $state.raw<{ key: string; field: FacetField; values?: FacetValue[] }>();
   // Rows for earlier text stay listed but disabled, so Enter cannot open one of them.
   const current = $derived(searchable && answer?.key === peopleKey ? answer : undefined);
   const listed = $derived(typing && choices?.field === typing.field ? choices : undefined);
-  // The Directory's date boundaries are UTC days.
-  const today = () => new Date().toISOString().slice(0, 10);
 
   function addFacets(added: Facet[]): void {
     for (const facet of added) facets = [...facets.filter((old) => old.field !== facet.field), facet];
@@ -125,9 +123,11 @@
       return;
     }
     const [asked, pills] = untrack(() => [text, facets] as const);
+    // The Directory's date boundaries are UTC days. The answer keeps its day, so Show all matches it.
+    const day = new Date().toISOString().slice(0, 10);
     return ask(
-      (signal) => findPalettePeople(client, asked, directoryFilters(pills, today()), signal),
-      (people) => (answer = { key, people }),
+      (signal) => findPalettePeople(client, asked, directoryFilters(pills, day), signal),
+      (people) => (answer = { key, day, people }),
     );
   });
 
@@ -193,7 +193,7 @@
     if (!rows.length) {
       return current && facets.length ? [notice('No person matches the filters', 'People')] : exact;
     }
-    const showAll = !searchesAddress(text) && peopleListState(facets, text, today());
+    const showAll = !searchesAddress(text) && peopleListState(facets, text, answer!.day);
     return [
       ...exact,
       ...rows,
@@ -234,7 +234,7 @@
 
   function run(command: PaletteCommand, typed: string): void {
     if (command.id === CREATE_ID) void create(typed);
-    else if (command.id === SHOW_ALL_ID) onshowpeople(peopleListState(facets, typed, today())!);
+    else if (command.id === SHOW_ALL_ID) onshowpeople(peopleListState(facets, typed, answer!.day)!);
     else if (command.id.startsWith(FILTER_ID)) query = `${command.id.slice(FILTER_ID.length)}:`;
     else if (command.id.startsWith(VALUE_ID)) pick(command.id);
     else if (command.id.startsWith(PERSON_ID)) openPerson({ id: Number(command.id.slice(PERSON_ID.length)), label: command.label });

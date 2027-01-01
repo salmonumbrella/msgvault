@@ -84,10 +84,10 @@ export function typedFacet(text: string) {
 
 export async function facetValues(client: APIClient, field: FacetField, partial: string, signal: AbortSignal): Promise<FacetValue[]> {
   const values = await matchingValues(client, field, partial, signal);
-  // Enter picks the first row, so an exact value or label goes ahead of longer ones.
-  const other = ({ facet, label }: FacetValue) =>
-    Number(![label, facet.label.slice(field.length + 1)].some(text => foldText(text) === foldText(partial.trim())));
-  return values.sort((a, b) => other(a) - other(b));
+  // Enter picks the first row: an exact value or label goes first, then one that is exact but for accents.
+  const misses = ({ facet, label }: FacetValue) => [(text: string) => text.toLowerCase(), foldText].filter(fold =>
+    ![label, facet.label.slice(field.length + 1)].some(text => fold(text) === fold(partial.trim()))).length;
+  return values.sort((a, b) => misses(a) - misses(b));
 }
 
 async function matchingValues(client: APIClient, field: FacetField, partial: string, signal: AbortSignal): Promise<FacetValue[]> {
@@ -129,8 +129,7 @@ function contactDay(today: string, amount: number, unit: string): string {
 
 export function directoryFilters(facets: readonly Facet[], today: string): ListDirectoryPeopleParams {
   const filters: ListDirectoryPeopleParams = {};
-  const values = new Map(facets.map(({ field, value }) => [field, value]));
-  for (const [field, value] of values) {
+  for (const { field, value } of facets) {
     switch (field) {
       case 'company': filters.organization = value; break;
       case 'tag': filters.category = value; break;
@@ -140,8 +139,8 @@ export function directoryFilters(facets: readonly Facet[], today: string): ListD
         const match = range.exec(value);
         if (!match) break;
         const day = contactDay(today, Number(match[2]), match[3]!);
-        // Both Directory endpoints are inclusive. Exclude the cutoff day itself.
-        if (match[1] === '<') filters.last_contact_after = directoryDateBoundary(addDays(day, 1), false);
+        // Both Directory endpoints are inclusive: `<` keeps the cutoff day, `>` leaves it out.
+        if (match[1] === '<') filters.last_contact_after = directoryDateBoundary(day, false);
         else filters.last_contact_before = directoryDateBoundary(addDays(day, -1), true);
       }
     }

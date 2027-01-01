@@ -78,7 +78,7 @@ describe('palette facets', () => {
   });
 
   it.each([
-    ['<30D', today, '2026-11-04'], ['<2w', today, '2026-11-20'],
+    ['<30D', today, '2026-11-03'], ['<2w', today, '2026-11-19'],
     ['>6m', today, '2026-06-02'], ['>1m', '2024-03-31', '2024-02-28'],
     ['>1y', '2024-02-29', '2023-02-27'],
   ])('applies %s on %s with inclusive Directory endpoints', (range, day, boundary) => {
@@ -92,8 +92,8 @@ describe('palette facets', () => {
     });
   });
 
-  it('uses the last value per field and clears unrelated People filters and selection', () => {
-    const { facets } = takeFacets('company:Example tag:old group:"Angel investors" tag:investor ', groups);
+  it('combines the filters and clears unrelated People filters and selection', () => {
+    const { facets } = takeFacets('company:Example group:"Angel investors" tag:investor ', groups);
     expect(directoryFilters(facets, today)).toEqual({ organization: 'Example', category: 'investor', group: 4 });
     expect(peopleListState(facets, ' ada ', today)).toEqual({
       workspace: 'relationships', relationshipFacet: 'people', identityQuery: 'ada',
@@ -137,6 +137,8 @@ describe('facetValues', () => {
     ['tag', 'Investor', { categories: [{ value: 'angel investor' }, { value: 'investor' }] }, ['investor', 'angel investor']],
     ['group', 'board', { groups: [{ id: 5, name: 'Advisory Board' }, { id: 4, name: 'Board' }] }, ['Board', 'Advisory Board']],
     ['company', 'example', { organizations: [{ name: 'Example Labs' }, { name: 'Example' }] }, ['Example', 'Example Labs']],
+    ['group', 'Équipe', { groups: [{ id: 1, name: 'Equipe nord' }, { id: 2, name: 'Equipe' }, { id: 3, name: 'Équipe' }] },
+      ['Équipe', 'Equipe', 'Equipe nord']],
   ] as const)('lists the exact %s value first', async (field, partial, data, labels) => {
     const client = createAPIClient(async () => Response.json(data));
     const rows = await facetValues(client, field, partial, signal);

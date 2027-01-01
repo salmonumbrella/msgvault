@@ -324,14 +324,19 @@ it.each([
   expect(searches).not.toContain(typed.trim());
 });
 
-it('counts last contact from the UTC date', async () => {
+it('counts last contact from the UTC date, and Show all keeps the day that was searched', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-03T00:30:00Z'));
   vi.stubEnv('TZ', 'America/Los_Angeles');
   try {
-    const { filtered } = renderPalette(() => people());
+    const { filtered, shown } = renderPalette(() => people(person(7, 'Ada Rivers')));
     await type('contacted:<1d ');
-    await waitFor(() => expect(filtered.at(-1)).toMatchObject({ last_contact_after: '2026-12-03T00:00:00Z' }));
+    await waitFor(() => expect(filtered.at(-1)).toMatchObject({ last_contact_after: '2026-12-02T00:00:00Z' }));
+    await screen.findByRole('option', { name: /Ada Rivers/ });
+    // The palette stays open past UTC midnight.
+    vi.setSystemTime(new Date('2026-12-04T00:30:00Z'));
+    await fireEvent.click(showAll()!);
+    expect(shown).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ directoryLastContactAfter: '2026-12-02' }));
   } finally {
     vi.unstubAllEnvs();
     vi.useRealTimers();
