@@ -23,6 +23,8 @@ export interface Archive {
   failProfiles?: Set<number>;
   failIdentities?: Set<number>;
   failDecisions?: boolean;
+  /** Decisions are answered once this resolves. */
+  holdDecisions?: Promise<void>;
 }
 
 /** A controller over a made-up archive; every request it makes is recorded. */
@@ -34,6 +36,7 @@ export function duplicateArchive(archive: Archive) {
     const url = new URL(request.url), path = url.pathname;
     const id = Number(path.match(/\/(\d+)(?:\/|$)/)?.[1]);
     if (request.method === 'POST') {
+      await archive.holdDecisions;
       if (archive.failDecisions) return Response.json({ error: 'unavailable', message: 'Decision unavailable. Try again.' }, { status: 503 });
       const row = archive.rows.find(row => row.id === id)!;
       archive.rows = archive.rows.filter(row => row.id !== id);

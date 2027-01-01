@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button, Chip, Disclosure, formatShortcutKeys, KbdBadge, overlayScrollbars, RadioGroup } from '@kenn-io/kit-ui';
 
+  import { tick, untrack } from 'svelte';
   import type { IdentityMatchCandidate } from '../../api/generated/models';
   import type { DirectoryReviewController } from '../../directory/review-controller.svelte';
   import { personName } from '../../directory/person-merge';
@@ -38,6 +39,22 @@
   const same = $derived(rows.filter(row => row.same));
   const merge = $derived(!history && candidate.blocker === 'person_merge_required' ? controller.merge : undefined);
   const mergeLabel = $derived(merge ? `Merge into ${choice(sides.findIndex(side => side.id === merge.survivor.person.id))}` : 'Merge');
+
+  let mergeSlot = $state<HTMLElement>();
+  const mergeable = $derived(controller.canMerge);
+  let regain = false;
+  // A browser drops a disabled button's focus, which would leave an armed merge's Enter doing nothing.
+  $effect.pre(() => {
+    const enabled = mergeable;
+    untrack(() => {
+      const button = mergeSlot?.querySelector('button');
+      if (!enabled) regain = controller.armed && document.activeElement === button;
+      else if (regain) {
+        regain = false;
+        void tick().then(() => { if (controller.armed && document.activeElement === document.body) button?.focus(); });
+      }
+    });
+  });
 
   /** Two people with one name need more to tell the choices apart; the ID goes first so a clipped button keeps it. */
   function choice(index: number): string {
@@ -168,7 +185,7 @@
         <Button ariaLabel="Keep separate" disabled={controller.submitting} onclick={() => void controller.queueDecision(candidate, 'reject')}>
           Keep separate{#if !narrow}<KbdBadge keys={formatShortcutKeys('h')} />{/if}
         </Button>
-        <span class="merge">
+        <span class="merge" bind:this={mergeSlot}>
           <Button tone="info" surface={tier === 'check_carefully' ? 'outline' : 'solid'}
             ariaLabel={mergeLabel}
             disabled={!controller.canMerge} onclick={() => void controller.queueDecision(candidate, 'accept')}>
@@ -210,5 +227,7 @@
   .armed:empty { position: absolute; }
   .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--control-gap); }
   .merge { display: flex; min-width: 0; }
+  /* Lets a long name clip instead of pushing the button out of the pane. */
+  .merge :global(.kit-button) { min-width: 0; }
   .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

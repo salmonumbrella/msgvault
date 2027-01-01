@@ -96,6 +96,33 @@ it('arms the merge on Check carefully, and another pair or keeper disarms it', a
   await waitFor(() => expect(controller.pending?.merge?.survivor.person.id).toBe(21));
 });
 
+it.each([['back on Merge', false], ['where the user moved it', true]])('after a save disables an armed Merge, leaves focus %s', async (_, moved) => {
+  let answer!: () => void;
+  await show([savedPair(1, 11, 12), savedPair(2, 21, 22)], { holdDecisions: new Promise<void>(resolve => { answer = resolve; }) });
+  await waitFor(() => expect(merge().disabled).toBe(false));
+  controller.pressSeparate();
+  await waitFor(() => expect(controller.canMerge).toBe(true));
+  await tick();
+  controller.pressMerge();
+  await waitFor(() => expect(document.activeElement).toBe(merge()));
+
+  const saved = controller.settleDecision();
+  await tick();
+  expect(merge().disabled).toBe(true);
+  // A browser drops a disabled button's focus; jsdom keeps it.
+  const away = document.body.appendChild(document.createElement('input'));
+  away.focus();
+  away.remove();
+  if (moved) heading()!.focus();
+  answer();
+  await saved;
+
+  await waitFor(() => expect(merge().disabled).toBe(false));
+  await tick();
+  expect(controller.armed).toBe(true);
+  expect(document.activeElement).toBe(moved ? heading() : merge());
+});
+
 it('merges a Likely pair at once and only after it has loaded', async () => {
   await show([savedPair(1, 11, 12, 'likely')]);
   controller.pressMerge();
