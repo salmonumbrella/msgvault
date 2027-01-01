@@ -306,6 +306,26 @@ func TestPersonImportMessageLink(t *testing.T) {
 	assert.Equal(t, 1, report.Counts.Created)
 }
 
+// A message's report names people, so a match is listed as the person saved,
+// not as the card spells them.
+func TestPersonImportMessageMatchName(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	id := f.CreateMessage("contact-card")
+	_, err := f.Store.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Ada Example", Emails: []store.PersonCreateContact{{Value: "ada@example.com"}}})
+	require.NoError(t, err)
+	in, err := contactfile.Parse(ctx, "vcard", strings.NewReader("BEGIN:VCARD\nVERSION:3.0\nFN:Ada at Work\nEMAIL:ada@example.com\nEND:VCARD\n"))
+	require.NoError(t, err)
+	in.FileName, in.MessageID = "ada.vcf", &id
+	for _, preview := range []bool{true, false} {
+		report, err := f.Store.ImportPeopleContext(ctx, in, preview)
+		require.NoError(t, err)
+		require.Len(t, report.Entries, 1)
+		assert.Equal(t, "matched", report.Entries[0].Outcome)
+		assert.Equal(t, "Ada Example", report.Entries[0].Name, "preview %t", preview)
+	}
+}
+
 func TestPersonImportMultipleOwners(t *testing.T) {
 	f := storetest.New(t)
 	const shared = "family@example.com"

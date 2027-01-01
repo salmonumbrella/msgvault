@@ -34,6 +34,7 @@ describe('isContactCard', () => {
   it.each([
     ['ada.vcf', 'application/octet-stream', true],
     ['ADA.VCF', '', true],
+    ['contact_1.vcard', 'application/octet-stream', true],
     ['attachment', 'text/vcard; charset=utf-8', true],
     ['', 'Text/X-vCard', true],
     ['ada.pdf', 'application/pdf', false],

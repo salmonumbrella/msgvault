@@ -812,8 +812,10 @@ func personImportTx(ctx context.Context, tx *loggedTx, id int64) (*PersonImport,
 		return nil, sql.ErrNoRows
 	}
 	r := &reports[0]
-	rows, err := tx.QueryContext(ctx, `SELECT ordinal,name,outcome,COALESCE(person_uid,''),error
- FROM person_import_entries WHERE import_id=? AND (? OR outcome IN ('with_history','review','failed','skipped')) ORDER BY ordinal`, id, r.MessageID != nil)
+	// A match is listed as the person saved, whose name the card may not share.
+	rows, err := tx.QueryContext(ctx, `SELECT e.ordinal,COALESCE(NULLIF(p.display_name,''),e.name),e.outcome,COALESCE(e.person_uid,''),e.error
+ FROM person_import_entries e LEFT JOIN persons p ON e.outcome='matched' AND p.vcard_uid=e.person_uid
+ WHERE e.import_id=? AND (? OR e.outcome IN ('with_history','review','failed','skipped')) ORDER BY e.ordinal`, id, r.MessageID != nil)
 	if err != nil {
 		return nil, err
 	}

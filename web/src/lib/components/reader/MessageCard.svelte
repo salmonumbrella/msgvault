@@ -457,6 +457,12 @@
     gap: var(--space-3);
   }
 
+  /* A card's button keeps clear of the rows around it, another card's button included. */
+  .attachments li.card + li,
+  .attachments li + li.card {
+    margin-top: var(--space-3);
+  }
+
   .card a {
     min-width: 0;
     overflow-wrap: anywhere;

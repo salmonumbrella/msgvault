@@ -41,7 +41,8 @@ export function isContactCard(filename: string, mimeType: string): boolean {
   const name = filename.trim().toLowerCase();
   // iMessage gives shared places this name.
   if (name.endsWith('.loc.vcf')) return false;
-  return name.endsWith('.vcf') || ['text/vcard', 'text/x-vcard'].includes(normalizeMime(mimeType));
+  // Telegram Desktop exports shared contacts as .vcard, which not every host types as one.
+  return name.endsWith('.vcf') || name.endsWith('.vcard') || ['text/vcard', 'text/x-vcard'].includes(normalizeMime(mimeType));
 }
 
 /** Books that publish everyone saved; null when they couldn't be read. */

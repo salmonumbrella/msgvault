@@ -68,11 +68,16 @@
     gap: var(--space-3);
     min-width: 0;
   }
-  /* A line with nothing to open sits where the others' titles do, in their type. */
+  /* A line with nothing to open reads as the others' titles do. */
   .lines > p {
-    padding: var(--space-2) 0 var(--space-2) calc(14px + var(--space-3));
+    padding: var(--space-2) 0;
+    color: var(--text-primary);
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-medium);
+  }
+  /* Beside a line that opens, it starts where that line's title does, past the chevron. */
+  .lines:has(:global(.kit-disclosure)) > p {
+    padding-left: calc(14px + var(--space-3));
   }
   p {
     margin: 0;

@@ -154,8 +154,8 @@ can appear twice.
 
 ## Save a contact card from a message
 
-When someone sends you a contact card (a `.vcf` file) by email or chat, you can
-save it in the Web UI without downloading it:
+When someone sends you a contact card (a `.vcf` or `.vcard` file) by email or
+chat, you can save it in the Web UI without downloading it:
 
 1. Open the message, or open the file in **Files**, and select **Save
    contact…** by the file.
