@@ -16,7 +16,7 @@ func TestScheduledRequest(t *testing.T) {
 		t.Run(when, func(t *testing.T) {
 			job, _, create := scheduledRepo(t)
 			require.NoError(t, job.Run(t.Context()))
-			assert.Equal(t, "scheduled", job.Status().Snapshots[0].Tag)
+			assert.Equal(t, "scheduled", job.Status("").Snapshots[0].Tag)
 			_, err := create(t.Context(), "older")
 			require.NoError(t, err)
 			job.Keep = 1
@@ -46,7 +46,7 @@ func TestScheduledRequest(t *testing.T) {
 			}
 			require.NoError(t, job.Run(t.Context()))
 			require.NoError(t, job.Run(t.Context()))
-			status := job.Status()
+			status := job.Status("")
 			require.Len(t, status.Snapshots, 1)
 			snap := status.Snapshots[0]
 			assert.Equal(t, "manual", snap.Tag)
@@ -58,8 +58,8 @@ func TestScheduledRequest(t *testing.T) {
 
 func TestScheduledStatus(t *testing.T) {
 	job, _, create := scheduledRepo(t)
-	assert.Equal(t, "none", Scheduled{}.Status().State)
-	assert.Equal(t, "never_run", job.Status().State)
+	assert.Equal(t, "none", Scheduled{}.Status("").State)
+	assert.Equal(t, "never_run", job.Status("").State)
 	require.NoError(t, job.Run(t.Context()))
 	good := savedStatus(t, job)
 	id, err := create(t.Context(), "second")
@@ -73,6 +73,8 @@ func TestScheduledStatus(t *testing.T) {
 		{"legacy", "on_time", "not_checked"},
 		{"unreadable", "unknown", "not_checked"},
 		{"failed check", "failed", "failed"},
+		{"verified on retry", "on_time", "checked"},
+		{"save failed", "failed", "not_checked"},
 		{"interrupted", "failed", "not_checked"},
 		{"newer snapshot", "on_time", "not_checked"},
 		{"prune", "on_time", "checked"},
@@ -83,6 +85,7 @@ func TestScheduledStatus(t *testing.T) {
 			b := job
 			b.StatusPath = t.TempDir() + "/status.json"
 			status := good
+			var jobError string
 			status.LastAttempt = attempt{At: now, Error: "failure"}
 			switch tc.name {
 			case "missing":
@@ -98,20 +101,36 @@ func TestScheduledStatus(t *testing.T) {
 					status.Repo = t.TempDir()
 				case "legacy":
 					status.Repo = ""
-				case "failed check":
+				case "failed check", "verified on retry":
 					status.LastAttempt.SnapshotID = id
 					status.LastAttempt.CheckFailed = true
-					status.LastAttempt.At, err = time.Parse(time.RFC3339, job.Status().Snapshots[1].CreatedAt)
+					status.LastAttempt.At, err = time.Parse(time.RFC3339, job.Status("").Snapshots[1].CreatedAt)
 					require.NoError(t, err)
-				case "newer snapshot":
+					if tc.name == "verified on retry" {
+						status.LastVerified.SnapshotID = id
+					}
+				case "save failed", "newer snapshot":
 					status.LastAttempt.At = now.Add(-2 * time.Minute)
+					jobError = status.LastAttempt.Error
 				case "prune":
 					status.LastVerified.SnapshotID = id
 					status.LastAttempt.PruneFailed = true
+					jobError = status.LastAttempt.Error
 				}
 				require.NoError(t, status.save(b.StatusPath))
 			}
-			out := b.Status()
+			if tc.name == "save failed" {
+				run := b
+				run.StatusPath = t.TempDir()
+				run.Requested.Store(true)
+				err := run.Run(t.Context())
+				require.Error(t, err)
+				jobError = err.Error()
+			}
+			out := b.Status(jobError)
+			if tc.name == "save failed" {
+				assert.Equal(t, jobError, out.Error)
+			}
 			assert.Equal(t, tc.state, out.State)
 			assert.Equal(t, tc.name == "failed check", out.CheckFailed)
 			assert.Equal(t, tc.name == "prune", out.PruneFailed)

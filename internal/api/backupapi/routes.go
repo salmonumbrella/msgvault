@@ -50,21 +50,23 @@ func (resolve Routes) Register(api huma.API) {
 
 func (h Handler) status(w http.ResponseWriter) {
 	var out BackupStatusResponse
+	var lastError string
 	if h.Scheduler != nil {
 		for _, job := range h.Scheduler.JobStatus() {
 			if job.Name == backupcmd.JobName {
 				out.Running = job.Running || job.Queued || job.Pending
 				out.NextRun = job.NextRun
+				lastError = job.LastError
 				break
 			}
 		}
 	}
-	out.BackupStatus = h.Job.Status()
+	out.BackupStatus = h.Job.Status(lastError)
 	apiwire.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h Handler) start(w http.ResponseWriter) {
-	if h.Scheduler == nil || !h.Scheduler.IsJobScheduled(backupcmd.JobName) || h.Job.Requested == nil {
+	if h.Scheduler == nil || !h.Scheduler.IsJobScheduled(backupcmd.JobName) {
 		apiwire.WriteError(w, http.StatusConflict, "backup_not_scheduled", "No backup schedule is in use. Set one, then restart msgvault.")
 		return
 	}

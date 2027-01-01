@@ -29,19 +29,19 @@ type BackupStatus struct {
 	Snapshots   []BackupSnapshot `json:"snapshots"`
 }
 
-func (b Scheduled) Status() BackupStatus {
+func (b Scheduled) Status(jobError string) BackupStatus {
 	out := BackupStatus{Repo: b.Repo, Schedule: b.Schedule, Keep: b.Keep, State: "none"}
 	if b.Repo == "" {
 		return out
 	}
 	out.State = "unknown"
-	if err := b.fillStatus(&out); err != nil {
+	if err := b.fillStatus(&out, jobError); err != nil {
 		out.Error = err.Error()
 	}
 	return out
 }
 
-func (b Scheduled) fillStatus(out *BackupStatus) error {
+func (b Scheduled) fillStatus(out *BackupStatus, jobError string) error {
 	r, err := backup.Open(b.Repo)
 	if err != nil {
 		return fmt.Errorf("opening backup repository: %w", err)
@@ -53,7 +53,8 @@ func (b Scheduled) fillStatus(out *BackupStatus) error {
 	slices.Reverse(snapshots)
 	status, readErr := b.readStatus()
 	last := status.LastAttempt
-	failed := last.Error != "" && !last.PruneFailed
+	failed := last.Error != "" && !last.PruneFailed &&
+		(last.SnapshotID == "" || last.SnapshotID != status.LastVerified.SnapshotID)
 	for _, m := range snapshots {
 		stats, err := backupapp.ParseStats(m.Stats)
 		if err != nil {
@@ -83,7 +84,11 @@ func (b Scheduled) fillStatus(out *BackupStatus) error {
 	if readErr != nil {
 		return fmt.Errorf("reading backup status: %w", readErr)
 	}
-	if failed || last.PruneFailed {
+	// The job may have failed to save its attempt, leaving an older result on disk.
+	if jobError != "" && jobError != last.Error {
+		failed = true
+		out.Error = jobError
+	} else if failed || last.PruneFailed {
 		out.Error, out.CheckFailed, out.PruneFailed = last.Error, last.CheckFailed, last.PruneFailed
 	}
 	switch {
