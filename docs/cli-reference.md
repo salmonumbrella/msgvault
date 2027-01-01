@@ -1029,7 +1029,7 @@ above a list that opens the draft. Text added outside the markers of a bold word
 with no other formatting isn't bold.
 
 To delete a paragraph, list item, or other whole line, leave it out of `--body`.
-Deleting a linked word or line removes the link if no text or image remains.
+Deleting a whole linked line removes the link if no text or image remains.
 This can also work in tables and on lines separated by line breaks, but some
 deletions there are refused. If a linked
 address spans two lines, you can't delete just one of them.
