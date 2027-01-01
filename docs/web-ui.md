@@ -524,7 +524,9 @@ Each active filter appears as a chip with a remove button. The **Sort** menu
 orders profiles by **Most recent**, **Name**, or **Least recently contacted**.
 
 A group is also a filter on this list, but the **Filter** menu doesn't offer
-it. Open it from **Settings → People → Groups** with **Show in People**.
+it. Open it from **Settings → People → Groups** with **Show in People**, or
+[filter by group in the command palette](#keyboard-controls) and choose **Show
+all in People**.
 
 When you select a saved profile, msgvault opens **Messages** and the calendar
 if the person has archived activity, or **Details** if they do not. Each field
@@ -931,6 +933,33 @@ organizations and last contact date when msgvault has them. If no result has
 the name you typed, **Create person** saves it as a new person and opens their
 page. The palette doesn't list senders you haven't saved. Search for them in
 **People** before creating someone who has already written to you.
+
+To narrow saved people, type a filter name and a colon, such as `tag:`, and
+choose a value from the list. You can also type the whole filter followed by a
+space. Type `filter` to see all five:
+
+| Filter | Example | Keeps |
+|---|---|---|
+| Company | `company:"Example Labs"` | People who currently work there |
+| Tag | `tag:investor` | People with that tag |
+| Group | `group:Board` | Members of that group |
+| Keep in touch | `touch:overdue` | `overdue`; `due`, which is due today or overdue; `listed`, anyone on a [contact list](usage/people.md#keep-in-touch-with-contact-lists); or `none`, anyone without one |
+| Last contact | `contacted:>6m` | `<30d` is within the last 30 days, and `>6m` is more than 6 months ago. Use `d`, `w`, `m`, or `y` for days, weeks, months, or years |
+
+If you type a company, tag, or group yourself, use its full name, with quotes
+if it contains spaces. Each filter becomes a pill in front of your text, and
+the people listed match every pill and the text. For example, `tag:investor
+contacted:>6m` followed by a space finds investors you haven't talked to in six
+months. People with no recorded contact don't match `contacted:`.
+
+A second filter of the same kind replaces the first. To remove a pill, select
+its **×**, or press `Backspace` when the box is empty. Closing the palette
+removes them all. **Create person** isn't offered while a pill is set.
+
+Choose **Show all in People** below the results to open the full list with the
+same text and filters. It isn't offered with a `touch:` pill, or when you
+search for an email address or phone number, because the **People** list can't
+run those searches.
 
 Before you type, **Recent** starts with the last three people you opened or
 created from the palette. This list is kept only in this browser.
