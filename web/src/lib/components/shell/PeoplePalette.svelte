@@ -51,12 +51,7 @@
     const asked = text;
     const controller = new AbortController();
     const search = debounce(async () => {
-      let people: PalettePerson[] | undefined;
-      try {
-        people = await findPalettePeople(client, asked, controller.signal);
-      } catch {
-        people = undefined;
-      }
+      const people = await findPalettePeople(client, asked, controller.signal).catch(() => undefined);
       if (!controller.signal.aborted) answer = { text: asked, people };
     }, SEARCH_DEBOUNCE_MS);
     search();
@@ -102,17 +97,13 @@
 
   async function create(name: string): Promise<void> {
     const failed = "Couldn't create the person";
-    const report = (message: string) => showFlash(message, { tone: 'danger', durationMs: 8000 });
     try {
       const { data, error } = await createStandalonePerson({ name }, client);
-      if (!data) {
-        report(errorMessage(error, failed));
-        return;
-      }
+      if (!data) throw new Error(errorMessage(error, failed));
       openPerson({ id: data.id, label: name });
       oncreated();
     } catch (cause: unknown) {
-      report(errorMessage(cause, failed));
+      showFlash(errorMessage(cause, failed), { tone: 'danger', durationMs: 8000 });
     }
   }
 
