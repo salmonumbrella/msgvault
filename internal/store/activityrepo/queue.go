@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"go.kenn.io/msgvault/internal/store/activityrecord"
@@ -197,12 +198,15 @@ func (r *Repository) ExpandActivityConversationQueueContext(ctx context.Context,
 	return claimed, err
 }
 
-// ParticipantPage retains the exact cursor read so a concurrent promotion
-// can restart the participant without losing work to an older page.
 type ParticipantPage struct {
 	MessageIDs []int64
+	cursors    []participantCursor
+}
+
+type participantCursor struct {
 	key, value string
-	next       activityrecord.ProjectionProgress
+	progress   activityrecord.ProjectionProgress
+	lastID     int64
 }
 
 func (r *Repository) ParticipantPageContext(ctx context.Context, limit int) (ParticipantPage, bool, error) {
@@ -210,25 +214,48 @@ func (r *Repository) ParticipantPageContext(ctx context.Context, limit int) (Par
 	if limit <= 0 {
 		return page, false, activityrecord.ErrInvalid
 	}
-	err := r.db.QueryRowContext(ctx, `
-		SELECT key, value FROM archive_metadata
-		WHERE `+activityrecord.ParticipantCursorSQL+` ORDER BY key LIMIT 1`).Scan(&page.key, &page.value)
-	if errors.Is(err, sql.ErrNoRows) {
-		return page, false, nil
-	}
+	rows, err := r.db.QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE `+activityrecord.ParticipantCursorSQL+` ORDER BY key`)
 	if err != nil {
-		return page, false, fmt.Errorf("read participant cursor: %w", err)
+		return page, false, fmt.Errorf("read participant cursors: %w", err)
 	}
-	id, err := strconv.ParseInt(page.key[len(activityrecord.ParticipantCursorPrefix):], 10, 64)
-	if err != nil {
-		return page, false, fmt.Errorf("parse participant cursor key: %w", err)
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var c participantCursor
+		if err := rows.Scan(&c.key, &c.value); err != nil {
+			return page, false, err
+		}
+		page.cursors = append(page.cursors, c)
 	}
-	if err := json.Unmarshal([]byte(page.value), &page.next); err != nil {
-		return page, false, fmt.Errorf("decode participant cursor: %w", err)
+	if err := rows.Err(); err != nil {
+		return page, false, err
 	}
-	after := page.next.AfterID
+	for i := range page.cursors {
+		c := &page.cursors[i]
+		id, err := strconv.ParseInt(c.key[len(activityrecord.ParticipantCursorPrefix):], 10, 64)
+		if err != nil {
+			return page, false, fmt.Errorf("parse participant cursor key: %w", err)
+		}
+		if err := json.Unmarshal([]byte(c.value), &c.progress); err != nil {
+			return page, false, fmt.Errorf("decode participant cursor: %w", err)
+		}
+		ids, err := r.participantMessages(ctx, id, c.progress.AfterID, limit+1)
+		if err != nil {
+			return page, false, fmt.Errorf("load participant activity: %w", err)
+		}
+		if len(ids) > 0 {
+			c.lastID = ids[len(ids)-1]
+			page.MessageIDs = append(page.MessageIDs, ids...)
+			slices.Sort(page.MessageIDs)
+			page.MessageIDs = slices.Compact(page.MessageIDs)
+			page.MessageIDs = page.MessageIDs[:min(limit, len(page.MessageIDs))]
+		}
+	}
+	return page, len(page.cursors) > 0, nil
+}
+
+func (r *Repository) participantMessages(ctx context.Context, id, after int64, limit int) ([]int64, error) {
 	// Bound each source before deduplicating messages shared by several roles.
-	ids, err := dbcore.QueryIDs(ctx, r.db, nil, `
+	return dbcore.QueryIDs(ctx, r.db, nil, `
 		WITH sent AS (
 			SELECT m.id FROM messages m JOIN activity_events e ON e.message_id = m.id
 			WHERE m.sender_id = ? AND m.id > ? ORDER BY m.id LIMIT ?
@@ -248,30 +275,32 @@ func (r *Repository) ParticipantPageContext(ctx context.Context, limit int) (Par
 		)
 		SELECT id FROM sent UNION SELECT id FROM received UNION SELECT id FROM rooms
 		ORDER BY id LIMIT ?`,
-		id, after, limit+1, id, after, limit+1, id, after, limit+1, limit+1)
-	if err != nil {
-		return page, false, fmt.Errorf("load participant activity: %w", err)
-	}
-	page.next.AfterID = 0
-	if len(ids) > limit {
-		ids = ids[:limit]
-		page.next.AfterID = ids[limit-1]
-	}
-	page.MessageIDs = ids
-	return page, true, nil
+		id, after, limit, id, after, limit, id, after, limit, limit)
 }
 
+// AdvanceParticipantPageContext compares original values so a later save can restart any cursor.
 func (r *Repository) AdvanceParticipantPageContext(ctx context.Context, page ParticipantPage) error {
+	var last int64
+	if len(page.MessageIDs) > 0 {
+		last = page.MessageIDs[len(page.MessageIDs)-1]
+	}
 	return r.owner.WriteOnce(ctx, func(tx dbcore.BoundTx) error {
-		if page.next.AfterID == 0 {
-			_, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key = ? AND value = ?`, page.key, page.value)
-			return err
+		for _, c := range page.cursors {
+			if c.lastID <= last {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key = ? AND value = ?`, c.key, c.value); err != nil {
+					return err
+				}
+				continue
+			}
+			c.progress.AfterID = max(c.progress.AfterID, last)
+			value, err := json.Marshal(c.progress)
+			if err != nil {
+				return fmt.Errorf("encode participant cursor: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = ? AND value = ?`, string(value), c.key, c.value); err != nil {
+				return err
+			}
 		}
-		value, err := json.Marshal(page.next)
-		if err != nil {
-			return fmt.Errorf("encode participant cursor: %w", err)
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE archive_metadata SET value = ? WHERE key = ? AND value = ?`, string(value), page.key, page.value)
-		return err
+		return nil
 	})
 }

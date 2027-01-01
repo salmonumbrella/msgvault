@@ -19,7 +19,7 @@ type ProjectionProgress struct {
 
 // RecordPersonChange pairs with one identity bump under the identity lock.
 // Keep analytics invalidation and reject in-flight batches without expiring
-// every projected event. A zero personID denotes deletion.
+// every projected event. Pass zero for deletion or already marked contacts.
 func RecordPersonChange(ctx context.Context, tx dbcore.BoundTx, personID int64, participants []int64) error {
 	var token string
 	if err := tx.QueryRowContext(ctx, `
@@ -43,6 +43,31 @@ func RecordPersonChange(ctx context.Context, tx dbcore.BoundTx, personID int64, 
 	for _, id := range participants {
 		if err := dbcore.SetMetadataValue(ctx, tx, ParticipantCursorPrefix+strconv.FormatInt(id, 10), string(value)); err != nil {
 			return err
+		}
+	}
+	if len(participants) > 1 {
+		// The new token identifies just this change. UNION counts each address
+		// once even when it appears in several roles on the same message.
+		_, err = tx.ExecContext(ctx, `
+			WITH changed AS (
+				SELECT CAST(substr(key, length('`+ParticipantCursorPrefix+`') + 1) AS BIGINT) AS id
+				FROM archive_metadata WHERE `+ParticipantCursorSQL+` AND value = ?
+			), roles AS (
+				SELECT id, sender_id FROM messages WHERE sender_id IN (SELECT id FROM changed)
+				UNION
+				SELECT message_id, participant_id FROM message_recipients WHERE participant_id IN (SELECT id FROM changed)
+				UNION
+				SELECT m.id, cp.participant_id FROM conversation_participants cp
+				JOIN messages m ON m.conversation_id = cp.conversation_id
+				WHERE cp.participant_id IN (SELECT id FROM changed)
+				  AND NOT EXISTS (SELECT 1 FROM message_recipients mr
+					WHERE mr.message_id = m.id AND mr.recipient_type IN ('to', 'cc', 'bcc'))
+			)
+			UPDATE person_contact_state SET dirty_at = `+tx.Now()+`
+			WHERE person_id IN (SELECT person_id FROM activity_event_persons
+				WHERE message_id IN (SELECT id FROM roles GROUP BY id HAVING COUNT(*) > 1))`, string(value))
+		if err != nil {
+			return fmt.Errorf("mark shared activity contacts: %w", err)
 		}
 	}
 	if personID == 0 {

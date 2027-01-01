@@ -1806,6 +1806,8 @@ func TestPersonSaveKeepsOverdueDates(t *testing.T) {
 	sam := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
 	id := f.NewMessage().WithSentAt(now).Create(t, f.Store)
 	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{sam}, []string{"Sam"}))
+	owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, []string{"Owner"}))
 	p, err := NewProjector(activityrepo.New(f.Store), Options{})
 	require.NoError(t, err)
 	_, err = p.RunOnce(ctx)
@@ -1836,15 +1838,39 @@ func TestPersonSaveKeepsOverdueDates(t *testing.T) {
 	assert.Equal(t, store.CadenceUnknown, state.CadenceStatus)
 	require.NoError(t, f.Store.DeletePerson(person.ID, person.Revision))
 	t.Run("deletion", check)
+	_, err = p.RunOnce(ctx)
+	require.NoError(t, err)
+	point, err := f.Store.AddPersonContactPointContext(ctx, lee.ID, store.PersonContactPointInput{
+		AddressKind: store.ContactAddressEmail, OriginalValue: "sam@example.com",
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	f.Store.AttachSavedContacts(ctx)
+	t.Run("attached", check)
+	checkLee := func(want *time.Time) {
+		t.Helper()
+		_, err := p.RunOnce(ctx)
+		require.NoError(t, err)
+		state, err := f.Store.ContactStateContext(ctx, lee.ID, now)
+		require.NoError(t, err)
+		assert.False(t, state.Stale)
+		assert.Equal(t, want, state.LastContactAt)
+	}
+	checkLee(&now)
+	require.NoError(t, f.Store.SupersedePersonContactPointContext(ctx, lee.ID, point.Envelope.ID, nil))
+	t.Run("removed", check)
+	checkLee(nil)
 }
 
 func TestPersonSaveResumesMemberHistory(t *testing.T) {
 	ctx := t.Context()
 	f, _, avery := projectorFixture(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC), false)
 	member := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
+	second := f.EnsureParticipant("lee@example.com", "Lee", "example.com")
 	room, err := f.Store.EnsureConversationWithType(f.Source.ID, "sam-chat", "direct_chat", "Chat")
 	require.NoError(t, err)
 	require.NoError(t, f.Store.EnsureConversationParticipant(room, member, "member"))
+	require.NoError(t, f.Store.EnsureConversationParticipant(room, second, "member"))
 	last := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
 	for i := range 3 {
 		m := f.NewMessage().WithSourceMessageID(fmt.Sprintf("member-%d", i)).WithIsFromMe(true).WithSentAt(last.AddDate(0, 0, i-2)).Build()
@@ -1860,13 +1886,17 @@ func TestPersonSaveResumesMemberHistory(t *testing.T) {
 	require.NoError(t, err)
 	person, _, err := f.Store.CreatePersonFromParticipant(member)
 	require.NoError(t, err)
+	lee, _, err := f.Store.CreatePersonFromParticipant(second)
+	require.NoError(t, err)
 	limited, err := NewProjector(repo, Options{BatchSize: 1, MaxBatches: 1})
 	require.NoError(t, err)
 	total := 0
 	for range 8 {
 		state, err := f.Store.ContactStateContext(ctx, person.ID, last)
 		require.NoError(t, err)
-		require.True(t, state.Stale)
+		if total < 3 {
+			assert.True(t, state.Stale)
+		}
 		other, err := f.Store.ContactStateContext(ctx, avery, last)
 		require.NoError(t, err)
 		assert.False(t, other.Stale)
@@ -1878,11 +1908,13 @@ func TestPersonSaveResumesMemberHistory(t *testing.T) {
 		require.ErrorIs(t, err, ErrWorkRemaining)
 	}
 	assert.Equal(t, 3, total)
-	state, err := f.Store.ContactStateContext(ctx, person.ID, last)
-	require.NoError(t, err)
-	assert.False(t, state.Stale)
-	assert.Equal(t, &last, state.LastContactAt)
-	assert.EqualValues(t, 3, state.InteractionCount)
+	for _, id := range []int64{person.ID, lee.ID} {
+		state, err := f.Store.ContactStateContext(ctx, id, last)
+		require.NoError(t, err)
+		assert.False(t, state.Stale)
+		assert.Equal(t, &last, state.LastContactAt)
+		assert.EqualValues(t, 3, state.InteractionCount)
+	}
 }
 
 func TestPersonSaveChangesSharedAudience(t *testing.T) {
@@ -1902,24 +1934,31 @@ func TestPersonSaveChangesSharedAudience(t *testing.T) {
 	p, err := NewProjector(activityrepo.New(f.Store), Options{MaxDirectCounterparts: 2})
 	require.NoError(t, err)
 	run := func() { t.Helper(); _, err := p.RunOnce(ctx); require.NoError(t, err) }
-	check := func(want time.Time) {
+	check := func(want *time.Time) {
 		t.Helper()
 		state, err := f.Store.ContactStateContext(ctx, avery, recent)
 		require.NoError(t, err)
+		if want == nil {
+			assert.True(t, state.Stale)
+			return
+		}
 		assert.False(t, state.Stale)
-		assert.Equal(t, &want, state.LastContactAt)
+		assert.Equal(t, want, state.LastContactAt)
 	}
 	run()
-	check(old)
+	check(&old)
 	person, _, err := f.Store.CreatePersonFromParticipant(first)
 	require.NoError(t, err)
-	check(old)
+	check(nil)
+	_, err = p.RecomputeStale(ctx)
+	require.NoError(t, err)
+	check(nil)
 	run()
-	check(recent)
+	check(&recent)
 	require.NoError(t, f.Store.DeletePerson(person.ID, person.Revision))
-	check(recent)
+	check(nil)
 	run()
-	check(old)
+	check(&old)
 }
 
 func TestPersonSavePreservesRevisionPass(t *testing.T) {

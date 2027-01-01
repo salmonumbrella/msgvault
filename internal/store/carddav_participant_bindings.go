@@ -250,28 +250,32 @@ func cardDAVManualOwners(bindings map[int64]cardDAVParticipantBinding, members [
 
 func (s *Store) applyCardDAVParticipantBindingsTx(ctx context.Context, tx *loggedTx, plan *cardDAVParticipantBindingPlan) error {
 	changed := cardDAVPersonSet{}
+	var participants []int64
 	for _, binding := range plan.remove {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM person_participants WHERE person_id = ? AND participant_id = ? AND carddav_owned = TRUE`, binding.personID, binding.participantID); err != nil {
 			return fmt.Errorf("release CardDAV participant binding: %w", err)
 		}
 		changed[binding.personID] = struct{}{}
+		participants = append(participants, binding.participantID)
 	}
 	for _, binding := range plan.add {
 		if _, err := s.bindPersonParticipantsOwnedTx(ctx, tx, binding.personID, []int64{binding.participantID}, personMemberOwner{cardDAV: true}); err != nil {
 			return err
 		}
 		changed[binding.personID] = struct{}{}
+		participants = append(participants, binding.participantID)
 	}
-	return s.finishAutomaticMemberChangesTx(ctx, tx, changed)
+	return s.finishAutomaticMemberChangesTx(ctx, tx, changed, participants)
 }
 
 // finishAutomaticMemberChangesTx updates what depends on the members of people,
 // after automatic members came or went.
-func (s *Store) finishAutomaticMemberChangesTx(ctx context.Context, tx *loggedTx, changed cardDAVPersonSet) error {
+func (s *Store) finishAutomaticMemberChangesTx(ctx context.Context, tx *loggedTx, changed cardDAVPersonSet, participants []int64) error {
 	if len(changed) == 0 {
 		return nil
 	}
-	for _, personID := range slices.Sorted(maps.Keys(changed)) {
+	people := slices.Sorted(maps.Keys(changed))
+	for _, personID := range people {
 		if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, personID); err != nil {
 			return err
 		}
@@ -289,7 +293,10 @@ func (s *Store) finishAutomaticMemberChangesTx(ctx context.Context, tx *loggedTx
 	if _, err := s.bumpIdentityRevisionContext(ctx, tx); err != nil {
 		return err
 	}
-	return s.coalescePersonSweepPeopleTx(ctx, tx, slices.Sorted(maps.Keys(changed)))
+	if err := activityrecord.RecordPersonChange(ctx, s.coreTx(tx), 0, participants); err != nil {
+		return err
+	}
+	return s.coalescePersonSweepPeopleTx(ctx, tx, people)
 }
 
 // Confirmation is a provenance-only change: membership and its revisions stay
