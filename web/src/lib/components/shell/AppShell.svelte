@@ -1824,7 +1824,7 @@
 {/if}
 
 
-<PeoplePalette bind:open={paletteOpen} {client} {recentPeople} onopenperson={openDirectoryPerson} oncreated={() => void directoryController.reloadFirstPage()} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
+<PeoplePalette bind:open={paletteOpen} {client} {recentPeople} onopenperson={openDirectoryPerson} oncreated={() => void directoryController.reloadFirstPage()} onask={(askQuestion) => commitNavigation({ workspace: 'ask', askQuestion, activeRow: null })} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
 
 {#if keyboardHelpOpen}
   <KeyboardHelp

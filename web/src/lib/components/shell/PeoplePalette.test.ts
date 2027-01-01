@@ -32,6 +32,7 @@ function renderPalette(
   });
   const opened = vi.fn();
   const created = vi.fn();
+  const asked = vi.fn();
   const ran: string[] = [];
   render(PeoplePalette, {
     open: true,
@@ -39,11 +40,12 @@ function renderPalette(
     recentPeople: new RecentPeople(),
     onopenperson: opened,
     oncreated: created,
+    onask: asked,
     commands,
     fallbacks: (query: string) => [{ id: 'search:archive', label: `Search archive for "${query}"`, section: 'Search' }],
     onrun: (command: PaletteCommand) => ran.push(command.id),
   });
-  return { searches, writes, opened, created, ran };
+  return { searches, writes, opened, created, asked, ran };
 }
 
 const people = (...rows: ReturnType<typeof person>[]) => Response.json({ people: rows });
@@ -66,10 +68,11 @@ it('lists people in the server order, and Enter opens and remembers the first', 
     expect.stringMatching(/Ada Rivers.*Example Labs/),
     expect.stringContaining('Adam Lane'),
     'Search archive for "ada"',
+    'Ask about “ada”',
     'Create person "ada"',
   ]);
   const headings = [...document.querySelectorAll('.kit-command-palette__section')];
-  expect(headings.map((heading) => heading.textContent!.trim())).toEqual(['People', 'Search', 'Create']);
+  expect(headings.map((heading) => heading.textContent!.trim())).toEqual(['People', 'Search', 'Ask', 'Create']);
   await enter();
   expect(opened).toHaveBeenCalledExactlyOnceWith(7);
   expect(JSON.parse(localStorage.getItem(RECENT_KEY)!)).toEqual([{ id: 7, label: 'Ada Rivers' }]);
@@ -139,8 +142,8 @@ it('shows three recent people when empty and none among other matches', async ()
   const { opened, searches } = renderPalette(() => people());
   await screen.findByRole('option', { name: 'Recent 1' });
   expect(options()).toEqual(['Recent 1', 'Recent 2', 'Recent 3', 'People'].map((label) => expect.stringContaining(label)));
-  await type('?');
-  expect(options()).toEqual(['Search archive for "?"']);
+  await type('!');
+  expect(options()).toEqual(['Search archive for "!"']);
   // Outlast the search debounce, which the next input would otherwise cancel.
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(searches).toEqual([]);
@@ -184,4 +187,42 @@ it('says a failed search failed and offers no Create', async () => {
   expect(failed.getAttribute('aria-disabled')).toBe('true');
   expect(screen.queryByRole('option', { name: /Create person/ })).toBeNull();
   expect(screen.getByRole('option', { name: 'Search archive for "Noor Example"' }).getAttribute('aria-selected')).toBe('true');
+});
+
+it('lists only the question after `?`, searches no people, and Enter asks it', async () => {
+  const { asked, searches, ran } = renderPalette(() => people(), undefined, [
+    { id: 'view:1', label: 'Ask ? who climbs', section: 'Saved views' },
+  ]);
+  await type(' ?  who climbs ');
+  expect(options()).toEqual(['Ask about “who climbs”']);
+  // Outlast the search debounce.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(searches).toEqual([]);
+  await enter();
+  expect(asked).toHaveBeenCalledExactlyOnceWith('who climbs');
+  expect(ran).toEqual([]);
+});
+
+it('says a question is too short to ask, and Enter does nothing', async () => {
+  const { asked, ran } = renderPalette(() => people());
+  for (const typed of ['?', '? ab']) {
+    await type(typed);
+    expect(options()).toEqual(['Type 3 or more letters to ask']);
+    expect(screen.getByRole('option').getAttribute('aria-disabled')).toBe('true');
+    await enter();
+  }
+  expect(asked).not.toHaveBeenCalled();
+  expect(ran).toEqual([]);
+  expect(screen.getByRole('combobox')).toBeTruthy();
+});
+
+it('offers to ask text without `?` between Search archive and Create, and asks only when chosen', async () => {
+  const { asked, ran } = renderPalette(() => people());
+  await type('Noor Example');
+  await screen.findByRole('option', { name: /Create person/ });
+  expect(options()).toEqual(['Search archive for "Noor Example"', 'Ask about “Noor Example”', 'Create person "Noor Example"']);
+  expect(screen.getByRole('option', { name: /Search archive/ }).getAttribute('aria-selected')).toBe('true');
+  await fireEvent.click(screen.getByRole('option', { name: 'Ask about “Noor Example”' }));
+  expect(asked).toHaveBeenCalledExactlyOnceWith('Noor Example');
+  expect(ran).toEqual([]);
 });
