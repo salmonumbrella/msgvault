@@ -618,7 +618,7 @@ func containsStatus(statuses []int, candidate int) bool {
 // errorCode reads the code from a conflict's error envelope; other failures
 // are classified by status alone.
 func errorCode(resp *http.Response) string {
-	if resp.StatusCode != http.StatusConflict {
+	if resp.StatusCode != http.StatusConflict && resp.StatusCode != http.StatusPreconditionFailed {
 		return ""
 	}
 	var envelope struct {

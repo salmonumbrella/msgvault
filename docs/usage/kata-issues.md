@@ -133,8 +133,9 @@ quote more of the sentence.
 [agenda](people.md), and an optional `list` within that agenda (`list` requires
 `person_id`). `link` takes `{"evidence":[...]}` and adds each new passage to
 an existing issue in the configured project as a comment quoting it, leaving
-the description untouched. If the issue moved to another project, `link`
-returns `kata_issue_outside_project`.
+the description untouched. If the issue moves to another project before
+`link` records the quote, `link` returns `kata_issue_outside_project` without
+adding the quote, even if you use the old ref, the short ID, or the issue UID.
 
 Repeating `link` changes nothing, even after the source syncs again, as long as
 the passage's words and the text before it stay the same. `link` records each
@@ -243,7 +244,8 @@ msgvault kata context example#ab12
 ```
 
 When Kata permits access, pass a qualified ref such as `other#ab12` to read an
-issue in another project.
+issue in another project. If Kata still recognizes an old ref after a move,
+`context` shows the issue's current project and ref.
 
 The first line shows the issue's ref, status, and title, followed by each cited
 passage with its current state in the archive and its source. If you link a

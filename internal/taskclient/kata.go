@@ -16,6 +16,8 @@ import (
 
 const minKataAPISchemaVersion = "0.21.0"
 
+var ErrOutsideProject = errors.New("kata issue is outside the configured project")
+
 // KataClient speaks Kata's native issue API. Its transport shares the generic
 // client's endpoint validation, authentication, timeouts, and response limits.
 type KataClient struct {
@@ -202,7 +204,7 @@ func (c *KataClient) SearchOpenIssues(ctx context.Context, project, query string
 		if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrInvalidRef) {
 			return nil, false, err
 		}
-		if err == nil {
+		if err == nil && issue.Project == project {
 			exact = &issue
 		}
 	}
@@ -288,17 +290,39 @@ func (c *KataClient) CreateTaskReused(ctx context.Context, project, idempotencyK
 	return task, response.Reused != nil && *response.Reused, err
 }
 
+// SplitRef returns the named project and short ref, defaulting to project
+// for an unqualified ref.
+func SplitRef(project, issueRef string) (string, string, error) {
+	if named, short, qualified := strings.Cut(strings.TrimSpace(issueRef), "#"); qualified {
+		if named == "" {
+			return "", "", ErrInvalidRef
+		}
+		return named, short, nil
+	}
+	return project, issueRef, nil
+}
+
 func (c *KataClient) GetTask(ctx context.Context, project, taskID string) (KataTask, error) {
 	if err := validatePathSegment(taskID); err != nil {
 		return KataTask{}, fmt.Errorf("%w: invalid path identity", ErrInvalidRef)
 	}
-	path, err := c.issuePath(ctx, project, "/"+taskID)
+	id, err := c.resolveProject(ctx, project)
 	if err != nil {
 		return KataTask{}, err
 	}
 	var response kata.ShowIssueResponseBody
+	path := "/api/v1/projects/" + strconv.FormatInt(id, 10) + "/issues/" + taskID
 	if err := c.transport.doJSON(ctx, http.MethodGet, path, nil, nil, &response, http.StatusOK); err != nil {
 		return KataTask{}, err
+	}
+	// Kata follows old refs across moves. Only a move needs another lookup.
+	if response.Issue.ProjectID != id {
+		var current kata.ShowProjectResponseBody
+		path = "/api/v1/projects/" + strconv.FormatInt(response.Issue.ProjectID, 10)
+		if err := c.transport.doJSON(ctx, http.MethodGet, path, nil, nil, &current, http.StatusOK); err != nil {
+			return KataTask{}, err
+		}
+		project = current.Project.Name
 	}
 	labels := make([]string, 0, len(response.Labels))
 	for _, label := range response.Labels {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kata "go.kenn.io/kata"
 	"go.kenn.io/msgvault/internal/testutil/katatest"
 )
 
@@ -69,6 +70,13 @@ func TestSearchOpenIssues(t *testing.T) {
 	require.NoError(err)
 	require.Len(budgetMatches, 1)
 	assert.Equal(budget.UID, budgetMatches[0].UID)
+	const other = "01HZNQ7VFPK1XGD8R5MABCD4EY"
+	_, err = native.Service.EnsureProject(t.Context(), kata.ProjectSpec{UID: other, Name: "other"})
+	require.NoError(err)
+	native.Endpoint(server).MoveIssue(t, budget.UID, budget.Revision, other)
+	moved, _, err := client.SearchOpenIssues(t.Context(), katatest.Project, budget.QualifiedRef, 25)
+	require.NoError(err)
+	assert.Empty(moved)
 	closedMatches, _, err := client.SearchOpenIssues(t.Context(), katatest.Project, closed.QualifiedRef, 25)
 	require.NoError(err)
 	require.Len(closedMatches, 1)

@@ -241,6 +241,17 @@ func (state resolvedAs) ResolveAround(context.Context, kataevidence.Reference, i
 	return kataevidence.Resolution{State: kataevidence.State(state)}, nil
 }
 
+type movingEvidence struct {
+	kataissues.Evidence
+
+	move func()
+}
+
+func (e movingEvidence) ResolveAround(ctx context.Context, ref kataevidence.Reference, around int) (kataevidence.Resolution, error) {
+	e.move()
+	return e.Evidence.ResolveAround(ctx, ref, around)
+}
+
 // A retry under the same key answers with the issue the key filed, however it
 // changed since, and names it when the request itself changed.
 func TestCreateRetryUnderTheSameKey(t *testing.T) {
@@ -296,13 +307,29 @@ func TestCreateRetryUnderTheSameKey(t *testing.T) {
 		created, err := f.service.Create(t.Context(), "key-moved", input)
 		require.NoError(err)
 		require.NotContains(created.Issue.Metadata, personagenda.ListMetadataKey, "an issue for no one belongs on no agenda")
-		f.kata.endpoint().MoveIssue(t, created.Issue.UID, created.Issue.Revision, "01HZNQ7VFPK1XGD8R5MABCD4EY")
+		linker := *f.service
+		linker.Evidence = movingEvidence{linker.Evidence, func() {
+			f.kata.endpoint().MoveIssue(t, created.Issue.UID, created.Issue.Revision, "01HZNQ7VFPK1XGD8R5MABCD4EY")
+		}}
+		next := f.evidence(t, f.evidence(t, 0).NextRune)
+		_, err = linker.Link(t.Context(), created.Issue.QualifiedRef, []kataevidence.Reference{next.Reference})
+		require.ErrorIs(err, kataissues.ErrOutsideProject)
 
 		again, err := f.service.Create(t.Context(), "key-moved", input)
 		require.NoError(err)
 		require.True(again.Replayed)
 		require.Equal(created.Issue.UID, again.Issue.UID)
 		require.Equal("other", again.Issue.Project)
+		require.Equal(created.Issue.Metadata, again.Issue.Metadata)
+		require.Empty(commentsOf(t, f.kata, created.Issue.UID))
+
+		// Context accepts the old project, the configured default, and the new project.
+		for _, ref := range []string{created.Issue.QualifiedRef, created.Issue.Ref, again.Issue.QualifiedRef} {
+			page, err := f.service.Context(t.Context(), ref, 0)
+			require.NoError(err)
+			assert.Equal(t, again.Issue.QualifiedRef, page.Issue.QualifiedRef, ref)
+			assert.Equal(t, "other", page.Issue.Project, ref)
+		}
 
 		// Link writes only to the configured project, so the moved issue and
 		// any other project are out of reach, and Kata sees no write.
@@ -314,12 +341,17 @@ func TestCreateRetryUnderTheSameKey(t *testing.T) {
 			{"missing#abcd", kataissues.ErrOutsideProject},
 			{"#abcd", taskclient.ErrInvalidRef},
 		} {
-			_, err = f.service.Link(t.Context(), tc.ref, []kataevidence.Reference{f.evidence(t, f.evidence(t, 0).NextRune).Reference})
+			_, err = f.service.Link(t.Context(), tc.ref, []kataevidence.Reference{next.Reference})
 			require.ErrorIs(err, tc.err, tc.ref)
 		}
 		still, err := f.service.Create(t.Context(), "key-moved", input)
 		require.NoError(err)
 		require.Equal(again.Issue.Revision, still.Issue.Revision)
+
+		_, err = f.service.Kata.MutateMetadataKey(t.Context(), "other", still.Issue.UID, kataissues.EvidenceMetadataKey, still.Issue.Metadata[kataissues.EvidenceMetadataKey], kataissues.Envelope{Version: 2})
+		require.NoError(err)
+		_, err = f.service.Link(t.Context(), created.Issue.Ref, input.Evidence)
+		require.ErrorIs(err, kataissues.ErrOutsideProject)
 	})
 	t.Run("issue deleted in Kata", func(t *testing.T) {
 		require := require.New(t)
@@ -492,6 +524,23 @@ func TestLinkSurvivesUnrelatedEditsBetweenReadAndWrite(t *testing.T) {
 		require.Nil(entry.Pending)
 	}
 	require.Len(commentsOf(t, f.kata, created.Issue.UID), 3)
+
+	// The issue moves after the evidence is saved but before Link reads it back.
+	const other = "01HZNQ7VFPK1XGD8R5MABCD4EY"
+	_, err = f.kata.service.EnsureProject(t.Context(), kata.ProjectSpec{UID: other, Name: "other"})
+	require.NoError(err)
+	moved, err := f.service.Create(t.Context(), "key-move", kataissues.CreateInput{Title: "Review the budget", Evidence: []kataevidence.Reference{first.Reference}})
+	require.NoError(err)
+	move := func() {
+		saved, err := f.service.Kata.GetTask(t.Context(), katatest.Project, moved.Issue.UID)
+		if assert.NoError(t, err) {
+			f.kata.endpoint().MoveIssue(t, saved.UID, saved.Revision, other)
+		}
+	}
+	f.kata.afterMetadata.Store(&move)
+	_, err = f.service.Link(t.Context(), moved.Issue.QualifiedRef, []kataevidence.Reference{mine.Reference})
+	require.ErrorIs(err, kataissues.ErrOutsideProject)
+	require.Empty(commentsOf(t, f.kata, moved.Issue.UID))
 }
 
 func TestLinkCapsWhatAnIssueHolds(t *testing.T) {

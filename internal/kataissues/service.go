@@ -23,7 +23,7 @@ var (
 	ErrUnsupportedEvidence = errors.New("issue evidence metadata is not supported")
 	ErrIssueChanged        = errors.New("kata issue kept changing")
 	ErrIssueFull           = errors.New("kata issue quotes too many passages")
-	ErrOutsideProject      = errors.New("kata issue is outside the configured project")
+	ErrOutsideProject      = taskclient.ErrOutsideProject
 )
 
 // RequestMetadataKey records the hash of the request that created an issue,
@@ -39,6 +39,7 @@ type Kata interface {
 	GetTask(ctx context.Context, project, taskID string) (taskclient.KataTask, error)
 	FindActionTask(ctx context.Context, project, action string) (taskclient.KataTask, bool, error)
 	FindMetadataTasks(ctx context.Context, project, key string, limit int) ([]taskclient.KataTask, error)
+	MutateMetadata(ctx context.Context, project, taskID, revision string, patch map[string]any) (taskclient.KataTask, error)
 	MutateMetadataKey(ctx context.Context, project, taskID, key string, previous, value any) (taskclient.KataTask, error)
 	AddComment(ctx context.Context, project, taskID, idempotencyKey, body string) error
 }
@@ -167,10 +168,10 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 	if err != nil {
 		return taskclient.KataTask{}, err
 	}
-	// Writes stay in the configured project, the scope --allow-kata-writes
+	// New evidence stays in the configured project, the scope --allow-kata-writes
 	// grants, even when the credential reaches others. An issue moved to
 	// another project takes new evidence there through Kata itself.
-	project, issueRef, err := s.splitRef(issueRef)
+	project, issueRef, err := taskclient.SplitRef(s.Project, issueRef)
 	if err != nil {
 		return taskclient.KataTask{}, err
 	}
@@ -179,7 +180,14 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 	}
 	resolved := map[string]quotation{}
 	for range maxLinkAttempts {
-		current, envelope, err := s.issueEvidence(ctx, project, issueRef)
+		current, err := s.Kata.GetTask(ctx, project, issueRef)
+		if err != nil {
+			return taskclient.KataTask{}, err
+		}
+		if current.Project != project {
+			return taskclient.KataTask{}, ErrOutsideProject
+		}
+		envelope, err := issueEnvelope(current)
 		if err != nil {
 			return taskclient.KataTask{}, err
 		}
@@ -231,8 +239,8 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 				return taskclient.KataTask{}, ErrIssueFull
 			}
 			merged := Envelope{Version: 1, Entries: append(slices.Clone(envelope.Entries), entries...)}
-			// Guarding only the evidence key lets unrelated edits land between attempts.
-			updated, err := s.Kata.MutateMetadataKey(ctx, project, current.UID, EvidenceMetadataKey, current.Metadata[EvidenceMetadataKey], merged)
+			// A move changes the revision even when the evidence key stays the same.
+			updated, err := s.Kata.MutateMetadata(ctx, project, current.UID, current.Revision, map[string]any{EvidenceMetadataKey: merged})
 			if guardFailed(err) {
 				continue
 			}
@@ -282,19 +290,6 @@ func (s *Service) Citing(ctx context.Context, keys []string, limit int) ([]taskc
 	return issues, incomplete, nil
 }
 
-// splitRef returns the project and issue a ref names. A qualified ref names
-// its project, such as an issue moved after filing; Kata decides whether the
-// caller may reach it.
-func (s *Service) splitRef(issueRef string) (string, string, error) {
-	if named, short, qualified := strings.Cut(strings.TrimSpace(issueRef), "#"); qualified {
-		if named == "" {
-			return "", "", taskclient.ErrInvalidRef
-		}
-		return named, short, nil
-	}
-	return s.Project, issueRef, nil
-}
-
 // issueEvidence reads an issue and the evidence it records.
 func (s *Service) issueEvidence(ctx context.Context, project, issueRef string) (taskclient.KataTask, Envelope, error) {
 	current, err := s.Kata.GetTask(ctx, project, issueRef)
@@ -304,13 +299,15 @@ func (s *Service) issueEvidence(ctx context.Context, project, issueRef string) (
 	if err != nil {
 		return taskclient.KataTask{}, Envelope{}, err
 	}
-	envelope := Envelope{Version: 1}
+	envelope, err := issueEnvelope(current)
+	return current, envelope, err
+}
+
+func issueEnvelope(current taskclient.KataTask) (Envelope, error) {
 	if value, ok := current.Metadata[EvidenceMetadataKey]; ok {
-		if envelope, err = parseEnvelope(value); err != nil {
-			return taskclient.KataTask{}, Envelope{}, err
-		}
+		return parseEnvelope(value)
 	}
-	return current, envelope, nil
+	return Envelope{Version: 1}, nil
 }
 
 // postPending posts the comment each pending passage on the issue still owes,
@@ -319,6 +316,9 @@ func (s *Service) issueEvidence(ctx context.Context, project, issueRef string) (
 // guard compares, so another link's entries survive it.
 func (s *Service) postPending(ctx context.Context, project string, current taskclient.KataTask) (taskclient.KataTask, error) {
 	for range maxLinkAttempts {
+		if current.Project != project {
+			return taskclient.KataTask{}, ErrOutsideProject
+		}
 		value, ok := current.Metadata[EvidenceMetadataKey]
 		if !ok {
 			return current, nil
@@ -361,10 +361,10 @@ func (s *Service) postPending(ctx context.Context, project string, current taskc
 	return taskclient.KataTask{}, ErrIssueChanged
 }
 
-// guardFailed reports whether a guarded metadata write lost to another edit,
-// the one conflict worth reading the issue again for.
+// guardFailed reports whether a guarded metadata write lost to another edit.
 func guardFailed(err error) bool {
-	return errors.Is(err, taskclient.ErrConflict) && taskclient.ErrorCode(err) == "metadata_guard_failed"
+	code := taskclient.ErrorCode(err)
+	return errors.Is(err, taskclient.ErrConflict) && (code == "metadata_guard_failed" || code == "revision_conflict")
 }
 
 // rejectedWrite reports any other conflict as Kata refusing the write.

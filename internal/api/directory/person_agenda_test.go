@@ -3,6 +3,7 @@ package directory_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -39,6 +40,9 @@ func (f *fakePersonAgendaOperations) Create(_ context.Context, _ int64, key stri
 }
 func (f *fakePersonAgendaOperations) Link(_ context.Context, _ int64, taskID, list string) (personagenda.Item, error) {
 	f.linkedID = taskID
+	if f.err != nil {
+		return personagenda.Item{}, f.err
+	}
 	return personagenda.Item{UID: "01LINKED", Ref: taskID, QualifiedRef: "msgvault#" + taskID, Project: "msgvault", Title: "Linked", Revision: "2", List: list, Status: "open", State: personagenda.StateOpen}, nil
 }
 func (f *fakePersonAgendaOperations) Unlink(_ context.Context, _ int64, taskID string) (personagenda.Item, error) {
@@ -135,12 +139,19 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 	}{
 		{"Kata unavailable", context.DeadlineExceeded, http.StatusServiceUnavailable, "task_integration_unavailable"},
 		{"missing UID", personagenda.ErrPersonIdentity, http.StatusConflict, "person_identity_required"},
+		{"moved issue", taskclient.ErrOutsideProject, http.StatusUnprocessableEntity, "kata_issue_outside_project"},
 		{"lookup failure", personagenda.ErrIdentityLookup, http.StatusServiceUnavailable, "person_identity_unavailable"},
 		{"oversized Kata response", taskclient.ErrResponseTooLarge, http.StatusServiceUnavailable, "task_response_too_large"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := newAgendaServer(t, &fakePersonAgendaOperations{err: tc.err})
-			response := organizationRequest(t, server, http.MethodGet, "/api/v1/people/42/agenda", nil, "")
+			method, path := http.MethodGet, "/api/v1/people/42/agenda"
+			var body []byte
+			if errors.Is(tc.err, taskclient.ErrOutsideProject) {
+				method, path = http.MethodPost, path+"/links"
+				body = []byte(`{"ref":"moved"}`)
+			}
+			response := organizationRequest(t, server, method, path, body, "")
 			require.Equal(t, tc.status, response.Code, response.Body.String())
 			assert.Contains(t, response.Body.String(), tc.code)
 		})
