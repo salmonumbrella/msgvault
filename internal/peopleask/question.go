@@ -71,6 +71,8 @@ var placeOnly = []string{"place"}
 var after = map[string][]string{
 	"in": localKinds, "from": localKinds,
 	"near": placeOnly, "around": placeOnly, "going to": placeOnly,
+	"visiting": placeOnly, "heading to": placeOnly, "flying to": placeOnly,
+	"travelling to": placeOnly, "traveling to": placeOnly,
 	"lives in": placeOnly, "live in": placeOnly, "living in": placeOnly, "based in": placeOnly,
 	"in category": {"category"}, "tagged": {"category"},
 	"at": {"organization", "place"}, "for": {"organization", "place"},
@@ -185,7 +187,7 @@ func (q *question) usesRequestWords() bool {
 
 func requestWord(form string) bool {
 	switch form {
-	case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "there",
+	case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "going", "there",
 		"friends", "contacts", "person", "everyone", "everybody", "anybody", "somebody", "you", "show", "find", "list", "about", "into":
 		return true
 	}
