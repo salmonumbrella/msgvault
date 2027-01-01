@@ -37,6 +37,8 @@ export function workspaceLabel(id: ExploreWorkspace): string {
   return [...NAVIGATION_ITEMS, SETTINGS_ITEM].find((item) => item.id === id)?.label ?? 'msgvault';
 }
 
+export const CLEARED_PEOPLE_FILTERS = { relationshipSaved: false, relationshipShowAll: false, relationshipCadence: '' as const, relationshipDueWithinDays: null, directoryContactState: '', directoryCategory: '', directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '' };
+
 function peopleDestination() {
   return {
     workspace: 'relationships' as const,
@@ -65,19 +67,13 @@ export function relationshipDestination(participantID: number) {
 export function cadenceDestination(cadence: Exclude<ExploreURLState['relationshipCadence'], ''>) {
   return {
     ...peopleDestination(),
+    ...CLEARED_PEOPLE_FILTERS,
     relationshipCadence: cadence,
     relationshipSort: 'closest' as const,
     relationshipShowAll: true,
-    relationshipSaved: false,
     filters: [],
     identityQuery: '',
     directoryQuery: '',
-    directoryContactState: '',
-    directoryCategory: '',
-    directoryOrganization: '',
-    directoryPrimaryChannel: '',
-    directoryLastContactAfter: '',
-    directoryLastContactBefore: '',
   };
 }
 

@@ -95,7 +95,6 @@
   // on open and on Try again only: the read costs too much for the minute refresh.
   // Asking for the days that end today skips Timeline's search for older history.
   async function loadMeetings(): Promise<void> {
-    if (readingMeetings) return;
     readingMeetings = true;
     try {
       timeline = await readTimeline(client, { mode: 'day', days: 1 }, signal);

@@ -18,7 +18,7 @@
     personRow: Snippet<[number, string | undefined, string]>;
     onRetryMeetings: () => void;
     onCatchUp: () => void;
-    onOpenPeople: (cadence: RelationshipsHTTPRequestCadence) => void;
+    onOpenPeople: (cadence?: RelationshipsHTTPRequestCadence) => void;
     onOpenPerson: (id: number) => void;
     onOpenMessage: (id: number) => void;
     onOpenMeeting: (messageID: number) => void;
@@ -73,7 +73,7 @@
           {/if}
         {:else}
           <p class="line">No one is on a contact list yet</p>
-          <Button label="Choose people" surface="soft" size="sm" onclick={() => onOpenPeople('no_list')} />
+          <Button label="Choose people" surface="soft" size="sm" onclick={() => onOpenPeople()} />
         {/if}
       </div>
     </Card>

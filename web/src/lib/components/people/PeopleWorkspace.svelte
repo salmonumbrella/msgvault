@@ -13,6 +13,7 @@
   import type { ValidatedPersonMergeRequired, PersonMergeSuccess } from '../../directory/person-merge';
   import PersonBindingConflictModal from '../directory/PersonBindingConflictModal.svelte';
   import SplitPane from '../layout/SplitPane.svelte';
+  import { CLEARED_PEOPLE_FILTERS } from '../shell/navigation';
   import PeopleList, { type PeopleRow } from './PeopleList.svelte';
   import { messageCount } from '../../util/format';
   import PossibleDuplicates from './PossibleDuplicates.svelte';
@@ -156,7 +157,7 @@
     void tick().then(focusList);
   }
   function focusList(): void { root?.querySelector<HTMLElement>('[aria-label="People results"]')?.focus(); }
-  function reset(): void { onNavigate({ relationshipSaved: false, relationshipShowAll: false, relationshipCadence: '', relationshipDueWithinDays: null, directoryContactState: '', directoryCategory: '', directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '' }); }
+  function reset(): void { onNavigate(CLEARED_PEOPLE_FILTERS); }
   const filterSections = $derived<FilterDropdownSection[]>([{ items: [
     { id: 'duplicates', active: false, label: 'Possible duplicates', onSelect: () => onNavigate({ peopleDuplicates: true, identityState: 'candidate' }) },
     { id: 'saved', label: 'Saved', active: saved, closeOnSelect: false, onSelect: () => onNavigate({ relationshipSaved: !saved }) },

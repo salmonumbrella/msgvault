@@ -454,7 +454,7 @@ describe('Pulse workspace', () => {
     await screen.findByText('No one is on a contact list yet');
     expect(card('Keeping up').queryByRole('img')).toBeNull();
     await fireEvent.click(button('Choose people'));
-    expect(onOpenPeople).toHaveBeenLastCalledWith('no_list');
+    expect(onOpenPeople).toHaveBeenLastCalledWith();
     cadence_coverage = { total: 3, no_list: 1, scheduled: 2, overdue: 0, unknown: 0 };
     await vi.advanceTimersByTimeAsync(60_000);
     await screen.findByText('2 of 2 within cadence');
