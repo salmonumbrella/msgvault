@@ -536,7 +536,7 @@ groups.
 In Settings you can make, rename, reorder, and delete groups, change their
 icons, add people, and open a group's people in the People list. **Undo** takes
 out the person you just added. To remove people later, use the API. See
-[Settings › People](/docs/web-ui/#background-jobs-and-past-runs) for the controls.
+[Settings › People](/docs/web-ui/#people-catalog-settings) for the controls.
 
 With the API, send `{"name":"Investors","icon":"briefcase"}` to
 `POST /api/v1/person-groups`. The new group goes last. Names must be unique

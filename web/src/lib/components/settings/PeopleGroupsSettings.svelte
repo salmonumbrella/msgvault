@@ -37,7 +37,8 @@
     { value: 'gem', label: 'Gem', icon: Gem },
     { value: 'coffee', label: 'Coffee', icon: Coffee },
   ];
-  const iconFor = (value: string) => (icons.find(option => option.value === value) ?? icons[0]!).icon;
+  const optionFor = (value?: string) => icons.find(option => option.value === value) ?? icons[0]!;
+  const iconFor = (value: string) => optionFor(value).icon;
   const people = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'person' : 'people'}`;
 
   let groups = $state<PersonGroup[]>([]);
@@ -46,8 +47,7 @@
   let refused = $state('');
   let moving = $state(false);
   let renaming = $state<number>();
-  // The dialog that makes a group, or changes the icon of the one it holds.
-  let editing = $state<{ group?: PersonGroup }>();
+  let editing = $state<{ group?: PersonGroup }>(); // The dialog: a new group, or this group's icon.
   let name = $state('');
   let icon = $state('users');
   let saving = $state(false);
@@ -63,8 +63,20 @@
   let searchAbort: AbortController | undefined;
 
   const button = (label: string) => Array.from(root?.querySelectorAll('button') ?? []).find(node => node.getAttribute('aria-label') === label);
-  const refusal = (result: { error?: { message?: string }; response: Response }, fallback: string) =>
-    result.response.status === 409 ? 'A group with this name exists' : result.error?.message ?? fallback;
+  const focusNewGroup = () => root?.querySelector<HTMLElement>('header button')?.focus();
+  const refusals: Record<string, string> = { person_group_name_taken: 'A group with this name exists', person_group_not_found: 'This group no longer exists', person_profile_not_found: 'This person no longer exists' };
+
+  // Every write: clears the last notice, and returns a refusal in plain words, reloading an out-of-date list first.
+  async function write<Result extends { error?: { error?: string }; response: Response }>(pending: Promise<Result>, fallback: string, invalid = fallback): Promise<Result | string> {
+    refused = '';
+    try {
+      const result = await pending;
+      if (result.response.ok) return result;
+      const code = result.error?.error ?? '';
+      if (code === 'person_group_not_found' || code === 'invalid_person_group') await load();
+      return code === 'invalid_person_group' ? invalid : refusals[code] ?? fallback;
+    } catch { return fallback; }
+  }
 
   async function load(): Promise<void> {
     listAbort?.abort();
@@ -87,7 +99,7 @@
 
   function edit(group?: PersonGroup): void {
     name = '';
-    icon = group?.icon ?? 'users';
+    icon = optionFor(group?.icon).value;
     saveError = '';
     editing = { group };
   }
@@ -96,23 +108,21 @@
     if (!editing || saving || (!editing.group && !name.trim())) return;
     saving = true;
     saveError = '';
-    try {
-      const response = editing.group
-        ? await patchPersonGroup({ groupId: editing.group.id }, { icon }, client)
-        : await createPersonGroup({ name: name.trim(), icon }, client);
-      if (response.data) {
-        editing = undefined;
-        await load();
-      } else saveError = refusal(response, 'Could not save group.');
-    } catch { saveError = 'Could not save group.'; }
-    finally { saving = false; }
+    const result = await write(editing.group
+      ? patchPersonGroup({ groupId: editing.group.id }, { icon }, client)
+      : createPersonGroup({ name: name.trim(), icon }, client), 'Could not save group.');
+    // A pressed Create was disabled while saving, which dropped focus.
+    if (typeof result === 'string') { saveError = result; root?.querySelector<HTMLElement>('[aria-label="Name"]')?.focus(); }
+    else { editing = undefined; await load(); }
+    saving = false;
   }
 
   async function rename(group: PersonGroup, next: string): Promise<string | void> {
-    refused = '';
-    const response = await patchPersonGroup({ groupId: group.id }, { name: next }, client);
-    if (!response.data) return refusal(response, 'Could not rename group.');
-    await load();
+    const result = await write(patchPersonGroup({ groupId: group.id }, { name: next }, client), 'Could not rename group.', 'A group needs a name');
+    if (typeof result !== 'string') return load();
+    // A group deleted elsewhere takes its field with it, so the page says why.
+    if (!groups.some(other => other.id === group.id)) refused = result;
+    return result;
   }
 
   async function move(index: number, step: -1 | 1): Promise<void> {
@@ -122,17 +132,10 @@
     ids.splice(index + step, 0, group.id);
     const pressed = document.activeElement;
     moving = true;
-    refused = '';
-    try {
-      const response = await reorderPersonGroups({ group_ids: ids }, client);
-      if (response.data) groups = response.data.groups;
-      else {
-        refused = response.error?.message ?? 'Could not move group.';
-        // The route refuses an order that misses a group made or deleted elsewhere.
-        await load();
-      }
-    } catch { refused = 'Could not move group.'; }
-    finally { moving = false; }
+    const result = await write(reorderPersonGroups({ group_ids: ids }, client), 'Could not move group.', 'The groups changed elsewhere. Try again.');
+    if (typeof result === 'string') refused = result;
+    else groups = result.data!.groups;
+    moving = false;
     await tick();
     // The moved row drops focus, and at either end the pressed button is now disabled.
     if (document.activeElement !== document.body && document.activeElement !== pressed) return;
@@ -161,51 +164,44 @@
 
   async function add(group: PersonGroup, personID: string): Promise<void> {
     const person = found.find(option => option.name === personID)!.label;
-    refused = '';
-    try {
-      const response = await addPersonGroupMembers({ groupId: group.id }, { person_ids: [Number(personID)] }, client);
-      if (!response.data) { refused = response.error?.message ?? 'Could not add to the group.'; return; }
-      const added = response.data.added_person_ids;
-      if (!added.length) { showFlash(`${person} is already in ${group.name}`); return; }
-      showFlash(`Added ${person} to ${group.name}`, { durationMs: 10000, action: { label: 'Undo', onclick: () => void undo(group.id, added) } });
-      await load();
-    } catch { refused = 'Could not add to the group.'; }
+    const result = await write(addPersonGroupMembers({ groupId: group.id }, { person_ids: [Number(personID)] }, client), 'Could not add to the group.');
+    if (typeof result === 'string') { refused = result; return; }
+    const added = result.data!.added_person_ids;
+    if (!added.length) { showFlash(`${person} is already in ${group.name}`); return; }
+    showFlash(`Added ${person} to ${group.name}`, { durationMs: 10000, action: { label: 'Undo', onclick: () => void undo(group.id, added) } });
+    await load();
   }
 
   async function undo(groupId: number, personIDs: number[]): Promise<void> {
-    refused = '';
-    try {
-      const response = await removePersonGroupMembers({ groupId }, { person_ids: personIDs }, client);
-      if (!response.data) { refused = response.error?.message ?? 'Could not undo.'; return; }
-      await load();
-    } catch { refused = 'Could not undo.'; return; }
+    const result = await write(removePersonGroupMembers({ groupId }, { person_ids: personIDs }, client), 'Could not undo.');
+    if (typeof result === 'string') { refused = result; return; }
+    await load();
     await tick();
     // The Undo button left with its message.
     if (document.activeElement === document.body) button(`Add people to ${groups.find(group => group.id === groupId)?.name}`)?.focus();
   }
 
   async function remove(): Promise<void> {
-    const group = deleting;
-    if (!group) return;
+    const group = deleting!;
     deletePending = true;
     deleteError = '';
-    try {
-      const response = await deletePersonGroup({ groupId: group.id }, client);
-      if (!response.response.ok) throw new Error(response.error?.message ?? 'Could not delete group.');
+    const result = await write(deletePersonGroup({ groupId: group.id }, client), 'Could not delete group.');
+    if (typeof result === 'string') deleteError = result;
+    else {
       deleting = undefined;
       onGroupDelete?.(group.id);
       await load();
       // The row that held focus is gone.
       await tick();
-      if (document.activeElement === document.body) root?.querySelector<HTMLElement>('header button')?.focus();
-    } catch (cause) { deleteError = cause instanceof Error ? cause.message : 'Could not delete group.'; }
-    finally { deletePending = false; }
+      if (document.activeElement === document.body) focusNewGroup();
+    }
+    deletePending = false;
   }
 </script>
 
 <section class="block" aria-label="Groups" bind:this={root}>
   <header><h3>Groups</h3><Button label="New group" size="sm" onclick={() => edit()} /></header>
-  {#if failed}<InlineNotice message="Couldn't load groups." actionLabel="Retry" onaction={() => void load()} />{/if}
+  {#if failed}<InlineNotice message="Couldn't load groups." actionLabel="Retry" onaction={() => { focusNewGroup(); void load(); }} />{/if}
   {#if refused}<InlineNotice message={refused} />{/if}
   {#if groups.length}
     <ul class="list">
@@ -226,7 +222,7 @@
             <span class="muted">{people(group.member_count)}</span>
             <span class="actions">
               <Button size="sm" surface="soft" label="Show in People" ariaLabel={`Show ${group.name} in People`} onclick={() => onOpenGroup?.(group.id)} />
-              <Typeahead options={found} value="" remote disabled={held} fallbackLabel="Add people" placeholder="Search saved people" emptyLabel="No matching people"
+              <Typeahead options={found} value="" remote disabled={held} fallbackLabel="Add people" placeholder="Search saved people" emptyLabel={searchError ? '' : 'No matching people'}
                 loading={searching} loadingLabel="Searching…" error={searchError} onquery={query => void search(query)} onselect={personID => void add(group, personID)}>
                 {#snippet trigger({ attachment })}
                   <IconButton size="sm" ariaLabel={`Add people to ${group.name}`} {@attach attachment}><UserPlus size={14} aria-hidden="true" /></IconButton>
@@ -248,7 +244,7 @@
   <Modal title={editing.group ? `Change icon for ${editing.group.name}` : 'New group'} onclose={() => { if (!saving) editing = undefined; }}>
     <div class="form">
       {#if !editing.group}
-        <label>Name<TextInput bind:value={name} ariaLabel="Name" block autofocus disabled={saving} onkeydown={event => { if (event.key === 'Enter' && !isComposingKey(event)) void save(); }} /></label>
+        <label>Name<TextInput bind:value={name} ariaLabel="Name" block autofocus onkeydown={event => { if (event.key === 'Enter' && !isComposingKey(event)) void save(); }} /></label>
       {/if}
       <SegmentedControl block ariaLabel="Icon" options={icons.map(({ value, label }) => ({ value, label, title: label }))} value={icon} busy={saving} onchange={value => (icon = value)}>
         {#snippet segment(option)}
@@ -328,7 +324,11 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--control-gap);
+    --typeahead-panel-min-width: 18rem;
   }
+  /* In the person search the organization gives way, not the name. */
+  li :global(.kit-typeahead__option-label) { flex-shrink: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+  li :global(.kit-typeahead__option-meta) { flex-shrink: 1; min-width: 0; }
   li > :global(.rename) {
     flex: 1;
     min-width: 0;

@@ -834,6 +834,8 @@ when the daemon advertises them. With a hosted provider, Past runs warns that bu
 history through **Sync history**, while Contacts settings opens filtered
 history through **View CardDAV operations**.
 
+## People catalog settings
+
 **Settings › People** lists system and custom field definitions under
 **Fields**, plus Work, with descriptions, kind, value type, cardinality,
 sensitivity, and active state. Use **Search fields** to filter the displayed

@@ -9,7 +9,12 @@ afterEach(() => dismissFlash());
 
 const when = '2026-12-01T00:00:00Z';
 
-function renderGroups(initial: [string, number[], string?][], { refuse = 0, failList = false } = {}) {
+// The codes the routes refuse with; 'network' is a daemon that cannot be reached.
+const statuses = { person_group_not_found: 404, person_group_name_taken: 409, invalid_person_group: 400 };
+type Refusal = keyof typeof statuses | 'network';
+
+// The first write is refused with `refuse`, and later ones succeed.
+function renderGroups(initial: [string, number[], string?][], { refuse = undefined as Refusal | undefined, failList = false, failSearch = false } = {}) {
   let groups = initial.map(([name, members, icon = 'users'], index) => ({ id: index + 1, name, icon, members }));
   let nextID = groups.length + 1;
   const writes: { method: string; path: string; body?: unknown }[] = [];
@@ -17,15 +22,25 @@ function renderGroups(initial: [string, number[], string?][], { refuse = 0, fail
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
     const path = new URL(request.url).pathname;
-    if (path === '/api/v1/people/directory') return Response.json({ people: [{ id: 7, display_name: 'Synthetic Person', organizations: [] }] });
+    if (path === '/api/v1/people/directory') {
+      if (failSearch) return Response.json({ error: 'unavailable' }, { status: 503 });
+      return Response.json({ people: [{ id: 7, display_name: 'Synthetic Person', organizations: [] }] });
+    }
     if (request.method === 'GET') {
       if (failList) { failList = false; return Response.json({ message: 'Unavailable' }, { status: 503 }); }
       return Response.json({ groups: groups.map(row) });
     }
     const body = request.method === 'DELETE' ? undefined : await request.json() as { name?: string; icon?: string; group_ids?: number[]; person_ids?: number[] };
     writes.push({ method: request.method, path, body });
-    if (refuse) return Response.json({ error: 'refused', message: 'The write was refused' }, { status: refuse });
     const [, , , , id, action, verb] = path.split('/');
+    if (refuse) {
+      const code = refuse;
+      refuse = undefined;
+      if (code === 'network') throw new TypeError('Failed to fetch');
+      // The group was deleted elsewhere.
+      if (code === 'person_group_not_found') groups = groups.filter(other => other.id !== Number(id));
+      return Response.json({ error: code, message: code.replaceAll('_', ' ') }, { status: statuses[code] });
+    }
     const group = groups.find(other => other.id === Number(id));
     if (id === 'order') {
       groups = body!.group_ids!.map(next => groups.find(other => other.id === next)!);
@@ -70,11 +85,13 @@ it('lists each group with its count and asks People for one', async () => {
   expect(onOpenGroup).toHaveBeenCalledWith(2);
 });
 
-it('shows the default icon for one it does not know', async () => {
+it('shows the default icon for one it does not know, and picks it in the dialog', async () => {
   renderGroups([['Advisors', [], 'users'], ['Investors', [], 'anchor'], ['Family', [], 'house']]);
   const drawn = async (name: string) => (await screen.findByRole('button', { name: `Change icon for ${name}` })).innerHTML;
   expect(await drawn('Investors')).toBe(await drawn('Advisors'));
   expect(await drawn('Family')).not.toBe(await drawn('Advisors'));
+  await press('Change icon for Investors');
+  expect(screen.getByRole('radio', { name: 'People' }).getAttribute('aria-checked')).toBe('true');
 });
 
 it('creates a group with the picked icon, last in the list', async () => {
@@ -88,15 +105,21 @@ it('creates a group with the picked icon, last in the list', async () => {
   await waitFor(() => expect(within(screen.getAllByRole('listitem').at(-1)!).getByText('Investors')).toBeDefined());
 });
 
-it('keeps the typed name when a new group takes a name already used', async () => {
-  renderGroups([['Advisors', []]], { refuse: 409 });
+it.each<[string, (field: HTMLElement) => Promise<unknown>]>([
+  ['Enter', field => fireEvent.keyDown(field, { key: 'Enter' })],
+  ['Create', () => { const create = screen.getByRole('button', { name: 'Create' }); create.focus(); return fireEvent.click(create); }],
+])('keeps the typed name and the field when %s sends a name already used', async (_, submit) => {
+  renderGroups([['Advisors', []]], { refuse: 'person_group_name_taken' });
   await press('New group');
   const field = screen.getByRole('textbox', { name: 'Name' });
   await fireEvent.input(field, { target: { value: 'advisors' } });
-  await fireEvent.keyDown(field, { key: 'Enter' });
+  await submit(field);
+  // A disabled field would drop focus while the name is being saved.
+  expect(field).toHaveProperty('disabled', false);
   expect(await screen.findByText('A group with this name exists')).toBeDefined();
   expect(screen.getByRole('dialog')).toBeDefined();
   expect(field).toHaveProperty('value', 'advisors');
+  expect(document.activeElement).toBe(field);
 });
 
 it('changes the icon of a group', async () => {
@@ -120,7 +143,7 @@ it('renames a group', async () => {
 });
 
 it('keeps the typed name when a rename takes a name already used', async () => {
-  renderGroups([['Advisors', []], ['Investors', []]], { refuse: 409 });
+  renderGroups([['Advisors', []], ['Investors', []]], { refuse: 'person_group_name_taken' });
   await press('Rename Advisors');
   const field = screen.getByRole('textbox', { name: 'New name for Advisors' });
   await fireEvent.input(field, { target: { value: 'Investors' } });
@@ -141,10 +164,45 @@ it('saves the whole order after a move and keeps focus on the moved group', asyn
   expect(writes).toEqual([{ method: 'PUT', path: '/api/v1/person-groups/order', body: { group_ids: [2, 1, 3] } }]);
 });
 
-it('says why a move was refused', async () => {
-  renderGroups([['Advisors', []], ['Family', []]], { refuse: 400 });
+it('reloads after a move with an out-of-date order, and clears the notice on the next write', async () => {
+  const { writes } = renderGroups([['Advisors', []], ['Family', []]], { refuse: 'invalid_person_group' });
   await press('Move Family up');
-  expect((await screen.findByRole('alert')).textContent).toContain('The write was refused');
+  expect((await screen.findByRole('alert')).textContent).toContain('The groups changed elsewhere. Try again.');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Move Family up' }).hasAttribute('disabled')).toBe(false));
+  await press('Move Family up');
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(writes).toHaveLength(2);
+});
+
+it.each<[string, () => Promise<unknown>]>([
+  ['a rename', async () => {
+    await press('Rename Investors');
+    await fireEvent.input(screen.getByRole('textbox', { name: 'New name for Investors' }), { target: { value: 'Mentors' } });
+    await press('Save');
+  }],
+  ['an icon change', async () => { await press('Change icon for Investors'); await press('Save'); }],
+  ['an addition', () => addPerson('Investors')],
+  ['a delete', async () => { await press('Delete Investors'); await press('Delete group'); }],
+])('drops a group deleted elsewhere when %s is refused', async (_, act) => {
+  renderGroups([['Investors', []]], { refuse: 'person_group_not_found' });
+  await act();
+  expect(await screen.findByText('This group no longer exists')).toBeDefined();
+  expect(await screen.findByText('No groups yet')).toBeDefined();
+});
+
+it('says in plain words that a rename could not reach the daemon', async () => {
+  renderGroups([['Advisors', []]], { refuse: 'network' });
+  await press('Rename Advisors');
+  await fireEvent.input(screen.getByRole('textbox', { name: 'New name for Advisors' }), { target: { value: 'Mentors' } });
+  await press('Save');
+  expect((await screen.findByRole('alert')).textContent).toBe('Could not rename group.');
+});
+
+it('does not say nobody matches when the person search failed', async () => {
+  renderGroups([['Investors', []]], { failSearch: true });
+  await press('Add people to Investors');
+  expect((await screen.findByRole('alert')).textContent?.trim()).toBe("Couldn't search people.");
+  expect(screen.queryByText('No matching people')).toBeNull();
 });
 
 it('adds a person and takes only them out again on Undo', async () => {
@@ -185,6 +243,7 @@ it('says when it is loading, and offers a retry after a failed load', async () =
   expect(await screen.findByText("Couldn't load groups.")).toBeDefined();
   expect(screen.queryByText('No groups yet')).toBeNull();
   await press('Retry');
+  await focused('New group');
   expect(await screen.findByText('Investors')).toBeDefined();
   expect(screen.queryByText("Couldn't load groups.")).toBeNull();
 });

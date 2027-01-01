@@ -167,14 +167,14 @@
   })) }] : [])]);
   // The URL holds the group's ID; its chip says the name.
   const groupID = $derived(urlState.directoryGroup);
-  let groupName = $state('');
+  let groupName = $state('Group');
   $effect(() => {
     const id = groupID;
-    groupName = '';
+    groupName = 'Group';
     if (!id) return;
     const abort = new AbortController();
     void listPersonGroups({ ...page.client, signal: abort.signal }).then(({ data }) => {
-      if (!abort.signal.aborted) groupName = data?.groups.find(group => group.id === id)?.name ?? '';
+      if (!abort.signal.aborted && data) groupName = data.groups.find(group => group.id === id)?.name ?? 'Deleted group';
     }).catch(() => {});
     return () => abort.abort();
   });
@@ -185,7 +185,7 @@
       ...(showAll && rankedList ? [{ id: 'one-way', label: 'Including one-way senders', onremove: () => onShowAllChange(false) }] : []),
       ...(['directoryContactState', 'directoryCategory', 'directoryOrganization', 'directoryPrimaryChannel', 'directoryLastContactAfter', 'directoryLastContactBefore'] as const)
         .filter((key) => urlState[key]).map((key) => ({ id: key, label: key === 'directoryContactState' ? contactStateLabel(urlState[key]) : key === 'directoryPrimaryChannel' ? channelLabel(urlState[key]) : key === 'directoryLastContactAfter' ? `Last contacted after ${formatDay(urlState[key])}` : key === 'directoryLastContactBefore' ? `Last contacted before ${formatDay(urlState[key])}` : urlState[key], onremove: () => onNavigate({ [key]: '' }) })),
-      ...(groupID ? [{ id: 'directoryGroup', label: groupName || `Group ${groupID}`, onremove: () => onNavigate({ directoryGroup: null }) }] : []),
+      ...(groupID ? [{ id: 'directoryGroup', label: groupName, onremove: () => onNavigate({ directoryGroup: null }) }] : []),
     ] : []),
   ]);
   function loadMore(): void { if (directoryMode) void directory.loadNextPage(); else void controller.loadMoreList(); }
