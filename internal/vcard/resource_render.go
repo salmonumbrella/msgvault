@@ -3,6 +3,7 @@ package vcard
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"mime"
 	"net/url"
 	"strconv"
@@ -701,7 +702,12 @@ func geoComponents(value string, forV3 bool) (string, string) {
 	coordinates, parameters, _ := strings.Cut(value[len(scheme):], ";")
 	latitude, longitude, _ := strings.Cut(coordinates, ",")
 	if !forV3 {
-		longitude, _, _ = strings.Cut(longitude, ",")
+		if lon, altitude, found := strings.Cut(longitude, ","); found {
+			if _, ok := geoCoordinate(altitude, math.MaxFloat64); !ok {
+				return "", ""
+			}
+			longitude = lon
+		}
 	}
 	if parameters != "" {
 		for parameter := range strings.SplitSeq(parameters, ";") {

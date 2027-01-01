@@ -53,7 +53,7 @@ var placeDictionary = sync.OnceValues(func() (*placeNames, error) {
 		countries: map[string]string{
 			"united states of america": "US", "u.s.": "US", "u.s.a.": "US",
 			"netherlands": "NL", "czech republic": "CZ",
-			"great britain": "GB", "england": "GB", "scotland": "GB", "wales": "GB",
+			"great britain": "GB", "uk": "GB", "usa": "US", "us": "US",
 		},
 		countryNames: map[string]string{},
 		regions:      map[string]string{},
@@ -71,7 +71,10 @@ var placeDictionary = sync.OnceValues(func() (*placeNames, error) {
 			label := fold(fields[1])
 			d.qualifiers[label] = append(d.qualifiers[label], id)
 			cc, code, _ := strings.Cut(id, ".")
-			if cc == "CA" {
+			switch cc {
+			case "AU":
+				code = australianStates[code]
+			case "CA":
 				code = canadianProvinces[code]
 			}
 			if code != "" && !strings.ContainsAny(code, "0123456789") {
@@ -92,14 +95,18 @@ type placeQualifier struct {
 }
 
 func (d *placeNames) canonical(region, country string) placeQualifier {
-	country = fold(country)
+	region, country = fold(region), fold(country)
+	var allowed []string
 	if code, ok := d.countries[country]; ok {
 		country = code
 	} else if r, err := language.ParseRegion(country); err == nil {
 		country = r.Canonicalize().String()
+	} else if ids := d.qualifiers[country]; len(ids) > 0 {
+		if regions := d.qualifiers[region]; len(regions) != 0 {
+			ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !slices.Contains(regions, id) })
+		}
+		return placeQualifier{allowed: ids}
 	}
-	region = fold(region)
-	var allowed []string
 	for _, id := range d.qualifiers[region] {
 		if country == "" || strings.HasPrefix(id, country+".") {
 			allowed = append(allowed, id)
@@ -112,6 +119,10 @@ func (d *placeNames) canonical(region, country string) placeQualifier {
 	return placeQualifier{country, allowed}
 }
 
+var australianStates = map[string]string{
+	"01": "ACT", "02": "NSW", "03": "NT", "04": "QLD", "05": "SA", "06": "TAS", "07": "VIC", "08": "WA",
+}
+
 var canadianProvinces = map[string]string{
 	"01": "AB", "02": "BC", "03": "MB", "04": "NB", "05": "NL", "07": "NS", "08": "ON", "09": "PE", "10": "QC", "11": "SK", "12": "YT", "13": "NT", "14": "NU",
 }
@@ -119,9 +130,9 @@ var canadianProvinces = map[string]string{
 type town struct {
 	Place
 
-	regionID      string
-	population    int
-	largeMainName bool
+	regionID   string
+	population int
+	mainName   bool
 }
 
 func (q placeQualifier) matches(t town) bool {
@@ -166,19 +177,25 @@ func (d *placeNames) scan(want func(string) bool, visit func(string, town)) erro
 			labels = slices.DeleteFunc(labels, func(s string) bool { return s == "" })
 			visit(key, town{
 				Label: strings.Join(labels, ", "), Latitude: lat, Longitude: lon,
-				regionID: f[1], population: pop, largeMainName: i == 0 && pop > 100_000,
+				regionID: f[1], population: pop, mainName: i == 0,
 			})
 		}
 	}
 	return scanner.Err()
 }
 
-func parts(text string) []string {
-	var parts []string
-	for part := range strings.SplitSeq(text, ",") {
-		words := slices.DeleteFunc(strings.Fields(part), func(w string) bool { return strings.IndexFunc(w, unicode.IsDigit) >= 0 })
+type addressPart struct {
+	name     string
+	numbered bool
+}
+
+func parts(text string) []addressPart {
+	var parts []addressPart
+	for part := range strings.FieldsFuncSeq(text, func(r rune) bool { return strings.ContainsRune(",;\r\n", r) }) {
+		fields := strings.Fields(part)
+		words := slices.DeleteFunc(fields, func(w string) bool { return strings.IndexFunc(w, unicode.IsDigit) >= 0 })
 		if len(words) > 0 {
-			parts = append(parts, fold(strings.Join(words, " ")))
+			parts = append(parts, addressPart{fold(strings.Join(words, " ")), len(words) != len(fields)})
 		}
 	}
 	return parts
@@ -194,16 +211,16 @@ func Locate(addresses []Address) ([]Place, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := make([][]string, len(addresses))
+	names := make([][]addressPart, len(addresses))
 	candidates := map[string][]town{}
 	for i, a := range addresses {
 		if a.Locality != "" {
-			names[i] = []string{fold(a.Locality)}
+			names[i] = []addressPart{{name: fold(a.Locality)}}
 		} else {
 			names[i] = parts(a.Text())
 		}
-		for _, name := range names[i][max(0, len(names[i])-3):] {
-			candidates[name] = nil
+		for _, part := range names[i][max(0, len(names[i])-4):] {
+			candidates[part.name] = nil
 		}
 	}
 	err = d.scan(func(key string) bool {
@@ -222,57 +239,97 @@ func Locate(addresses []Address) ([]Place, error) {
 	return results, nil
 }
 
-func (d *placeNames) locate(p []string, address placeQualifier, declared bool, candidates map[string][]town) Place {
-	choose := func(name string, q placeQualifier) Place {
-		if !declared && address.country == "" && q.country == "" && d.countryNames[d.canonical("", name).country] != "" {
-			return Place{}
+func (d *placeNames) fullRegion(name string, ids []string) bool {
+	for _, id := range ids {
+		if fold(d.regions[id]) == name {
+			return true
 		}
-		var best town
+	}
+	return false
+}
+
+func (d *placeNames) locate(p []addressPart, address placeQualifier, declared bool, candidates map[string][]town) Place {
+	choose := func(name string, q placeQualifier) Place {
+		var best, alias town
 		for _, t := range candidates[name] {
 			if !address.matches(t) || !q.matches(t) {
 				continue
 			}
-			if best.Label == "" || t.largeMainName && !best.largeMainName ||
-				t.largeMainName == best.largeMainName && t.population > best.population {
-				best = t
+			if t.mainName {
+				if best.Label == "" || t.population > best.population {
+					best = t
+				}
+			} else if alias.Label == "" || t.population > alias.population {
+				alias = t
 			}
+		}
+		if best.Label == "" {
+			return alias.Place
+		}
+		if declared && address.country == "" && address.allowed == nil && best.population <= 100_000 && alias.population > best.population {
+			return Place{}
 		}
 		return best.Place
 	}
-	n := len(p)
-	if n >= 3 {
-		if place := choose(p[n-3], d.canonical(p[n-2], p[n-1])); place.Label != "" {
-			return place
-		}
+	if declared {
+		return choose(p[0].name, placeQualifier{})
 	}
-	if n >= 2 {
-		q := d.canonical(p[n-1], address.country)
-		if q.allowed != nil {
-			if place := choose(p[n-2], q); place.Label != "" {
-				return place
-			}
-		}
-		// A trailing region is not evidence for a namesake town elsewhere.
-		region := ""
-		if n >= 3 {
-			region = p[n-2]
-		}
-		if place := choose(p[n-2], d.canonical(region, p[n-1])); place.Label != "" {
-			return place
-		}
-		// An unknown suffix after a town may be a region, not another town.
-		if q.allowed == nil && len(candidates[p[n-2]]) != 0 {
-			return Place{}
-		}
-	}
-	if n == 0 {
+	if len(p) < 2 {
 		return Place{}
 	}
-	region := ""
-	if n >= 2 {
-		region = p[n-1]
+
+	find := func(parts []addressPart, q placeQualifier) Place {
+		n := len(parts)
+		name := parts[n-1].name
+		town := choose(name, q)
+		if n < 2 || parts[n-2].numbered || d.fullRegion(name, d.qualifiers[name]) {
+			return town
+		}
+		return unambiguous(town, choose(parts[n-2].name, q))
 	}
-	return choose(p[n-1], d.canonical(region, address.country))
+
+	// CA can mean California or Canada. Prefer a town in the region.
+	end := p[len(p)-1].name
+	p = p[:len(p)-1]
+	if ids := d.qualifiers[end]; len(ids) != 0 {
+		if town := find(p, placeQualifier{allowed: ids}); town.Label != "" {
+			return town
+		}
+	}
+	country := d.canonical("", end).country
+	if d.countryNames[country] == "" {
+		return Place{}
+	}
+	region := p[len(p)-1].name
+	q := d.canonical(region, country)
+	if len(q.allowed) == 0 {
+		return find(p, placeQualifier{country: country})
+	}
+	p = p[:len(p)-1]
+	// A numbered street can precede a city named for its region.
+	if d.fullRegion(region, q.allowed) && (len(p) == 0 || p[len(p)-1].numbered) {
+		city := choose(region, q)
+		if len(p) == 0 {
+			return city
+		}
+		if city.Label != "" {
+			return unambiguous(city, choose(p[len(p)-1].name, q))
+		}
+	}
+	if len(p) == 0 {
+		return Place{}
+	}
+	return find(p, q)
+}
+
+func unambiguous(a, b Place) Place {
+	if a.Label == "" {
+		return b
+	}
+	if b.Label != "" && a != b {
+		return Place{}
+	}
+	return a
 }
 
 // Search ranks exact matches before prefixes, then by descending population.
