@@ -54,6 +54,7 @@
   const renameButton = () => Array.from(root?.querySelectorAll('button') ?? []).find(button => button.getAttribute('aria-label') === `Rename ${focusTag}`) ?? searchInput;
 
   async function rename(tag: PersonCategorySummary, name: string): Promise<string | false | void> {
+    if (!name) return 'Enter a tag name.';
     // The server matches tags by lowercase, so accents still tell two tags apart.
     const existing = tags.find(other => other.value !== tag.value && other.value.toLowerCase() === name.toLowerCase());
     if (existing && !await new Promise<boolean>(answer => merging = { from: tag, into: existing.value, answer })) return false;
@@ -97,7 +98,12 @@
       {#each visible as tag (tag.value)}
         <li>
           {#if renaming === tag.value}
-            <InlineRename class="rename" name={tag.value} ariaLabel={`New name for ${tag.value}`} onsave={name => rename(tag, name)} onclose={() => (renaming = undefined)} returnFocus={renameButton} />
+            <InlineRename class="rename" name={tag.value} ariaLabel={`New name for ${tag.value}`} onsave={name => rename(tag, name)} onclose={() => (renaming = undefined)} returnFocus={renameButton}>
+              {#snippet actions({ saving, save, cancel })}
+                <Button size="sm" surface="soft" label="Cancel" disabled={saving} onclick={cancel} />
+                <Button size="sm" surface="soft" label="Save" disabled={saving} onclick={save} />
+              {/snippet}
+            </InlineRename>
           {:else}
             <span class="name">{tag.value}</span>
             <span class="muted">{people(tag.person_count)}</span>
@@ -185,9 +191,17 @@
     flex: 1;
     min-width: 0;
   }
+  /* Lets the field shrink, so Cancel and Save stay inside a narrow row. */
+  li :global(.rename .kit-text-input) {
+    min-width: 0;
+  }
   .muted {
     margin: 0;
     color: var(--text-muted);
     font-size: var(--font-size-sm);
+  }
+  /* A wrapped row's buttons sit nearer their own name than the next one. */
+  @media (max-width: 640px) {
+    .list li { padding-block: var(--pane-pad-x); }
   }
 </style>

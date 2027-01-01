@@ -1,5 +1,5 @@
 import { dismissFlash, getFlashes } from '@kenn-io/kit-ui';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
@@ -65,7 +65,7 @@ it('asks before a rename that merges two tags and sends the existing spelling', 
 it('keeps the typed name when the merge is cancelled', async () => {
   const { writes } = renderTags([['investor', 2], ['vc', 3]]);
   const field = await typeName('vc', 'investor');
-  await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(field).toHaveProperty('readOnly', false));
   expect(field).toHaveProperty('value', 'investor');
   expect(document.activeElement).toBe(field);
@@ -81,20 +81,27 @@ it('renames a tag to new capitals without asking', async () => {
   await focused('Rename VC');
 });
 
-it('leaves the tag as it was on Escape', async () => {
+it.each([
+  ['Escape', (field: HTMLElement) => fireEvent.keyDown(field, { key: 'Escape' })],
+  ['Cancel', () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
+])('leaves the tag as it was on %s', async (_, leave) => {
   const { writes } = renderTags([['vc', 3]]);
   await fireEvent.click(await screen.findByRole('button', { name: 'Rename vc' }));
   const field = screen.getByRole('textbox', { name: 'New name for vc' });
   await fireEvent.input(field, { target: { value: 'angel' } });
-  await fireEvent.keyDown(field, { key: 'Escape' });
+  await leave(field);
   await focused('Rename vc');
   expect(writes).toEqual([]);
 });
 
 it('keeps the typed name when a rename is refused', async () => {
-  renderTags([['vc', 3]], { refuse: true });
-  const field = await typeName('vc', 'angel');
-  expect((await screen.findByRole('alert')).textContent).toBe('Tag was refused');
+  const { writes } = renderTags([['vc', 3]], { refuse: true });
+  const field = await typeName('vc', '  ');
+  expect((await screen.findByRole('alert')).textContent).toBe('Enter a tag name.');
+  expect(writes).toEqual([]);
+  await fireEvent.input(field, { target: { value: 'angel' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Tag was refused'));
   expect(field).toHaveProperty('value', 'angel');
 });
 
