@@ -141,9 +141,9 @@ Repeating `link` changes nothing, even after the source syncs again, as long as
 the passage's words and the text before it stay the same. `link` records each
 new passage on the issue before posting its comment, so if it fails partway,
 retrying the same link posts any missing comment from the recorded quote, even
-when the source is gone. After an upgrade, a saved reference may need
-[preparing again](#issues-from-earlier-versions) first. Kata replays a comment
-that already landed for 7 days; a retry after that posts the quote again.
+when the source is gone. Kata replays a comment that already landed for 7 days;
+a retry after that posts the quote again. Issues from
+[earlier versions](#issues-from-earlier-versions) can differ.
 
 When `[integrations.kata]` is enabled, MCP
 clients get `prepare_kata_evidence`, `find_kata_issues`, and
@@ -222,11 +222,10 @@ Anyone who can read the Kata project can read all of this:
 - **The person and list,** if you file the issue on someone's agenda. The
   person appears as an ID.
 
-msgvault creates the key the first time it is needed. A full backup or copy of
-the archive includes it. If you restore a backup made before the key existed,
-msgvault creates a new one. Quotes saved with the lost key then show as
-`unavailable` with their saved words, lookup no longer finds them, and linking
-the same passage posts it again.
+A full backup or copy of the archive includes the key. If you restore a backup
+made before the key existed, msgvault creates a new one. Quotes saved with the
+lost key then show as `unavailable` with their saved words, lookup no longer
+finds them, and linking the same passage posts it again.
 
 ### Issues from earlier versions
 
@@ -234,14 +233,14 @@ Earlier versions saved your account and the message ID as plain text. msgvault
 can still find, read, and link to those issues, but it does not rewrite them:
 the plain values stay in the issue and in Kata's history.
 
-- A reference prepared by an earlier version returns `evidence_changed` from
-  `create` and `link`. Prepare it again.
-- If you then repeat `create` with the key that filed the old issue, you get
-  `idempotency_conflict` with that issue. Submitting the same form again in the
-  Web UI files a second issue.
-- Linking a passage the old issue already quotes posts no new comment, even
-  after the source syncs again, as long as the passage's words and its position
-  in the text stay the same. Otherwise, it posts the passage as a new quote.
+- A reference prepared by an earlier version still works when you repeat the
+  `create` that filed an issue, or `link` it to an issue that already records
+  it. Otherwise, it returns `evidence_changed`; prepare it again.
+- Repeating that `create` with a newly prepared reference returns
+  `idempotency_conflict` with the old issue.
+- Linking an old passage posts no new comment while the source is unchanged. If
+  the message text or file processing changed, even outside the quote, it posts
+  the passage once more.
 
 Earlier versions can't read an issue that holds the new codes: `context` and
 `link` return `unsupported_issue_evidence`, and lookup skips the issue and
@@ -337,9 +336,9 @@ which needs no write flag.
   that cite only the hidden copy, though the citations remain on the issues in
   Kata.
 - `create` and `link` return `evidence_changed` if the source text changed since
-  you prepared it, or if an [earlier version](#issues-from-earlier-versions)
-  prepared the reference. Prepare it again. A deleted source returns
-  `evidence_unavailable`.
+  you prepared it, or for most references an
+  [earlier version](#issues-from-earlier-versions) prepared. Prepare it again. A
+  deleted source returns `evidence_unavailable`.
 
 ## Retries
 

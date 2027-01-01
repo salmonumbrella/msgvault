@@ -268,7 +268,8 @@ Schema 10.0.0 stops Kata evidence from revealing the source account and message 
 References from `POST /api/v1/integrations/kata/evidence/prepare` now have `version` 2,
 and `source_identifier`, `source_message_id`, and `occurrence_key` hold codes instead of
 the plain values. Creating an issue or linking evidence with a `version` 1 reference
-returns HTTP 409 `evidence_changed`; prepare it again. See
+returns HTTP 409 `evidence_changed`; prepare it again. Linking a reference the issue
+already records, or repeating a create that already filed its issue, still succeeds. See
 [what the issue contains](usage/kata-issues.md#what-the-issue-contains).
 
 Schema 9.0.0 moves managed drafts from `POST /api/v1/cli/run` to
