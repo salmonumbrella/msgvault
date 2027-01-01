@@ -218,7 +218,7 @@ func (s *Handler) reminderInput(w http.ResponseWriter, r *http.Request, id int64
 	input := store.PersonReminderInput{PersonID: id, DryRun: dry, Title: body.Title, DueDate: body.DueDate, SourceEntryID: body.SourceEntryID}
 	_, hasText := fields["text"]
 	if err != nil || invalidReminderQuery(r, "dry_run") ||
-		apiwire.IsJSONNull(fields["source_entry"]) || body.SourceEntry != nil && (dry || body.SourceEntryID != nil) ||
+		apiwire.IsJSONNull(fields["source_entry"]) ||
 		apiwire.IsJSONNull(fields["source_entry_id"]) || apiwire.IsJSONNull(fields["text"]) ||
 		fields["today"] != nil && !hasText ||
 		hasText && (fields["title"] != nil || fields["due_date"] != nil) {

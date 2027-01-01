@@ -3,6 +3,7 @@ package directorytest
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,16 +47,14 @@ func TestDailyNoteKindEditAndNewestFirst(t *testing.T) {
 	_, err = st.ListPersonNoteEntriesNewestFirstContext(ctx, 999999, 1, 0)
 	require.ErrorIs(t, err, store.ErrPersonNotFound)
 
-	// SQLite's datetime('now') has second precision.
-	_, err = st.DB().ExecContext(ctx, st.Rebind(
-		"UPDATE daily_note_entries SET updated_at = '2000-01-01 00:00:00' WHERE id = ?"), second.ID)
-	require.NoError(t, err)
+	time.Sleep(time.Millisecond) //nolint:kennlint // sleeptest: SQLite timestamps have millisecond precision.
 	edited, err := st.UpdateDailyNoteEntryContext(ctx, second.ID, store.DailyNoteEntryUpdate{
 		Body: new("Met Rowan"), Kind: new(store.DailyNoteKindMeeting), PersonIDs: []int64{alex.ID}})
 	require.NoError(t, err)
 	assert.Equal(t, []int64{alex.ID}, edited.PersonIDs)
 	assert.Equal(t, store.DailyNoteKindMeeting, edited.Kind)
-	assert.False(t, edited.UpdatedAt.Before(second.UpdatedAt))
+	assert.Equal(t, second.CreatedAt, edited.CreatedAt)
+	assert.Greater(t, edited.UpdatedAt, second.UpdatedAt)
 	_, err = st.UpdateDailyNoteEntryContext(ctx, second.ID, store.DailyNoteEntryUpdate{
 		Body: new("@[Ghost](person:999999)"), PersonIDs: []int64{rowan.ID}})
 	require.ErrorIs(t, err, store.ErrPersonNotFound)

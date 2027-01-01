@@ -1217,8 +1217,9 @@ These owner-only operations manage [dated notes](usage/people.md#keep-dated-note
   `@[Example Person](person:42)`, also links that person. An unknown person
   returns 404 and saves nothing.
 - `PATCH /api/v1/days/entries/{id}` changes any of `body`, `kind`, and
-  `person_ids`. Omitted fields keep their values, and people newly mentioned
-  in `body` are added.
+  `person_ids`. Omitted fields keep their values. Supplying `person_ids` replaces
+  the targets. Everyone mentioned in the resulting `body` stays linked, even
+  if omitted from `person_ids`.
 
 ### Person reminders
 

@@ -136,7 +136,7 @@ func (s *Store) createDailyNoteEntryTx(ctx context.Context, tx *loggedTx, input 
 			local_date, ordinal, body, kind, author, source, source_ref, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, 'user', NULL, %s, %s)
 		RETURNING id
-	`, s.dialect.Now(), s.dialect.Now()),
+	`, s.dialect.ContentChangedNow(), s.dialect.ContentChangedNow()),
 		input.LocalDate, ordinal, body, input.Kind, input.Author).Scan(&id); err != nil {
 		return nil, fmt.Errorf("insert daily note entry: %w", err)
 	}
@@ -206,7 +206,7 @@ func (s *Store) UpdateDailyNoteEntryContext(
 	var entry *DailyNoteEntry
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
 		// Lock the entry before reading the body and targets that this edit replaces.
-		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET updated_at = "+s.dialect.Now()+" WHERE id = ?", id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET updated_at = "+s.dialect.ContentChangedNow()+" WHERE id = ?", id); err != nil {
 			return err
 		}
 		old, err := loadDailyNoteEntryTx(ctx, tx, id)
