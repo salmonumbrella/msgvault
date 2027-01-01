@@ -22,18 +22,19 @@ const contactPoints = [
   { person_id: 7, address_kind: 'phone', original_value: '+12025550123', normalized_value: '+12025550123', normalization: 'phone_e164', normalization_version: 1, envelope: { id: 2, ...envelope } },
 ];
 
-async function renderAddressPage(profileResponse: Response | Promise<Response>, waitForProfile = true) {
+async function renderAddressPage(profileResponse: Response | Promise<Response>, waitForProfile = true,
+  personResponse = Response.json(addressPerson, { headers: { ETag: '"person-7-r1"' } }), linked: Record<string, unknown> = {}) {
   const person = addressPerson;
   vi.stubEnv('TZ', 'UTC');
   const summary = { profile: person, id: 1, display_label: 'Alice Example', identifiers: [
     { type: 'email', value: 'alice@example.com', participant_id: 1, is_primary: true, provenance: 'participant_identifiers' },
     { type: 'email', value: 'alice@example.org', participant_id: 1, is_primary: false, provenance: 'participant_identifiers' },
-  ], activity_count: 9, file_count: 2, first_at: '2026-06-01T12:00:00Z', last_at: when, source_counts: [], cache_revision: 'cache-detail' };
+  ], activity_count: 9, file_count: 2, first_at: '2026-06-01T12:00:00Z', last_at: when, source_counts: [], cache_revision: 'cache-detail', ...linked };
   const target = 'cluster:1';
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
     const path = new URL(request.url).pathname;
-    if (path === '/api/v1/people/7') return Response.json(person, { headers: { ETag: '"person-7-r1"' } });
+    if (path === '/api/v1/people/7') return personResponse;
     if (path === '/api/v1/people/7/profile') return profileResponse;
     if (path === '/api/v1/people/7/attributes') return Response.json({ person_id: 7, attributes: [] });
     if (path === '/api/v1/people/7/contact-state') return Response.json({ person_id: 7, cadence_status: 'unknown', interaction_count: 0, computed_at: when, stale: false });
@@ -77,5 +78,20 @@ it.each(['loaded', 'empty', 'failed', 'no touch'])('gates linked addresses and q
     await fireEvent.click(screen.getByRole('radio', { name: 'Messages' }));
     await view.rerender({ filesOpen: false });
     expect(screen.getByRole('heading', { name: 'Linked addresses', hidden: true }).closest('.details')).toHaveProperty('hidden', true);
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); }
+});
+
+it('says both contacts may still share a saved profile when the profile read fails', async () => {
+  const { view, controller, directory } = await renderAddressPage(Response.json({ ...emptyProfile(addressPerson) }), true,
+    Response.json({ message: 'Profile unavailable' }, { status: 503 }), {
+      identifiers: [{ type: 'email', value: 'alex@example.org', participant_id: 2, is_primary: true, provenance: 'participant_identifiers' }],
+      cluster: { canonical_id: 1, member_ids: [1, 2], edges: [{ participant_a: 1, participant_b: 2 }] },
+    });
+  try {
+    await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
+    expect(screen.getByText("Couldn't load these details.")).toBeDefined();
+    await fireEvent.click(screen.getByRole('button', { name: 'Unlink alex@example.org' }));
+    expect(screen.getByRole('group', { name: 'Confirm unlinking alex@example.org' }).querySelector('span')?.textContent)
+      .toBe('Unlink this address? Both contacts may still share one saved profile.');
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });

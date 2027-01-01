@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,12 +16,35 @@ import (
 	"go.kenn.io/msgvault/internal/cligrammar"
 	"go.kenn.io/msgvault/internal/clirun"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/importcmd"
+	"go.uber.org/fx"
 )
 
 const (
 	cliStreamStdout = "stdout"
 	cliStreamStderr = "stderr"
 )
+
+// ErrSyncPaused signals a sync that paused until a later run.
+var ErrSyncPaused = errors.New("sync paused")
+
+// ErrSyncInterrupted identifies a sync interrupted while its client is connected.
+var ErrSyncInterrupted = errors.New("sync interrupted")
+
+// ExitCodeSyncPaused identifies a paused sync.
+const ExitCodeSyncPaused = 75
+
+// ExitCodeInterrupted follows the shell convention for an interrupted command.
+const ExitCodeInterrupted = 130
+
+// The wire value is shared with older clients. The error was already streamed.
+const cliSubprocessExitSentinel = "msgvault: cli subprocess exited non-zero"
+
+var errCLIInterrupted = errors.New(cliSubprocessExitSentinel)
+
+func isMailImportCommand(args []string) bool {
+	return len(args) > 0 && (args[0] == "import-mbox" || args[0] == "import-pst")
+}
 
 func runDaemonCLICommandHTTPFromCobra(cmd *cobra.Command, args []string) error {
 	return runDaemonCLICommandHTTPFromCobraWithEnv(cmd, args, nil)
@@ -61,30 +85,45 @@ func runDaemonCLICommandHTTPWithEnv(
 	requiresLocalFiles bool,
 	grantDecided bool,
 ) error {
-	st, info, err := OpenHTTPStore(cmd.Context())
-	if err != nil {
-		return err
+	err := runClientCommand(cmd.Context(), func(ctx context.Context, deps commandClient) error {
+		return streamDaemonCLICommand(ctx, cmd, args, env, requiresLocalFiles, grantDecided, deps)
+	}, fx.Provide(openCommandClient))
+	if isMailImportCommand(args) && errors.Is(err, context.Canceled) {
+		if _, reported := errors.AsType[*mailImportInterruptedError](err); !reported {
+			return reportMailImportInterrupt(cmd, false)
+		}
 	}
-	defer func() { _ = st.Close() }()
+	return err
+}
 
+type commandClient struct {
+	fx.In
+
+	Client *daemonclient.Client
+	Info   HTTPStoreInfo
+}
+
+func streamDaemonCLICommand(ctx context.Context, cmd *cobra.Command, args []string, env map[string]string, requiresLocalFiles, grantDecided bool, deps commandClient) error {
+	st, info := deps.Client, deps.Info
+	mailImport := isMailImportCommand(args)
 	cwd, err := daemonCLIRunCwd(info, requiresLocalFiles)
 	if err != nil {
 		return err
 	}
-	if api.IsCLIRunDraftCreate(args) || api.IsCLIRunDraftLifecycle(args) || api.IsCLIRunDraftSendAs(args) {
-		cwd = ""
-	}
-
-	var draftFailureReported, paused bool
-	isDraft := api.IsCLIRunDraftCreate(args) || api.IsCLIRunDraftLifecycle(args) || api.IsCLIRunDraftSendAs(args) || api.IsCLIRunMessageSend(args)
+	var sendFailureReported, paused, interrupted bool
+	var wroteStdout bool
+	isSend := api.IsCLIRunMessageSend(args)
 	stderr := &childStderr{w: cmd.ErrOrStderr()}
-	runErr := st.RunCLICommand(cmd.Context(), daemonclient.CLIRunRequest{
+	runErr := st.RunCLICommand(ctx, daemonclient.CLIRunRequest{
 		Args: args, Env: env, Cwd: cwd, GrantDecided: grantDecided,
+		DrainOnCancel: mailImport,
 	}, func(stream, data string) error {
 		switch stream {
 		case "outcome":
 			paused = paused || data == "paused"
+			interrupted = interrupted || data == "interrupted"
 		case cliStreamStdout:
+			wroteStdout = wroteStdout || data != ""
 			if _, err := fmt.Fprint(cmd.OutOrStdout(), data); err != nil {
 				return fmt.Errorf("write CLI stdout: %w", err)
 			}
@@ -92,14 +131,24 @@ func runDaemonCLICommandHTTPWithEnv(
 			if _, err := fmt.Fprint(stderr, data); err != nil {
 				return fmt.Errorf("write CLI stderr: %w", err)
 			}
-			draftFailureReported = isDraft && data != ""
+			sendFailureReported = isSend && data != ""
 		}
 		return nil
 	})
-	if runErr != nil && draftFailureReported {
-		// Draft stderr already contains the structured failure result or fixed code.
+	if mailImport && (interrupted || errors.Is(runErr, context.Canceled)) {
+		return reportMailImportInterrupt(cmd, interrupted && wroteStdout)
+	}
+	if runErr != nil && sendFailureReported {
+		// Message send stderr already contains the structured failure result or fixed code.
 		cmd.SilenceErrors = true
 	}
+	if runErr == nil && !paused && manualSyncCLICommand(args) {
+		reportCLISyncFinished(cmd, st)
+	}
+	return daemonCLIResult(cmd, stderr, runErr)
+}
+
+func daemonCLIResult(cmd *cobra.Command, stderr *childStderr, runErr error) error {
 	if runErr != nil && strings.Contains(runErr.Error(), cliSubprocessExitSentinel) {
 		// The daemon subprocess already streamed its real error to our
 		// stderr and exited non-zero. Propagate a non-zero exit without
@@ -107,10 +156,14 @@ func runDaemonCLICommandHTTPWithEnv(
 		cmd.SilenceErrors = true
 		return proxiedChildError{stderr: stderr}
 	}
-	if runErr == nil && !paused && manualSyncCLICommand(args) {
-		reportCLISyncFinished(cmd, st)
-	}
 	return runErr
+}
+
+func reportMailImportInterrupt(cmd *cobra.Command, reported bool) error {
+	if !reported {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), importcmd.MailInterrupted)
+	}
+	return &mailImportInterruptedError{}
 }
 
 // errCLISubprocessProxied signals that a daemon-proxied CLI subprocess ran and
@@ -191,9 +244,6 @@ func cobraCommandArgs(cmd *cobra.Command, args []string, includeRoot bool) ([]st
 	flags := make([]*pflag.Flag, 0)
 	cmd.Flags().Visit(func(flag *pflag.Flag) {
 		if !flag.Changed {
-			return
-		}
-		if flag.Name == addAccountGrantDecidedFlag {
 			return
 		}
 		if includeRoot && isRootPersistentFlag(cmd, flag) {

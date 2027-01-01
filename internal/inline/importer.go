@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kit/textcut"
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -101,7 +102,7 @@ func (imp *Importer) validateOptions(ctx context.Context, opts ImportOptions) (I
 }
 
 func (imp *Importer) loadState(ctx context.Context, sourceID int64, account string) (*SyncState, error) {
-	checkpoint, err := imp.store.GetLatestCheckpointedSync(sourceID)
+	checkpoint, err := imp.store.GetLatestCheckpointedSyncContext(ctx, sourceID)
 	if err == nil {
 		if !checkpoint.CursorBefore.Valid {
 			return nil, errors.New("inline checkpoint is missing")
@@ -209,6 +210,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		return sum, err
 	}
 	scoped := &Importer{store: imp.store.ScopedToSync(source.ID, runID), client: imp.client, mediaTransport: imp.mediaTransport, now: imp.now}
+	defer scoped.store.FailSyncOnPanic(ctx, runID)
 	defer func() {
 		if err != nil {
 			// Only an interruption keeps the pass: after a failure, the next
@@ -220,7 +222,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 			if cpErr == nil {
 				err = errors.Join(err, scoped.store.InterruptSyncWithCheckpoint(ctx, runID, err, checkpoint))
 			} else {
-				err = errors.Join(err, scoped.store.FailSync(runID, "Inline sync did not complete"), cpErr)
+				err = errors.Join(err, scoped.store.FailSyncContext(context.WithoutCancel(ctx), runID, "Inline sync did not complete"), cpErr)
 			}
 		}
 	}()
@@ -584,16 +586,12 @@ func (imp *Importer) persistMessage(ctx context.Context, stored *store.Message, 
 	if strings.TrimSpace(body) == "" && len(message.Media) > 0 {
 		body = "[" + message.Media[0].Role + "]"
 	}
-	preview := []rune(body)
-	if len(preview) > 100 {
-		preview = preview[:100]
-	}
 	stored.MessageType = SourceType
 	stored.SentAt = sql.NullTime{Time: message.SentAt, Valid: true}
 	stored.ReceivedAt = stored.SentAt
 	stored.SenderID = sql.NullInt64{Int64: senderID, Valid: true}
 	stored.IsFromMe = message.SenderID == opts.Account.UserID
-	stored.Snippet = sql.NullString{String: string(preview), Valid: body != ""}
+	stored.Snippet = sql.NullString{String: textcut.PrefixRunes(body, 100), Valid: body != ""}
 	previousAttachments := maps.Clone(attachments)
 	eligible, seen, providerMessageID, evaluate, err := prepareMedia(conversation, message.Media, attachments, opts, sum)
 	if err != nil {
@@ -620,7 +618,7 @@ func (imp *Importer) persistMessage(ctx context.Context, stored *store.Message, 
 		RawFormat:      message.RawFormat,
 		PreserveLabels: true,
 		Recipients:     []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{senderID}, DisplayNames: []string{message.SenderName}}},
-		FTS:            &store.FTSDoc{Body: body, FromAddr: message.SenderName},
+		IndexStoredFTS: true,
 		Edited:         !message.EditedAt.IsZero(),
 	}
 	for _, ref := range refsSlice(attachments) {

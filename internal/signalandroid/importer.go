@@ -1,6 +1,7 @@
 package signalandroid
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
@@ -14,11 +15,12 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kit/textcut"
 	"go.kenn.io/msgvault/internal/attachmentstore"
 	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/textutil"
+	"go.kenn.io/msgvault/internal/store/packcatalog"
 )
 
 const reactionTypeEmoji = "emoji"
@@ -113,7 +115,7 @@ func (imp *Importer) Import(ctx context.Context, dbPath string, opts ImportOptio
 		}
 	}
 
-	source, err := imp.store.GetOrCreateSource(SourceType, r.opts.Phone)
+	source, err := imp.store.GetOrCreateSourceContext(ctx, SourceType, r.opts.Phone)
 	if err != nil {
 		return nil, fmt.Errorf("get or create source: %w", err)
 	}
@@ -128,9 +130,9 @@ func (imp *Importer) Import(ctx context.Context, dbPath string, opts ImportOptio
 		archived[id] = true
 	}
 	if opts.DisplayName != "" {
-		_ = imp.store.UpdateSourceDisplayName(source.ID, opts.DisplayName)
+		_ = imp.store.UpdateSourceDisplayNameContext(ctx, source.ID, opts.DisplayName)
 	}
-	syncID, err := imp.store.StartSync(source.ID, "signal_import")
+	syncID, err := imp.store.StartSyncContext(ctx, source.ID, "signal_import")
 	if err != nil {
 		return r.summary, fmt.Errorf("start sync: %w", err)
 	}
@@ -148,13 +150,14 @@ func (imp *Importer) Import(ctx context.Context, dbPath string, opts ImportOptio
 		if err := r.imp.store.RecomputeConversationStatsContext(finalCtx, source.ID); err != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("recompute conversation stats: %w", err))
 		}
-		if err := r.checkpoint(); err != nil {
+		retErr = errors.Join(retErr, scoped.store.RecordImportFailuresContext(finalCtx, syncID, r.summary.failures))
+		if err := r.checkpoint(finalCtx); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
 		if retErr != nil {
-			_ = r.imp.store.FailSync(syncID, retErr.Error())
+			_ = r.imp.store.FailSyncContext(finalCtx, syncID, retErr.Error())
 		} else {
-			retErr = r.imp.store.CompleteSync(syncID, "")
+			retErr = r.imp.store.CompleteSyncContext(finalCtx, syncID, "")
 		}
 		if retErr == nil {
 			r.summary.Duration = time.Since(startTime)
@@ -223,7 +226,7 @@ func (r *run) resolveSelf(ctx context.Context) error {
 				return errors.New("--phone matches another contact in this Signal backup, not the account that made it")
 			}
 		}
-		slog.WarnContext(ctx, "signal backup does not record its own number; using --phone", "recipient_id", r.selfRecipientID)
+		r.logger().WarnContext(ctx, "signal backup does not record its own number; using --phone", "recipient_id", r.selfRecipientID)
 		self.E164 = r.opts.Phone
 		r.recipients[r.selfRecipientID] = self
 	}
@@ -496,9 +499,13 @@ func (r *run) displayName(recipientID int64) string {
 	return "Signal user"
 }
 
+func (r *run) logger() *slog.Logger {
+	return cmp.Or(r.opts.Logger, slog.Default())
+}
+
 // checkpoint records the run's counters on its sync run.
-func (r *run) checkpoint() error {
-	return r.imp.store.UpdateSyncCheckpoint(r.syncID, &store.Checkpoint{
+func (r *run) checkpoint(ctx context.Context) error {
+	return r.imp.store.UpdateSyncCheckpointContext(ctx, r.syncID, &store.Checkpoint{
 		MessagesProcessed: r.summary.MessagesProcessed,
 		MessagesAdded:     r.summary.MessagesAdded,
 		MessagesUpdated:   r.summary.MessagesUpdated,
@@ -529,6 +536,7 @@ func (r *run) importThread(ctx context.Context, thread sigThread, archived map[s
 	conversationID, err := r.imp.store.EnsureConversationWithTypeContext(ctx, r.sourceID, sourceConvID, convType, title)
 	if err != nil {
 		r.summary.Errors++
+		r.summary.failures = append(r.summary.failures, store.ImportError{Name: sourceConvID, Err: err})
 		r.imp.progress.OnError(fmt.Errorf("ensure conversation %s: %w", sourceConvID, err))
 		return nil
 	}
@@ -544,6 +552,7 @@ func (r *run) importThread(ctx context.Context, thread sigThread, archived map[s
 		groupMembers, err := fetchGroupMembers(ctx, r.db, chat.GroupID)
 		if err != nil {
 			r.summary.Errors++
+			r.summary.failures = append(r.summary.failures, store.ImportError{Name: progressTitle, Err: err})
 			r.imp.progress.OnError(fmt.Errorf("members of %s: %w", progressTitle, err))
 			return nil
 		}
@@ -576,6 +585,7 @@ func (r *run) importThread(ctx context.Context, thread sigThread, archived map[s
 		messages, err := fetchMessages(ctx, r.db, r.schema, thread.ID, afterRowID, r.opts.BatchSize)
 		if err != nil {
 			r.summary.Errors++
+			r.summary.failures = append(r.summary.failures, store.ImportError{Name: progressTitle, Err: err})
 			r.imp.progress.OnError(fmt.Errorf("messages in %s: %w", progressTitle, err))
 			break
 		}
@@ -588,7 +598,7 @@ func (r *run) importThread(ctx context.Context, thread sigThread, archived map[s
 			return err
 		}
 		chatAdded += added
-		if err := r.checkpoint(); err != nil {
+		if err := r.checkpoint(context.WithoutCancel(ctx)); err != nil {
 			return err
 		}
 		r.imp.progress.OnProgress(r.summary.MessagesProcessed, r.summary.MessagesAdded, r.summary.MessagesSkipped)
@@ -866,6 +876,27 @@ func keepArchivedID(existing map[string]int64, p *pendingMessage) (int64, bool) 
 	return 0, false
 }
 
+func trimCaptions(body string, attachments []sigAttachment) string {
+	for _, a := range slices.Backward(attachments) {
+		if a.Caption != "" {
+			body = strings.TrimSuffix(body, "\n\n"+a.Caption)
+		}
+	}
+	return body
+}
+
+func appendCaptions(body string, attachments []sigAttachment) string {
+	for _, a := range attachments {
+		if a.Caption != "" && a.Caption != body {
+			if body != "" {
+				body += "\n\n"
+			}
+			body += a.Caption
+		}
+	}
+	return body
+}
+
 func (r *run) writeMessage(
 	ctx context.Context, conversationID, archivedID int64, conversation store.ConversationPersistData, members []int64, p pendingMessage,
 	attachments []sigAttachment, reactionsRead bool, reactions []sigReaction, mentions []sigMention,
@@ -897,6 +928,8 @@ func (r *run) writeMessage(
 	if m.Body.Valid {
 		body = applyMentions(m.Body.String, mentions, r.displayName)
 	}
+	archivedText := trimCaptions(archivedBody, attachments)
+	sameRevision := previousValid && previous.RevisionDateSent == m.RevisionDateSent && previous.Body == m.Body
 	for _, a := range attachments {
 		if a.ContentType == "text/x-signal-plain" {
 			found++
@@ -910,28 +943,33 @@ func (r *run) writeMessage(
 						err = fmt.Errorf("long text exceeds maximum attachment size of %d bytes", r.opts.MaxAttachmentSize)
 					}
 				}
-				if err == nil && len(full) > 0 {
-					body = applyMentions(string(full), mentions, r.displayName)
-					continue
+				if err == nil && len(full) > 0 && !strings.HasPrefix(m.Body.String, string(full)) {
+					text := applyMentions(string(full), mentions, r.displayName)
+					if !sameRevision || strings.HasPrefix(text, archivedText) {
+						body = text
+						continue
+					}
 				}
 				if err != nil {
 					r.summary.Errors++
+					r.summary.failures = append(r.summary.failures, store.ImportError{Name: cmp.Or(a.FileName, name), Err: err})
 					r.imp.progress.OnError(fmt.Errorf("read long text: %w", err))
 				}
 			}
 			missing++
-			if archivedBody != "" && previousValid && previous.RevisionDateSent == m.RevisionDateSent && previous.Body == m.Body {
+			if sameRevision && !strings.HasPrefix(body, archivedText) {
 				body, preservedBody = archivedBody, true
 			}
 		}
 	}
-	for _, a := range attachments {
-		if !preservedBody && a.Caption != "" && a.Caption != body {
-			if body != "" {
-				body += "\n\n"
-			}
-			body += a.Caption
+	if !preservedBody {
+		body = appendCaptions(body, attachments)
+	}
+	if cards := contactCardText(m.SharedContacts); !preservedBody && cards != "" {
+		if body != "" {
+			body += "\n\n"
 		}
+		body += cards
 	}
 
 	var senderID sql.NullInt64
@@ -952,7 +990,7 @@ func (r *run) writeMessage(
 		ReceivedAt:      millisTime(m.DateReceived),
 		SenderID:        senderID,
 		IsFromMe:        isOutgoing(m.Type),
-		Snippet:         sql.NullString{String: textutil.PrefixRunes(body, snippetRunes), Valid: body != ""},
+		Snippet:         sql.NullString{String: textcut.PrefixRunes(body, snippetRunes), Valid: body != ""},
 		// Signal marks a message sent only once the server accepted it;
 		// outbox, sending and failed messages did not leave the phone.
 		IsSent:                  sql.NullBool{Bool: isSent(m.Type), Valid: true},
@@ -1332,6 +1370,7 @@ func (r *run) prepareAttachments(ctx context.Context, attachments []sigAttachmen
 		storagePath, contentHash, size, err := r.storeAttachment(ctx, filepath.Join(r.opts.AttachmentFilesDir, name))
 		if err != nil {
 			r.summary.Errors++
+			r.summary.failures = append(r.summary.failures, store.ImportError{Name: cmp.Or(a.FileName, name), Err: err})
 			r.imp.progress.OnError(fmt.Errorf("store %s: %w", name, err))
 		}
 		if err != nil || storagePath == "" {
@@ -1360,7 +1399,7 @@ func (r *run) storeAttachment(ctx context.Context, source string) (string, strin
 	if err != nil {
 		return "", "", 0, err
 	}
-	blobs, err := attachmentstore.New(store.NewPackCatalog(r.imp.store), r.opts.AttachmentsDir)
+	blobs, err := attachmentstore.New(packcatalog.New(r.imp.store), r.opts.AttachmentsDir)
 	if err != nil {
 		return "", hash, size, err
 	}

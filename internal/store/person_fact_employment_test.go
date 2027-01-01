@@ -45,6 +45,7 @@ func TestPersonFactOrganizationFingerprintPreservesLegacyLookupKeyEncoding(t *te
 }
 
 func TestPersonFactEmploymentResolvesOrganizationReferences(t *testing.T) {
+	st, _, _ := newPersonFactProjectionStore(t)
 	tests := []struct {
 		name      string
 		seed      func(*testing.T, *Store) *Organization
@@ -58,6 +59,18 @@ func TestPersonFactEmploymentResolvesOrganizationReferences(t *testing.T) {
 			},
 			submitted: func(organization *Organization) string {
 				return fmt.Sprintf(`{"organization":{"id":%d,"name":"Existing Company","domain":"existing.example"},"title":"Engineer"}`, organization.ID)
+			},
+		},
+		{
+			name: "school by id",
+			seed: func(t *testing.T, st *Store) *Organization {
+				t.Helper()
+				org, err := st.CreateOrganizationContext(t.Context(), OrganizationInput{Name: "School", Kind: OrganizationKindSchool})
+				require.NoError(t, err)
+				return org
+			},
+			submitted: func(org *Organization) string {
+				return fmt.Sprintf(`{"organization":{"id":%d,"name":"School"},"title":"Engineer"}`, org.ID)
 			},
 		},
 		{
@@ -93,7 +106,7 @@ func TestPersonFactEmploymentResolvesOrganizationReferences(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			st, personID, _ := newPersonFactProjectionStore(t)
+			personID := replacePersonFactPeople(t, st)
 			target := projectionTargetBySlug(t, st, "employment")
 			seeded := test.seed(t, st)
 			claim := personFactProjectionClaim(personID, target, test.submitted(seeded), test.name)
@@ -124,6 +137,7 @@ func TestPersonFactEmploymentResolvesOrganizationReferences(t *testing.T) {
 }
 
 func TestPersonFactEmploymentRequiresEveryOrganizationIdentifierToMatch(t *testing.T) {
+	st, _, _ := newPersonFactProjectionStore(t)
 	type organizationFixture struct {
 		name   string
 		domain string
@@ -173,7 +187,7 @@ func TestPersonFactEmploymentRequiresEveryOrganizationIdentifierToMatch(t *testi
 		t.Run(test.name, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			st, personID, _ := newPersonFactProjectionStore(t)
+			personID := replacePersonFactPeople(t, st)
 			target := projectionTargetBySlug(t, st, "employment")
 			seededIDs := make([]int64, 0, len(test.organizations))
 			for _, fixture := range test.organizations {
@@ -240,6 +254,7 @@ func TestPersonFactOrganizationReferenceFailureClassifier(t *testing.T) {
 }
 
 func TestPersonFactEmploymentInvalidValuesDoNotRollbackValidSibling(t *testing.T) {
+	st, _, targets := newPersonFactProjectionStore(t)
 	tests := []struct {
 		name       string
 		employment func(*testing.T, *Store) string
@@ -272,17 +287,6 @@ func TestPersonFactEmploymentInvalidValuesDoNotRollbackValidSibling(t *testing.T
 			},
 		},
 		{
-			name: "non-company organization",
-			employment: func(t *testing.T, st *Store) string {
-				t.Helper()
-				require := require.New(t)
-				organization := createPersonFactOrganization(t, st, "School", "school.invalid-ref")
-				_, err := st.db.Exec(`UPDATE organizations SET kind = ? WHERE id = ?`, OrganizationKindSchool, organization.ID)
-				require.NoError(err)
-				return fmt.Sprintf(`{"organization":{"id":%d,"name":"School"},"title":"Engineer"}`, organization.ID)
-			},
-		},
-		{
 			name: "reversed partial dates",
 			employment: func(*testing.T, *Store) string {
 				return `{"organization":{"name":"Dates"},"title":"Engineer","start_date":{"year":2025,"month":7},"end_date":{"year":2025,"month":6}}`
@@ -293,7 +297,7 @@ func TestPersonFactEmploymentInvalidValuesDoNotRollbackValidSibling(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			st, personID, targets := newPersonFactProjectionStore(t)
+			personID := replacePersonFactPeople(t, st)
 			employmentTarget := projectionTargetBySlug(t, st, "employment")
 			input := personFactProjectionInput(personID, "invalid-employment-"+test.name,
 				[]personfacts.ProposedClaim{
@@ -1633,6 +1637,7 @@ func TestPersonFactEmploymentMultipleProjectionsBumpVCardOnce(t *testing.T) {
 }
 
 func TestPersonFactEmploymentPinnedOutcomeMatchesIdentity(t *testing.T) {
+	st, _, _ := newPersonFactProjectionStore(t)
 	for _, tc := range []struct {
 		name, seed, claim string
 		want              personfacts.DecisionOutcome
@@ -1649,7 +1654,7 @@ func TestPersonFactEmploymentPinnedOutcomeMatchesIdentity(t *testing.T) {
 		{"undated ended job", "", `{"organization":{"id":%d,"name":"Example Company","domain":"example.org"},"title":"Engineer","start_date":{"year":2023}}`, personfacts.OutcomeNotUsed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, personID, _ := newPersonFactProjectionStore(t)
+			personID := replacePersonFactPeople(t, st)
 			target := projectionTargetBySlug(t, st, "employment")
 			var err error
 			if tc.seed == "" {
@@ -2320,6 +2325,7 @@ func createPersonFactOrganization(t *testing.T, st *Store, name, domain string) 
 }
 
 func TestPersonFactEmploymentWithdrawnEndedAndExpired(t *testing.T) {
+	st, _, _ := newPersonFactProjectionStore(t)
 	for _, tc := range []struct {
 		name                     string
 		value                    string
@@ -2331,7 +2337,7 @@ func TestPersonFactEmploymentWithdrawnEndedAndExpired(t *testing.T) {
 		{"end-dated before withdrawal", `{"organization":{"name":"Expired Ended Company","domain":"expired-ended.example"},"title":"Engineer"}`, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, person, _ := newPersonFactProjectionStore(t)
+			person := replacePersonFactPeople(t, st)
 			target := projectionTargetBySlug(t, st, "employment")
 			claim := personFactProjectionClaim(person, target, tc.value, tc.name)
 			until := personFactLedgerNow.Add(time.Hour)

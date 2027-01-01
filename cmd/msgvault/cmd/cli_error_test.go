@@ -4,25 +4,25 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/beeper/desktop"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/opserr"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestClassifyCLIErrorExitCodesAndHints(t *testing.T) {
@@ -116,7 +116,7 @@ func TestClassifyCLIErrorExitCodesAndHints(t *testing.T) {
 		{
 			name:     "source command error exit code and hint",
 			cmd:      search,
-			err:      &sourceCommandError{err: opserr.NotFound(store.ErrSourceNotFound), code: 4, hint: "register the profile"},
+			err:      opserr.WithExit(opserr.NotFound(store.ErrSourceNotFound), 4, "register the profile"),
 			wantExit: 4,
 			wantCode: "not_found",
 			wantHint: "register the profile",
@@ -153,9 +153,38 @@ func TestClassifyCLIErrorExitCodesAndHints(t *testing.T) {
 	}
 }
 
-func TestClassifyCLIErrorNetworkHintInDaemonSubprocess(t *testing.T) {
+func TestBeeperClosedDesktopCLIHint(t *testing.T) {
+	srv := httptest.NewServer(nil)
+	srv.Close()
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.Analytics.AutoBuildCache = false
+	cfg.Beeper.URL = srv.URL
+	cfg.Beeper.RateLimitQPS = 1000
+	require.NoError(t, desktop.SaveToken(cfg.TokensDir(), "synthetic"))
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	_, err := st.GetOrCreateSource(sourceTypeBeeper, "signal")
+	require.NoError(t, err)
+	_, err = st.GetOrCreateSource(sourceTypeBeeper, "telegram")
+	require.NoError(t, err)
+	adapter := &storeAPIAdapter{store: st, config: cfg, logger: testDiscardLogger()}
+	var stderr bytes.Buffer
+	err = adapter.RunCLICommand(t.Context(), api.CLIRunRequest{Args: []string{"sync-beeper", "--account", "signal", "--account", "telegram"}},
+		func(event api.CLIRunEvent) error {
+			if event.Type == cliStreamStderr {
+				stderr.WriteString(event.Data)
+			}
+			return nil
+		})
+	require.EqualError(t, err, cliSubprocessExitSentinel)
+	assert.Contains(t, stderr.String(), "2 account(s) failed to sync")
+	assert.Contains(t, stderr.String(), "\ntelegram:")
+	assert.Contains(t, stderr.String(), "open Beeper Desktop")
+	assert.NotContains(t, stderr.String(), "daemon status")
+}
+
+func TestClassifyCLIErrorNetworkHintInBackupScanner(t *testing.T) {
 	assert := assert.New(t)
-	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+	t.Setenv(backupScannerEnv, strconv.Itoa(os.Getppid()))
 
 	got := classifyCLIError(&cobra.Command{Use: "list-folders"},
 		&net.DNSError{Err: "no such host", Name: "mail.example"})
@@ -257,10 +286,27 @@ func TestExecuteRootContextValidationAndNotFoundExitCodes(t *testing.T) {
 		switch r.URL.Path {
 		case "/health":
 			_, _ = w.Write([]byte(`{"status":"ok","api_schema_version":"` + api.APISchemaVersion + `"}`))
+		case "/api/v1/messages/9999/tags":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"message_not_found","message":"not found"}`))
+		case "/api/v1/messages/7/tags":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"stale_identity","message":"stale"}`))
+		case "/api/v1/messages/8/tags":
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte(`{"error":"unsupported_provider","message":"unsupported provider"}`))
+		case "/api/v1/messages/9/tags":
+			assert.Equal(http.MethodPost, r.Method)
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte(`{"error":"unsupported_keywords","message":"unsupported keywords"}`))
+		case "/api/v1/messages/10/archive":
+			assert.Equal(http.MethodPost, r.Method)
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte(`{"error":"archive_unsupported","message":"archive unsupported"}`))
 		case "/api/v1/cli/message", "/api/v1/cli/attachment":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"not_found","message":"not found"}`))
-		case "/api/v1/cli/run":
+		case "/api/v1/cli/draft":
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			_, _ = w.Write([]byte(`{"type":"error","error":"revision_mismatch"}` + "\n"))
 		default:
@@ -284,6 +330,12 @@ func TestExecuteRootContextValidationAndNotFoundExitCodes(t *testing.T) {
 		err := executeRootContext(withInvocation(t.Context(), inv), rootCmd)
 		return stderr.String(), err
 	}
+
+	t.Run("archive without a message ID exits 2", func(t *testing.T) {
+		stderr, err := run("archive")
+		assert.Equal(2, ExitCode(err))
+		assert.Contains(stderr, `required flag(s) "message" not set`)
+	})
 
 	t.Run("invalid message id exits 3 with JSON diagnostic", func(t *testing.T) {
 		stderr, err := run("show", "42.5", "--json")
@@ -325,6 +377,57 @@ func TestExecuteRootContextValidationAndNotFoundExitCodes(t *testing.T) {
 		assert.Contains(env.Error.Hint, "msgvault search")
 	})
 
+	for _, tc := range []struct {
+		args string
+		exit int
+		code string
+		hint string
+	}{
+		{"message tags 9999", 4, "message_not_found", "msgvault search"},
+		{"message tags 7", 6, "stale_identity", ""},
+		{"message tags 8", 7, "unsupported_provider", "msgvault account list"},
+		{"message tags 9 --add work", 7, "unsupported_keywords", "msgvault message tags <id> --json"},
+		{"archive --message 10", 7, "archive_unsupported", "msgvault account list"},
+		{"archive --message 0", 3, "validation", "--help"},
+		{"unarchive --message -1", 3, "validation", "--help"},
+		{"message tags 0", 3, "validation", "--help"},
+		{"message tags 7 --dry-run", 2, "usage", "--help"},
+		{"sender list --limit 0", 2, "usage", "--help"},
+		{"domain list --after 2026-13-01", 3, "validation", "--help"},
+		{"label list --before 2026-13-01", 3, "validation", "--help"},
+		{"media search words --limit 0", 2, "usage", "--help"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			aggLimit, aggAfter, aggBefore = 50, "", ""
+			if tc.code == "unsupported_keywords" {
+				tags, _, err := rootCmd.Find([]string{"message", "tags"})
+				require.NoError(err)
+				add := tags.Flags().Lookup("add")
+				values, ok := add.Value.(pflag.SliceValue)
+				require.True(ok, "--add must implement pflag.SliceValue")
+				t.Cleanup(func() {
+					assert.NoError(values.Replace(nil))
+					add.Changed = false
+				})
+			}
+			stderr, err := run(strings.Fields(tc.args + " --json")...)
+			require.Error(err)
+			assert.Equal(tc.exit, ExitCode(err))
+			var env struct {
+				Error cliErrorRecord `json:"error"`
+			}
+			require.NoError(json.Unmarshal([]byte(stderr), &env), "stderr: %s", stderr)
+			assert.Equal(tc.code, env.Error.Code)
+			assert.Contains(env.Error.Hint, tc.hint)
+		})
+	}
+
+	t.Run("missing collection exits 4", func(t *testing.T) {
+		_, err := run("collection", "show", "nope")
+		require.Error(err)
+		assert.Equal(4, ExitCode(err))
+	})
+
 	t.Run("missing attachment exits 4 with hint", func(t *testing.T) {
 		hash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 		stderr, err := run("export", "attachment", hash)
@@ -339,70 +442,17 @@ func TestExecuteRootContextValidationAndNotFoundExitCodes(t *testing.T) {
 		assert.Equal(6, ExitCode(err))
 		assert.Contains(stderr, "msgvault draft get <draft-id> --json")
 	})
-}
 
-func TestInputNotFoundErr(t *testing.T) {
-	tmp := t.TempDir()
-	missing := filepath.Join(tmp, "missing.mbox")
-	_, statErr := os.Stat(missing)
-
-	t.Run("missing input", func(t *testing.T) {
-		cause := fmt.Errorf("export file: %w", statErr)
-		got := inputNotFoundErr(missing, cause)
-		assert.Equal(t, `file not found: "missing.mbox": `+cause.Error(), got.Error())
-		require.ErrorIs(t, got, fs.ErrNotExist)
-		classified, ok := errors.AsType[*cliError](got)
-		require.True(t, ok)
-		assert.Equal(t, 4, classified.ExitCode)
-		assert.Equal(t, "file_not_found", classified.Code)
-	})
-
-	t.Run("relative input opened by absolute path", func(t *testing.T) {
-		t.Chdir(tmp)
-		abs, err := filepath.Abs("gone.pst")
-		require.NoError(t, err)
-		_, openErr := os.Open(abs)
-		got := inputNotFoundErr("gone.pst", fmt.Errorf("fingerprint pst: %w", openErr))
-		assert.True(t, strings.HasPrefix(got.Error(), `file not found: "gone.pst": fingerprint pst: open `), got.Error())
-	})
-
-	t.Run("path through a regular file", func(t *testing.T) {
-		file := filepath.Join(tmp, "plain")
-		require.NoError(t, os.WriteFile(file, nil, 0o600))
-		under := filepath.Join(file, "x.mbox")
-		_, err := os.Stat(under)
-		assert.True(t, strings.HasPrefix(inputNotFoundErr(under, err).Error(), `file not found: "x.mbox": `))
-	})
-
-	t.Run("other failures pass through", func(t *testing.T) {
-		assert := assert.New(t)
-		_, otherErr := os.Stat(filepath.Join(tmp, "imports", "x"))
-		for name, err := range map[string]error{
-			"different path":    fmt.Errorf("create extracted file: %w", otherErr),
-			"permission denied": &fs.PathError{Op: "open", Path: missing, Err: fs.ErrPermission},
-			"no path error":     fmt.Errorf("wrapped: %w", fs.ErrNotExist),
+	t.Run("invalid draft flags exit 2 with the draft error code", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"draft", "get", "draft-1", "--json=false"},
+			{"draft", "reply", "42", "--body=test", "--all=false"},
+			{"draft", "delete", "--revision=1", "--", "draft-1"},
 		} {
-			assert.Same(err, inputNotFoundErr(missing, err), name)
-		}
-	})
-
-	t.Run("unix file names", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("backslash, newline, and quotes are not valid in Windows file names")
-		}
-		for path, name := range map[string]string{
-			filepath.Join(tmp, `2026\backup.mbox`): `2026\backup.mbox`,
-			filepath.Join(tmp, "a\nb.mbox"):        "a\nb.mbox",
-			`"mail.mbox"`:                          `"mail.mbox"`,
-		} {
-			_, err := os.Stat(path)
-			first, _, _ := strings.Cut(inputNotFoundErr(path, err).Error(), ": stat ")
-			quoted, ok := strings.CutPrefix(first, "file not found: ")
-			require.True(t, ok, first)
-			require.NotContains(t, quoted, "\n")
-			var decoded string
-			require.NoError(t, json.Unmarshal([]byte(quoted), &decoded))
-			assert.Equal(t, name, decoded)
+			_, err := run(args...)
+			require.Error(err)
+			assert.Equal(2, ExitCode(err))
+			assert.Equal("invalid_args", classifyCLIError(nil, err).Code)
 		}
 	})
 }

@@ -161,6 +161,28 @@ func assertArchivedEdit(t *testing.T, st *store.Store, id int64, text string, ed
 	assert.Equal(t, edited, marked)
 }
 
+func TestImportFindsMessageBySenderNameSavedEarlier(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	imp, client, opts := importerFixture(t)
+	importMessage := func(id int64, senderName string) {
+		message := syntheticMessage(1, id, "a question")
+		message.SenderName = senderName
+		client.messages[1] = append(client.messages[1], message)
+		_, err := imp.Import(t.Context(), opts)
+		require.NoError(err)
+	}
+	importMessage(1, "Bobbert")
+	importMessage(2, "")
+	importMessage(3, "Robbert")
+
+	before, after := testutil.SearchAroundFTSRebuild(t, imp.store, "Bobbert", "Robbert")
+	assert.Equal(map[string][]string{
+		"Bobbert": {messageKey(1, 1), messageKey(1, 2)},
+		"Robbert": {messageKey(1, 3)},
+	}, before, "the name a message gives takes precedence over the saved one")
+	assert.Equal(before, after)
+}
+
 func TestIncrementalCLIRevisionWithoutNewEditDate(t *testing.T) {
 	for _, tc := range []struct {
 		name, editDate string
@@ -1311,4 +1333,25 @@ func TestDiscoveredChatsWithoutNewMessagesAreSkipped(t *testing.T) {
 	_, err = imp.Import(t.Context(), opts)
 	requires.NoError(err)
 	assertions.Equal([]historyRequest{{1, 0}, {1, 2}, {2, 0}, {2, 3}}, client.requests, "an explicit selection has no catalog to compare")
+}
+
+func TestImporterPanicFailsRunAndFreesSource(t *testing.T) {
+	require := require.New(t)
+	st := testutil.NewTestStore(t)
+	account := Account{UserID: 42, Origin: ProductionOrigin}
+	source, err := st.GetOrCreateSource(SourceType, account.Identifier())
+	require.NoError(err)
+	client := &fakeClient{
+		account: account, chats: map[int64]Conversation{7: {ID: 7}},
+		beforePage: func(context.Context, int64, int64) error { panic("synthetic panic") },
+	}
+	opts := ImportOptions{Account: account, ChatIDs: []int64{7}}
+	require.PanicsWithValue("synthetic panic", func() { _, _ = NewImporter(st, client).Import(t.Context(), opts) })
+
+	run, err := st.GetLatestSync(source.ID)
+	require.NoError(err)
+	assert.Equal(t, store.SyncStatusFailed, run.Status)
+	client.beforePage = nil
+	_, err = NewImporter(st, client).Import(t.Context(), opts)
+	require.NoError(err, "the account is free to sync again")
 }

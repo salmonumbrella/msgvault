@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/api/readgate"
 	"go.kenn.io/msgvault/internal/cligrammar"
 )
 
@@ -321,7 +323,7 @@ func (s *Server) requestGateMiddleware(authorized func(*http.Request) bool) func
 
 func requestGateMiddleware(
 	gate OperationGate,
-	reads *backupReadGate,
+	reads *readgate.Gate,
 	authorized func(*http.Request) bool,
 	upgradeFailed func() bool,
 	now func() time.Time,
@@ -340,11 +342,11 @@ func requestGateMiddleware(
 			kind, label, err := classifyRequestGate(r, auth)
 			if err != nil {
 				if errors.Is(err, errCLIRunGateInspectionBodyTooLarge) {
-					writeError(w, http.StatusRequestEntityTooLarge, "request_too_large",
+					apiwire.WriteError(w, http.StatusRequestEntityTooLarge, "request_too_large",
 						"request body is too large to inspect before routing")
 					return
 				}
-				writeError(w, http.StatusBadRequest, "invalid_request", "request body could not be read")
+				apiwire.WriteError(w, http.StatusBadRequest, "invalid_request", "request body could not be read")
 				return
 			}
 			switch kind {
@@ -356,12 +358,12 @@ func requestGateMiddleware(
 					next.ServeHTTP(w, r)
 					return
 				}
-				readCtx, finish, busy, ctxErr := reads.enter(r.Context(), r.Method, r.URL.Path, operationGateWaitLimit, now)
+				readCtx, finish, busy, ctxErr := reads.Enter(r.Context(), r.Method, r.URL.Path, operationGateWaitLimit, now)
 				if ctxErr != nil {
-					if apiErr := contextAPIHTTPError(ctxErr); apiErr != nil {
-						writeAPIHTTPError(w, apiErr)
+					if apiErr := apiwire.ContextError(ctxErr); apiErr != nil {
+						apiwire.WriteHTTPError(w, apiErr)
 					} else {
-						writeError(w, http.StatusServiceUnavailable, "query_canceled", "the query was canceled before it completed")
+						apiwire.WriteError(w, http.StatusServiceUnavailable, "query_canceled", "the query was canceled before it completed")
 					}
 					return
 				}
@@ -391,19 +393,19 @@ func requestGateMiddleware(
 	}
 }
 
-func writeBackupFreezeBusy(w http.ResponseWriter, r *http.Request, gate OperationGate, reads *backupReadGate, now func() time.Time) {
+func writeBackupFreezeBusy(w http.ResponseWriter, r *http.Request, gate OperationGate, reads *readgate.Gate, now func() time.Time) {
 	code, message := backupFreezeBusyResponse(r, gate, reads, now)
-	writeError(w, http.StatusServiceUnavailable, code, message)
+	apiwire.WriteError(w, http.StatusServiceUnavailable, code, message)
 }
 
-func backupFreezeBusyResponse(r *http.Request, gate OperationGate, reads *backupReadGate, now func() time.Time) (string, string) {
+func backupFreezeBusyResponse(r *http.Request, gate OperationGate, reads *readgate.Gate, now func() time.Time) (string, string) {
 	if lg, ok := gate.(LabeledOperationGate); ok && lg.Draining() {
 		return "server_busy", "server is shutting down"
 	}
 	message := "another operation is running"
 	security, _ := securityFromRequest(r)
 	if security.auth.Mode != AuthModeDelegated && security.auth.Mode != AuthModeRemoteClient {
-		if since, frozen := reads.frozenSinceTime(); frozen {
+		if since, frozen := reads.FrozenSince(); frozen {
 			message = fmt.Sprintf("backup freeze has been running for %s",
 				now().Sub(since).Round(time.Second))
 		} else if lg, ok := gate.(LabeledOperationGate); ok {
@@ -448,11 +450,11 @@ func writeOperationGateBusy(w http.ResponseWriter, r *http.Request, gate Operati
 func writeOperationGateBusyWithUpgradeFailed(w http.ResponseWriter, r *http.Request, gate OperationGate, upgradeFailed func() bool) {
 	lg, ok := gate.(LabeledOperationGate)
 	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "server_busy", "server is busy or shutting down")
+		apiwire.WriteError(w, http.StatusServiceUnavailable, "server_busy", "server is busy or shutting down")
 		return
 	}
 	if lg.Draining() {
-		writeError(w, http.StatusServiceUnavailable, "server_busy", "server is shutting down")
+		apiwire.WriteError(w, http.StatusServiceUnavailable, "server_busy", "server is shutting down")
 		return
 	}
 	message := "another operation is running"
@@ -467,7 +469,7 @@ func writeOperationGateBusyWithUpgradeFailed(w http.ResponseWriter, r *http.Requ
 			}
 		}
 	}
-	writeError(w, http.StatusServiceUnavailable, "operation_in_progress", message)
+	apiwire.WriteError(w, http.StatusServiceUnavailable, "operation_in_progress", message)
 }
 
 // operationGateExemptPaths bypass the generic mutation gate. Most only read;
@@ -525,6 +527,8 @@ var operationGateExemptPaths = map[string]bool{
 	backupFreezeEndPath:                true,
 	// Telemetry changes no archive state; gating it would make opening the app yield a running sync.
 	telemetryEventsPath: true,
+	// The beta notice only creates its own flag file, and the page claims it on load.
+	promoClaimPath: true,
 }
 
 // readOnlyPostRoutePatterns lists the analytical POST routes whose handlers
@@ -573,9 +577,9 @@ var readOnlyPostRoutePatterns = []string{
 	"/api/v1/files/search",
 	"/api/v1/files/suggest",
 	"/api/v1/people/{id}/files/suggest",
-	// Visual attachment search reads the committed vector index and calls
-	// the embedding provider; it mutates nothing, and gating it would hold
-	// pure reads (and the mutation gate) hostage to provider latency.
+	// Keep provider calls outside the archive gate. A first search can
+	// download photo models in the background and queue indexing, which
+	// takes the gate through the scheduler.
 	"/api/v1/search/attachments/visual",
 	"/api/v1/files/groups",
 	"/api/v1/participants/completions",
@@ -730,7 +734,7 @@ func classifyRequestGate(r *http.Request, auth requestAuthentication) (requestGa
 		}
 		return requestGateMutation, label, nil
 	}
-	if r.URL.Path == "/api/v1/cli/run" {
+	if r.URL.Path == "/api/v1/cli/run" || r.URL.Path == "/api/v1/cli/draft" {
 		return classifyCLIRunGate(r, auth)
 	}
 	return requestGateMutation, operationGateLabelFromPath(r.URL.Path), nil
@@ -772,8 +776,6 @@ var cliRunReadOnlyCommands = map[string]bool{
 	"list-folders":             true,
 	"list-telegram-chats":      true,
 	"policy list":              true,
-	"draft-get":                true,
-	"draft-send-as":            true,
 	"list-deletions":           true,
 	"show-deletion":            true,
 	"embeddings list":          true,
@@ -841,6 +843,23 @@ func classifyCLIRunGate(r *http.Request, auth requestAuthentication) (requestGat
 		return requestGateNone, "", errCLIRunGateInspectionBodyTooLarge
 	}
 
+	if r.URL.Path == "/api/v1/cli/draft" {
+		var req struct {
+			Operation string `json:"operation"`
+		}
+		if json.Unmarshal(body, &req) == nil && (auth.Mode != AuthModeDelegated || delegatedDraftAdmitted(req.Operation, auth.Grant)) {
+			switch req.Operation {
+			case DraftGet, DraftSendAs:
+				return requestGateAPIRead, "", nil
+			case DraftCompose, DraftReply, DraftForward, DraftEdit, DraftDelete, DraftRecover:
+				return requestGateMutation, "msgvault " + req.Operation, nil
+			}
+		}
+		return requestGateNone, "", nil
+	}
+	if auth.Mode == AuthModeDelegated {
+		return requestGateNone, "", nil
+	}
 	// An unparseable body stays gated with a generic label; the handler
 	// produces the real decode error for the client.
 	var req struct {
@@ -848,9 +867,7 @@ func classifyCLIRunGate(r *http.Request, auth requestAuthentication) (requestGat
 	}
 	if json.Unmarshal(body, &req) == nil && len(req.Args) > 0 {
 		req.Args = cligrammar.Legacy(req.Args)
-		// Delegated callers are admitted by the same command and permission
-		// predicate as the handler, so rejected work never takes a gate slot.
-		if auth.Mode == AuthModeDelegated && !delegatedCLIRunAdmitted(req.Args, auth.Grant) {
+		if forwardedCLIPathFlag(r, req.Args) != "" {
 			return requestGateNone, "", nil
 		}
 		command := cliRunCommandWords(req.Args)
@@ -863,10 +880,6 @@ func classifyCLIRunGate(r *http.Request, auth requestAuthentication) (requestGat
 		if command != "" {
 			return requestGateMutation, "msgvault " + command, nil
 		}
-	}
-	if auth.Mode == AuthModeDelegated {
-		// Unparseable or empty-args body: the handler rejects it; do not gate.
-		return requestGateNone, "", nil
 	}
 	return requestGateMutation, "msgvault CLI command", nil
 }

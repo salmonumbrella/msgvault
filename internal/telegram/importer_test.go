@@ -3,6 +3,7 @@ package telegram
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"log/slog"
@@ -417,6 +418,10 @@ func TestImportUpdatesEditedMessageOnReimport(t *testing.T) {
 	assert.EqualValues(1, total)
 	require.Len(revised, 1)
 	assert.Contains(revised[0].Labels, "Keep")
+
+	before, after := testutil.SearchAroundFTSRebuild(t, st, "Sender", "Owner")
+	assert.Equal(map[string][]string{"Sender": {"user2:1"}}, before, "an edit keeps the archived sender")
+	assert.Equal(before, after)
 }
 
 func writeChatExport(t *testing.T, root string, messages ...string) {
@@ -673,7 +678,7 @@ func TestImportStaleEditCannotFillMissingPhoto(t *testing.T) {
 }
 
 func TestImportMediaFailureIsRetryable(t *testing.T) {
-	for _, kind := range []string{"directory", "symlink", "storage", "escape", "absolute"} {
+	for _, kind := range []string{"directory", "symlink", "linked folder", "storage", "escape", "absolute"} {
 		t.Run(kind, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -689,6 +694,11 @@ func TestImportMediaFailureIsRetryable(t *testing.T) {
 				target := filepath.Join(t.TempDir(), "photo.jpg")
 				require.NoError(os.WriteFile(target, []byte("photo"), 0600))
 				require.NoError(os.Symlink(target, media))
+			case "linked folder":
+				outside := t.TempDir()
+				require.NoError(os.WriteFile(filepath.Join(outside, "photo.jpg"), []byte("photo"), 0600))
+				require.NoError(os.Symlink(outside, filepath.Join(root, "files")))
+				path, media = "files/photo.jpg", filepath.Join(root, "files", "photo.jpg")
 			case "storage":
 				require.NoError(os.WriteFile(media, []byte("photo"), 0600))
 				require.NoError(os.WriteFile(opts.AttachmentsDir, []byte("blocked"), 0600))
@@ -710,10 +720,12 @@ func TestImportMediaFailureIsRetryable(t *testing.T) {
 				require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM attachments WHERE source_part_key = 'photo' AND (content_hash IS NULL OR content_hash = '')").Scan(&missing))
 				assert.Equal(1, missing)
 			}
-			if kind == "directory" || kind == "symlink" {
+			if reason := map[string]string{
+				"directory": "not a regular file", "symlink": "path escapes from parent", "linked folder": "path escapes from parent",
+			}[kind]; reason != "" {
 				assert.Contains(warnings.String(), "level=WARN")
 				assert.Contains(warnings.String(), media)
-				assert.Contains(warnings.String(), "not a regular file")
+				assert.Contains(warnings.String(), reason)
 			}
 			sourceMissing := kind != "storage"
 			if sourceMissing {
@@ -730,7 +742,12 @@ func TestImportMediaFailureIsRetryable(t *testing.T) {
 				testutil.WriteFile(t, root, "result.json", []byte(`{"id":2,"type":"personal_chat","messages":[{"id":1,"type":"message","date_unixtime":"1","text":"","photo":"photo.jpg"}]}`))
 				require.NoError(os.WriteFile(media, []byte("photo"), 0600))
 			} else if sourceMissing {
-				require.NoError(os.Remove(media))
+				if kind == "linked folder" {
+					require.NoError(os.Remove(filepath.Dir(media)))
+					require.NoError(os.Mkdir(filepath.Dir(media), 0700))
+				} else {
+					require.NoError(os.Remove(media))
+				}
 				require.NoError(os.WriteFile(media, []byte("photo"), 0600))
 			} else {
 				require.NoError(os.Remove(opts.AttachmentsDir))
@@ -873,6 +890,9 @@ func TestImportParticipantNameBackfill(t *testing.T) {
 			var name string
 			require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT p.display_name FROM participants p JOIN participant_identifiers pi ON pi.participant_id = p.id WHERE pi.identifier_type = 'telegram' AND pi.identifier_value = ?"), sender).Scan(&name))
 			assert.Equal("Example Sender", name)
+			before, after := testutil.SearchAroundFTSRebuild(t, st, "Sender")
+			assert.Equal([]string{"user2:1", "user2:2"}, before["Sender"], "the export names the sender only once")
+			assert.Equal(before, after)
 		})
 	}
 }
@@ -895,7 +915,7 @@ func TestImportSearchMatchesRebuiltIndex(t *testing.T) {
 		for _, tc := range []struct {
 			term string
 			want int64
-		}{{"Chatneedle", 0}, {"Senderneedle", 0}, {"Bodyneedle", 1}} {
+		}{{"Chatneedle", 0}, {"Senderneedle", 1}, {"Bodyneedle", 1}} {
 			_, total, err := st.SearchMessages(tc.term, 0, 100)
 			require.NoError(err)
 			assert.Equal(tc.want, total, "term %s, rebuilt %t", tc.term, rebuilt)
@@ -1132,6 +1152,194 @@ func TestImportFreshCancellationReplacesCheckpoint(t *testing.T) {
 	assert.Equal(1, summary.ChatsProcessed)
 }
 
+func TestImportMarksBotChatMessagesAutomatedForTopicRanking(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	testutil.WriteFile(t, root, "result.json", []byte(`{
+		"personal_information": {"user_id": 1},
+		"chats": {
+			"list": [
+				{
+					"id": 2,
+					"type": "personal_chat",
+					"name": "Alice Human",
+					"messages": [
+						{"id": 10, "type": "message", "date_unixtime": "1700000000", "from": "Alice Human", "from_id": "user2", "text": "kubernetes ingress notes"}
+					]
+				},
+				{
+					"id": 99,
+					"type": "bot_chat",
+					"name": "Deploy Bot",
+					"messages": [
+						{"id": 20, "type": "message", "date_unixtime": "1700000010", "from": "Owner", "from_id": "user1", "text": "/status kubernetes"},
+						{"id": 21, "type": "message", "date_unixtime": "1700000020", "from": "Deploy Bot", "from_id": "user99", "text": "kubernetes deploy complete"}
+					]
+				},
+				{
+					"id": 500,
+					"type": "private_group",
+					"name": "Infra Group",
+					"messages": [
+						{"id": 30, "type": "message", "date_unixtime": "1700000030", "from": "Deploy Bot", "from_id": "user99", "text": "kubernetes alert in group"},
+						{"id": 31, "type": "message", "date_unixtime": "1700000040", "from": "Alice Human", "from_id": "user2", "text": "kubernetes group note"}
+					]
+				}
+			]
+		}
+	}`))
+
+	_, err := Import(ctx, st, ImportOptions{RootDir: root})
+	require.NoError(err)
+
+	var humanMsgID, ownerBotChatMsgID, botMsgID, botGroupMsgID, humanGroupMsgID int64
+	var humanMeta, ownerBotChatMeta, botMeta, botGroupMeta string
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id, COALESCE(CAST(metadata AS TEXT), '') FROM messages WHERE source_message_id = 'user2:10'`).Scan(&humanMsgID, &humanMeta))
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id, COALESCE(CAST(metadata AS TEXT), '') FROM messages WHERE source_message_id = 'user99:20'`).Scan(&ownerBotChatMsgID, &ownerBotChatMeta))
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id, COALESCE(CAST(metadata AS TEXT), '') FROM messages WHERE source_message_id = 'user99:21'`).Scan(&botMsgID, &botMeta))
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id, COALESCE(CAST(metadata AS TEXT), '') FROM messages WHERE source_message_id = 'chat500:30'`).Scan(&botGroupMsgID, &botGroupMeta))
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id FROM messages WHERE source_message_id = 'chat500:31'`).Scan(&humanGroupMsgID))
+	assert.JSONEq(`{}`, humanMeta)
+	assert.JSONEq(`{}`, ownerBotChatMeta)
+	assert.JSONEq(`{"automated":true}`, botMeta)
+	assert.JSONEq(`{}`, botGroupMeta)
+
+	// Existing telegram participant identities stay unchanged.
+	var botPID, humanPID int64
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT participant_id FROM participant_identifiers WHERE identifier_type = 'telegram' AND identifier_value = 'user99'`).Scan(&botPID))
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT participant_id FROM participant_identifiers WHERE identifier_type = 'telegram' AND identifier_value = 'user2'`).Scan(&humanPID))
+
+	owner, err := st.OwnerFamilyContext(ctx)
+	require.NoError(err)
+	authors, err := st.TopicAuthorsContext(ctx, []int64{humanMsgID, ownerBotChatMsgID, botMsgID, botGroupMsgID, humanGroupMsgID}, owner)
+	require.NoError(err)
+	assert.True(authors[humanMsgID].Counts)
+	assert.True(authors[humanGroupMsgID].Counts)
+	assert.False(authors[ownerBotChatMsgID].Counts)
+	assert.False(authors[botMsgID].Counts)
+	assert.False(authors[botGroupMsgID].Counts, "bot group messages must be excluded via sender-wide automation")
+
+	// Declared ask_me_about values also exclude the bot person while keeping the human person.
+	humanPerson, _, err := st.CreatePersonFromParticipantContext(ctx, humanPID)
+	require.NoError(err)
+	botPerson, _, err := st.CreatePersonFromParticipantContext(ctx, botPID)
+	require.NoError(err)
+	topic := "kubernetes"
+	for _, personID := range []int64{humanPerson.ID, botPerson.ID} {
+		_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+			PersonID: personID, DefinitionSlug: store.AttributeSlugAskMeAbout,
+			Value: store.AttributeValue{Type: store.AttributeValueText, Text: &topic}, Source: store.ProvenanceUser,
+		})
+		require.NoError(err)
+	}
+	values, truncated, err := st.AskMeAboutValuesContext(ctx, owner, nil)
+	require.NoError(err)
+	assert.False(truncated)
+	require.Len(values, 1)
+	assert.Equal(humanPerson.ID, values[0].PersonID)
+}
+
+func TestImportNoResumeBackfillsBotChatAutomationMetadata(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	testutil.WriteFile(t, root, "result.json", []byte(`{
+		"personal_information": {"user_id": 1},
+		"chats": {
+			"list": [
+				{
+					"id": 2,
+					"type": "personal_chat",
+					"name": "Alice Human",
+					"messages": [
+						{"id": 10, "type": "message", "date_unixtime": "1700000000", "from": "Alice Human", "from_id": "user2", "text": "kubernetes ingress notes"}
+					]
+				},
+				{
+					"id": 99,
+					"type": "bot_chat",
+					"name": "Deploy Bot",
+					"messages": [
+						{"id": 20, "type": "message", "date_unixtime": "1700000010", "from": "Owner", "from_id": "user1", "text": "/status kubernetes"},
+						{"id": 21, "type": "message", "date_unixtime": "1700000020", "from": "Deploy Bot", "from_id": "user99", "forwarded_from": "Legacy Channel", "text": "kubernetes deploy complete"}
+					]
+				}
+			]
+		}
+	}`))
+
+	_, err := Import(ctx, st, ImportOptions{RootDir: root})
+	require.NoError(err)
+
+	var humanMsgID, botMsgID, ownerBotChatMsgID int64
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id FROM messages WHERE source_message_id = 'user2:10'`).Scan(&humanMsgID))
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id FROM messages WHERE source_message_id = 'user99:20'`).Scan(&ownerBotChatMsgID))
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT id FROM messages WHERE source_message_id = 'user99:21'`).Scan(&botMsgID))
+
+	// Simulate an older archive imported before automated metadata was written,
+	// preserving its existing forwarded_from metadata and body.
+	require.NoError(st.SetMessageMetadataContext(ctx, botMsgID, sql.NullString{String: `{"forwarded_from":"Legacy Channel"}`, Valid: true}))
+
+	var botPID, humanPID int64
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT participant_id FROM participant_identifiers WHERE identifier_type = 'telegram' AND identifier_value = 'user99'`).Scan(&botPID))
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT participant_id FROM participant_identifiers WHERE identifier_type = 'telegram' AND identifier_value = 'user2'`).Scan(&humanPID))
+	humanPerson, _, err := st.CreatePersonFromParticipantContext(ctx, humanPID)
+	require.NoError(err)
+	botPerson, _, err := st.CreatePersonFromParticipantContext(ctx, botPID)
+	require.NoError(err)
+	topic := "kubernetes"
+	for _, personID := range []int64{humanPerson.ID, botPerson.ID} {
+		_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+			PersonID: personID, DefinitionSlug: store.AttributeSlugAskMeAbout,
+			Value: store.AttributeValue{Type: store.AttributeValueText, Text: &topic}, Source: store.ProvenanceUser,
+		})
+		require.NoError(err)
+	}
+
+	owner, err := st.OwnerFamilyContext(ctx)
+	require.NoError(err)
+	beforeAuthors, err := st.TopicAuthorsContext(ctx, []int64{botMsgID}, owner)
+	require.NoError(err)
+	require.True(beforeAuthors[botMsgID].Counts, "precondition: unmarked legacy bot message is not yet filtered")
+
+	summary, err := Import(ctx, st, ImportOptions{RootDir: root, NoResume: true})
+	require.NoError(err)
+	assert.EqualValues(0, summary.MessagesAdded)
+	assert.EqualValues(3, summary.MessagesSkipped)
+
+	var botMeta, ownerMeta, humanMeta string
+	metaQuery := st.Rebind(`SELECT COALESCE(CAST(metadata AS TEXT), '') FROM messages WHERE id = ?`)
+	require.NoError(st.DB().QueryRowContext(ctx, metaQuery, botMsgID).Scan(&botMeta))
+	require.NoError(st.DB().QueryRowContext(ctx, metaQuery, ownerBotChatMsgID).Scan(&ownerMeta))
+	require.NoError(st.DB().QueryRowContext(ctx, metaQuery, humanMsgID).Scan(&humanMeta))
+	assert.JSONEq(`{"forwarded_from":"Legacy Channel","automated":true}`, botMeta)
+	assert.JSONEq(`{}`, ownerMeta)
+	assert.JSONEq(`{}`, humanMeta)
+
+	body, err := st.GetMessageBodyText(ctx, botMsgID)
+	require.NoError(err)
+	assert.Equal("kubernetes deploy complete", body)
+
+	var botPIDAfter int64
+	require.NoError(st.DB().QueryRowContext(ctx, `SELECT participant_id FROM participant_identifiers WHERE identifier_type = 'telegram' AND identifier_value = 'user99'`).Scan(&botPIDAfter))
+	assert.Equal(botPID, botPIDAfter)
+
+	afterAuthors, err := st.TopicAuthorsContext(ctx, []int64{humanMsgID, ownerBotChatMsgID, botMsgID}, owner)
+	require.NoError(err)
+	assert.True(afterAuthors[humanMsgID].Counts)
+	assert.False(afterAuthors[ownerBotChatMsgID].Counts)
+	assert.False(afterAuthors[botMsgID].Counts)
+
+	values, truncated, err := st.AskMeAboutValuesContext(ctx, owner, nil)
+	require.NoError(err)
+	assert.False(truncated)
+	require.Len(values, 1)
+	assert.Equal(humanPerson.ID, values[0].PersonID)
+}
+
 // recordBridgeTelegramIdentity records a Beeper bridge user's Telegram ID from
 // a Full room. Chat evidence supports matches only from Full rooms.
 func recordBridgeTelegramIdentity(t *testing.T, st *store.Store, bridge int64, key string) {
@@ -1182,4 +1390,19 @@ func TestImportOmittedFileKeepsSuppliedFilename(t *testing.T) {
 	found, _, err = st.SearchMessagesQueryContext(t.Context(), search.Parse("filename:Lease"), 0, 10)
 	require.NoError(err)
 	assert.Len(found, 2)
+}
+
+func TestImportUnnamedForward(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	writeChatExport(t, root,
+		`{"id":1,"type":"message","date_unixtime":"1","text":"Question?","forwarded_from":null,"forwarded_from_id":"channel42"}`,
+		`{"id":2,"type":"message","date_unixtime":"2","text":"Question?","forwarded_from":"","forwarded_from_id":"user3"}`)
+	_, err := Import(t.Context(), st, ImportOptions{RootDir: root, Me: "1"})
+	require.NoError(t, err)
+	for id, want := range map[string]string{"user2:1": `{"forwarded_from":"channel42"}`, "user2:2": `{"forwarded_from":"user3"}`} {
+		var metadata string
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT metadata FROM messages WHERE source_message_id = ?"), id).Scan(&metadata))
+		assert.JSONEq(t, want, metadata)
+	}
 }

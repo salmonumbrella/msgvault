@@ -33,12 +33,12 @@ type SuppressionChecker interface {
 // storage owns every run, lease, active-attempt binding, provider job, retry,
 // and pre-egress budget reservation.
 type WorkStore interface {
+	EnrichmentPauseReason(ctx context.Context, fingerprint string, since time.Time) (FailureClass, error)
 	StartRun(ctx context.Context, start RunStart) (*DurableRun, bool, error)
 	ListRunningRuns(ctx context.Context, filter RunningRunFilter) ([]DurableRun, error)
 	CompleteRun(ctx context.Context, runID int64, completion RunCompletion) error
 	ClaimWork(ctx context.Context, options ClaimOptions) (*WorkLease, error)
 	LoadProviderProfile(ctx context.Context, fingerprint string) (ProviderProfile, error)
-	LoadRequestInput(ctx context.Context, lease WorkLease) (RequestInput, error)
 	LoadProviderPersonIDs(ctx context.Context, personID int64, providerNamespace string) ([]string, error)
 	RenewLease(ctx context.Context, token LeaseToken, until time.Time) error
 	ReleaseWork(ctx context.Context, token LeaseToken, release WorkRelease) error
@@ -55,7 +55,14 @@ type WorkStore interface {
 	MarkTerminal(ctx context.Context, token LeaseToken, failure SafeFailure) error
 }
 
+// Archive reads identity data and applies results alongside person facts.
+type Archive interface {
+	ClaimSink
+	LoadRequestInput(ctx context.Context, lease WorkLease) (RequestInput, error)
+}
+
 type ClaimOptions struct {
+	Paused             bool
 	ProfileFingerprint string
 	RunID              int64
 	Owner              string
@@ -82,6 +89,7 @@ type WorkLease struct {
 	ActiveAttempt      *DurableAttempt
 	Trigger            Trigger
 	LeaseUntil         time.Time
+	held               context.Context // canceled when the worker loses the lease
 }
 
 type AttemptStart struct {

@@ -18,11 +18,20 @@ import (
 type Importer struct {
 	store  *store.Store
 	client *Client
+	// location is the time zone for the date in an untitled note's name.
+	location *time.Location
 }
 
 // NewImporter creates an Importer backed by the given store and API client.
 func NewImporter(s *store.Store, c *Client) *Importer {
-	return &Importer{store: s, client: c}
+	return &Importer{store: s, client: c, location: time.Local}
+}
+
+// WithLocation sets the time zone for the date in an untitled note's name.
+// The default is the computer's.
+func (imp *Importer) WithLocation(loc *time.Location) *Importer {
+	imp.location = loc
+	return imp
 }
 
 // ImportOptions controls a sync run.
@@ -70,9 +79,9 @@ func (s syncState) marshal() string {
 }
 
 // Import runs a full or incremental import for the configured account.
-func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSummary, error) {
+func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportSummary, err error) {
 	start := time.Now()
-	src, err := imp.store.GetOrCreateSource(SourceType, opts.Identifier)
+	src, err := imp.store.GetOrCreateSourceContext(ctx, SourceType, opts.Identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +100,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 		_ = json.Unmarshal([]byte(prev.CursorAfter.String), &state)
 	}
 
-	syncID, err := imp.store.StartSync(src.ID, SourceType)
+	syncID, err := imp.store.StartSyncContext(ctx, src.ID, SourceType)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +108,14 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 	scoped.store = imp.store.ScopedToSync(src.ID, syncID)
 	imp = &scoped
 	defer func() {
+		// Release the source lock through the normal failure checkpoint.
+		if recover() != nil {
+			err = errors.New("unexpected internal failure")
+		}
 		if err != nil {
-			_ = imp.store.FailSyncWithCheckpoint(syncID, err.Error(), &store.Checkpoint{
+			cleanup, cancel := meetingarchive.CheckpointContext(ctx)
+			defer cancel()
+			_ = imp.store.FailSyncWithCheckpointContext(cleanup, syncID, err.Error(), &store.Checkpoint{
 				MessagesProcessed: sum.NotesProcessed,
 				MessagesAdded:     sum.NotesAdded,
 				MessagesUpdated:   sum.NotesUpdated,
@@ -160,7 +175,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 		return sum, err
 	}
 
-	if err = imp.store.UpdateSyncCheckpoint(syncID, &store.Checkpoint{
+	if err = imp.store.UpdateSyncCheckpointContext(ctx, syncID, &store.Checkpoint{
 		MessagesProcessed: sum.NotesProcessed,
 		MessagesAdded:     sum.NotesAdded,
 		MessagesUpdated:   sum.NotesUpdated,
@@ -200,7 +215,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 		}
 		slices.Sort(cursorIDs)
 	}
-	if err = imp.store.CompleteSync(syncID, syncState{
+	if err = imp.store.CompleteSyncContext(ctx, syncID, syncState{
 		UpdatedAfter: cursor, UpdatedAfterIDs: cursorIDs,
 	}.marshal()); err != nil {
 		return sum, err
@@ -254,8 +269,7 @@ func (imp *Importer) forEachNote(
 				progress(fmt.Sprintf("note %s: fetch returned invalid ID %q", ns.ID, note.ID))
 				continue
 			}
-			noteCtx := context.WithoutCancel(ctx)
-			result, err := imp.ingestNote(noteCtx, archiver, sourceID, opts, note)
+			result, err := imp.ingestNote(ctx, archiver, sourceID, opts, note)
 			// Upsert can commit and then fail stat maintenance; count the write first.
 			switch {
 			case result.Created:
@@ -269,7 +283,7 @@ func (imp *Importer) forEachNote(
 				continue
 			}
 			onIngested(note)
-			progress(fmt.Sprintf("imported %q (%s)", noteTitle(note), ns.ID))
+			progress(fmt.Sprintf("imported %q (%s)", noteTitle(note, imp.location), ns.ID))
 		}
 		if !page.HasMore {
 			return nil
@@ -327,14 +341,14 @@ func (imp *Importer) ingestNote(
 	for _, a := range attendees(n) {
 		people = append(people, meetingarchive.Person{Name: a.Name, Email: a.Email})
 	}
-	body := buildBody(n)
+	body := buildBody(n, imp.location)
 	return archiver.Upsert(ctx, meetingarchive.Snapshot{
 		SourceID:             sourceID,
 		AccountEmail:         opts.AccountEmail,
 		SourceMessageID:      n.ID,
 		SourceConversationID: "meeting:" + n.ID,
-		Title:                noteTitle(n),
-		StartedAt:            noteStartTime(n).UTC(),
+		Title:                noteTitle(n, imp.location),
+		StartedAt:            noteStartIn(n, imp.location).UTC(),
 		Body:                 body,
 		Snippet:              meetingarchive.Snippet(body),
 		Metadata:             metaJSON,

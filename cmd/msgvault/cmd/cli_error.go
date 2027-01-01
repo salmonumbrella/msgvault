@@ -1,22 +1,17 @@
 package cmd
 
 import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
-	"fmt"
-	"io/fs"
 	"net"
 	"net/http"
-	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/cligrammar"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/opserr"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/visibility"
 )
 
 const (
@@ -40,7 +35,17 @@ func withHint(err error, hint string) error {
 	return &hintedError{err: err, hint: hint}
 }
 
-func notFoundMessageErr(ref string) error {
+func notFoundMessageErr(ref string, cause error) error {
+	if errors.Is(cause, visibility.ErrMessageHidden) {
+		return &cliError{
+			Kind:     cliNotFoundKind,
+			Code:     "message_hidden",
+			Message:  "message " + ref + " is hidden as a duplicate",
+			Hint:     "if deduplication hid this copy, restore it with 'msgvault deduplicate --undo <batch-id>'",
+			ExitCode: 4,
+			Err:      cause,
+		}
+	}
 	return &cliError{
 		Kind:     cliNotFoundKind,
 		Code:     "message_not_found",
@@ -49,25 +54,6 @@ func notFoundMessageErr(ref string) error {
 		ExitCode: 4,
 		Err:      store.ErrMessageNotFound,
 	}
-}
-
-// inputNotFoundErr reports err as "file not found" when the failed call was
-// reading the selected input path itself; other failures pass through.
-func inputNotFoundErr(path string, err error) error {
-	if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-		return err
-	}
-	pathErr, ok := errors.AsType[*fs.PathError](err)
-	if !ok {
-		return err
-	}
-	if abs, absErr := filepath.Abs(path); pathErr.Path != path && (absErr != nil || pathErr.Path != abs) {
-		return err
-	}
-	// JSON quoting keeps a name with a newline on one line.
-	name := filepath.Base(path)
-	quoted, _ := json.Marshal(name, jsontext.AllowInvalidUTF8(true))
-	return &cliError{Kind: cliNotFoundKind, Code: "file_not_found", Message: fmt.Sprintf("file not found: %s: %s", quoted, err), ExitCode: 4, Err: err}
 }
 
 func validationErr(cmd *cobra.Command, err error) error {
@@ -103,6 +89,10 @@ func ExitCode(err error) int {
 }
 
 func classifyCLIError(cmd *cobra.Command, err error) *cliError {
+	return classifyCommandError(cmd, err, isBackupScanner())
+}
+
+func classifyCommandError(cmd *cobra.Command, err error, inDaemon bool) *cliError {
 	result := &cliError{Kind: "internal", Code: "internal", Message: err.Error(), ExitCode: 1, Err: err}
 	if explicit, ok := errors.AsType[*cliError](err); ok {
 		*result = *explicit
@@ -138,6 +128,10 @@ func classifyCLIError(cmd *cobra.Command, err error) *cliError {
 			result.Code = apiErr.Code
 		} else if code != "" {
 			result.Code = code
+		} else if errors.Is(err, store.ErrCollectionNotFound) {
+			result.Kind = cliNotFoundKind
+			result.Code = "collection_not_found"
+			result.ExitCode = 4
 		} else if errors.Is(err, store.ErrMessageNotFound) {
 			result.Kind = cliNotFoundKind
 			result.Code = "message_not_found"
@@ -159,8 +153,8 @@ func classifyCLIError(cmd *cobra.Command, err error) *cliError {
 			result.Kind = cliUnavailableKind
 			result.Code = cliUnavailableKind
 			result.ExitCode = 7
-			// Inside the daemon's subprocess the daemon is already running.
-			if !isDaemonCLISubprocess() {
+			// A network failure inside the daemon is an upstream error.
+			if !inDaemon {
 				result.Hint = "check 'msgvault daemon status'; start a local daemon with 'msgvault daemon start', or check [remote].url in config.toml"
 			}
 		}
@@ -231,6 +225,7 @@ var apiExitCodes = map[string]int{
 	"message_not_found": 4, "raw_message_not_found": 4, "draft_not_found": 4, "source_not_found": 4,
 	"vector_not_enabled": 5, "draft_disabled": 5,
 	"index_stale": 6, "index_building": 6, "revision_mismatch": 6, "draft_exists": 6, "draft_conflict": 6, "sync_active": 6, "agent_read_busy": 6,
+	"unsupported_provider": 7, "unsupported_keywords": 7, "archive_unsupported": 7,
 	"not_permitted": 7, "permission_denied": 7, "insufficient_scope": 7, "embedding_timeout": 7, "engine_unavailable": 7, "source_scope_unavailable": 7,
 }
 
@@ -291,6 +286,12 @@ func hintForAPICode(code string) string {
 		return "list confirmed senders with 'msgvault identity list --json' and select one with --from"
 	case "draft_exists", "draft_conflict":
 		return "inspect the existing provider draft before retrying"
+	case "unsupported_provider":
+		return "choose a message from a connected Gmail, IMAP, or Microsoft Graph account; check account types with 'msgvault account list'"
+	case "unsupported_keywords":
+		return "choose a keyword from available_tags in 'msgvault message tags <id> --json'; if none are listed, check which custom keywords the mail server allows in this mailbox"
+	case "archive_unsupported":
+		return "choose a Gmail message, or a Beeper chat that reports its archive state; check account types with 'msgvault account list'"
 	case "insufficient_scope":
 		return "check the provider account authorization and required permissions"
 	case "not_permitted":

@@ -51,7 +51,9 @@ type Thread struct {
 	// `message_<N>.json` pattern. The parser skips them and records them
 	// here so the importer can log and count them without aborting the
 	// rest of the thread.
-	BadSiblings []string
+	BadSiblings       []string
+	UnreadDates       int
+	UnreadDateExample string
 }
 
 // Participant is a thread participant from the DYI export.
@@ -72,6 +74,9 @@ type Attachment struct {
 	MimeType string
 	// Filename is the base file name from the URI.
 	Filename string
+	// Unkeyed marks an attachment earlier parsers did not read, so a message
+	// archived without it updates in place.
+	Unkeyed bool
 }
 
 // Reaction is a reaction attached to a message.
