@@ -12,6 +12,12 @@ Because the repository is append-only and holds only write-once files, it works 
 
 ## Quick start
 
+These steps assume a local daemon. With a remote daemon, only `backup create`
+runs on the server. It uses the server's default repository unless you pass
+`--repo` with a path there. To initialize or list that repository, run
+`backup init` or `backup list` on the server. To back up the archive on this
+machine instead, run `msgvault --local backup create`.
+
 ```bash
 # One-time: create an empty repository
 msgvault backup init --repo ~/Backups/msgvault
@@ -56,7 +62,7 @@ Takes a snapshot. Flags:
 
 | Flag | Effect |
 |------|--------|
-| `--repo DIR` | Repository path (overrides `[backup] repo`) |
+| `--repo DIR` | Repository path. For local backups, this overrides `MSGVAULT_BACKUP_REPO`, which overrides `[backup] repo`. |
 | `--include-config` | Capture `config.toml` verbatim (may contain API keys) |
 | `--include-tokens` | Capture OAuth token files |
 | `--allow-plaintext-secrets` | Permit config/tokens in an unencrypted repository |

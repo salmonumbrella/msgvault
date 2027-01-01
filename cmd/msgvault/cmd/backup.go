@@ -117,6 +117,12 @@ func resolveBackupRepo(flagValue string, cfg *config.Config) (string, error) {
 	return "", errors.New("backup: no repository configured; pass --repo or set [backup] repo in config.toml")
 }
 
+func noteLocalBackupRepo(cmd *cobra.Command, state *invocation) {
+	if IsRemoteMode(state) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Using the backup repository on this machine. With a remote server, backup create uses a repository on the server.")
+	}
+}
+
 func runBackupInit(cmd *cobra.Command, _ []string) error {
 	state := invocationFromCommand(cmd)
 	if state == nil || state.cfg == nil {
@@ -126,6 +132,7 @@ func runBackupInit(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	noteLocalBackupRepo(cmd, state)
 	r, err := backup.Init(repo)
 	if err != nil {
 		return fmt.Errorf("initializing backup repository: %w", err)
@@ -146,6 +153,7 @@ func runBackupList(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	noteLocalBackupRepo(cmd, state)
 	r, err := backup.Open(repo)
 	if err != nil {
 		return fmt.Errorf("opening backup repository: %w", err)
@@ -393,12 +401,35 @@ func refuseRestoreIntoDaemonHome(target, dataDir string) error {
 
 func runBackupCreate(cmd *cobra.Command, args []string) error {
 	if !isBackupScanner() {
+		state := invocationFromCommand(cmd)
+		if state == nil || state.cfg == nil {
+			return errors.New("configuration is unavailable")
+		}
+		remote := IsRemoteMode(state)
+		if remote {
+			endpoint, err := state.cfg.RemoteEndpoint()
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Running on the remote server %s. Repository paths are on that server. This machine's MSGVAULT_BACKUP_REPO and [backup] repo are ignored.\n", endpoint)
+		}
 		// The subprocess's own stdout is a pipe back to the daemon, never a
 		// real terminal, so its own auto-detection would always fall back to
 		// plain. Resolve "auto" here, using the client's own terminal, and
 		// forward the resolved value explicitly.
 		if err := backupcmd.ResolveClientProgressFlag(cmd); err != nil {
 			return err
+		}
+		if !remote {
+			// The scanner inherits the daemon's environment, which can
+			// differ from the shell that selected this repository.
+			repo, err := resolveBackupRepo(backupCreateRepo, state.cfg)
+			if err != nil {
+				return err
+			}
+			if err := cmd.Flags().Set("repo", repo); err != nil {
+				return fmt.Errorf("set backup repository: %w", err)
+			}
 		}
 		return runDaemonCLICommandHTTPFromCobra(cmd, args)
 	}

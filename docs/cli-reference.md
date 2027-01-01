@@ -3921,13 +3921,14 @@ msgvault backup verify --repo ~/Backups/msgvault
 msgvault backup restore --target ~/msgvault-restored --repo ~/Backups/msgvault
 ```
 
-Every backup subcommand needs a repository path. Pass `--repo`, or configure
-`[backup].repo` in `config.toml` so you can omit the flag. Running `backup init`
-initializes the repository directory without modifying `config.toml`.
-`backup create` routes through the selected daemon so the daemon can freeze a
-consistent SQLite snapshot while scanning pages and attachments. Because
-`backup verify` and `backup restore` do not write to the live archive, they run
-locally against the repository.
+`backup init`, `list`, `verify`, and `restore` always run on this machine.
+They use `--repo`, then `MSGVAULT_BACKUP_REPO`, then `[backup].repo` in
+`config.toml`. Running `backup init` leaves `config.toml` unchanged.
+
+`backup create` uses the selected daemon to take a consistent SQLite snapshot.
+With a local daemon it uses the same repository settings as `backup list`.
+With a remote daemon it uses the server's default repository unless you pass
+`--repo` with a path on the server.
 
 ### backup init
 
@@ -4553,6 +4554,9 @@ You can pass an internal numeric ID or a Gmail message ID. See
 ---
 
 ## create-subset
+
+Run this command on the daemon host. If you have a remote server configured,
+use `msgvault --local create-subset` on that host.
 
 Create a new SQLite archive containing a chosen number of your most recent
 messages and the records they reference. The output directory gets its own
