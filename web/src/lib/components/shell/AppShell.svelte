@@ -991,6 +991,8 @@
   }
   // In a compact window the open reader covers the results and their selection.
   const compact = new MediaQuery(MEDIA.compact);
+  // Drawing on the Map takes a mouse.
+  const touch = new MediaQuery(MEDIA.touch);
   let claimedEscape: KeyboardEvent | undefined;
   // The Relationships hub owns its own Esc layering (reading pane → timeline
   // → list) and only lets an Esc it didn't consume bubble here once it has
@@ -1003,6 +1005,7 @@
   function handleEscape(event: KeyboardEvent): void {
     if (event === claimedEscape) return;
     if (editableTarget(event.target)) return;
+    if (exploreState.current.workspace === 'map') mapPage?.escape();
     if (exploreState.current.workspace === 'relationships' || exploreState.current.workspace === 'map') return;
     if (selectedAttachmentID !== undefined) {
       void closeContextualViewer();
@@ -1072,7 +1075,10 @@
     'move-next': (event) => relay(event, 'j'),
     'move-previous': (event) => relay(event, 'k'),
     'reader-previous': () => navigateReader(-1),
-    'reader-next': () => navigateReader(1),
+    'reader-next': () => {
+      if (exploreState.current.workspace === 'map') mapPage?.toggleLasso();
+      else navigateReader(1);
+    },
     'page-up': (event) => relay(event, 'PageUp'),
     'page-down': (event) => relay(event, 'PageDown'),
     'first-row': (event) => relay(event, 'Home'),
@@ -1102,6 +1108,7 @@
     },
     'map-fit-all': () => mapPage?.fitAll(),
     'map-people-in-view': () => void mapPage?.toggleList(),
+    'map-lasso': () => mapPage?.toggleLasso(),
     'open-grouping': () => openContextControl('grouping'),
     'change-sort': () => openContextControl('sort'),
     'reverse-sort': reverseSort,
@@ -1153,6 +1160,7 @@
           // On Map, F fits everyone, so the palette names that instead of filters.
           (id === 'open-filters' && exploreState.current.workspace === 'map') ||
           (id.startsWith('map-') && exploreState.current.workspace !== 'map') ||
+          (id === 'map-lasso' && touch.current) ||
           (id === 'clear-selection' && (exploreState.current.workspace !== 'everything' || !selection.active)) ||
           (id === 'review-delete-selected' && reviewSelection?.mode !== 'explicit') ||
           (id === 'review-delete-matching' && reviewSelection?.mode !== 'all_matching'),

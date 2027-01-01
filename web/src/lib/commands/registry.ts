@@ -23,6 +23,8 @@ export const COMMAND_DEFINITIONS = [
   command('map-fit-all', 'Fit everyone on the Map', [], 'Navigate', false, ['root'], ['f']),
   command('map-people-in-view', 'Show or hide People in view on the Map', ['i'], 'Navigate'),
   command('clear-selection', 'Clear selection', ['x'], 'Selection'),
+  // Listed for Keyboard Help; reader-next owns the key and hands it over on Map.
+  command('map-lasso', 'Select people on the Map by drawing round them', [], 'Selection', false, ['root'], ['l']),
   command('review-delete-selected', 'Review selected messages for deletion', ['d'], 'Safety', true),
   command('review-delete-matching', 'Review all matching messages for deletion', ['shift+d'], 'Safety', true),
   command('open-filters', 'Open filters', ['f'], 'Analyze'),

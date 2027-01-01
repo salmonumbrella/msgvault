@@ -61,4 +61,33 @@ describe('AppShell on Map', () => {
     rendered.unmount();
     state.destroy();
   });
+
+  it('turns the lasso on with L, leaves it then clears the selection with Esc, and documents it', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] }));
+    window.history.replaceState(null, '', '/?workspace=map');
+    const state = new ExploreState(window);
+    const rendered = render(AppShell, { client, state, enabled: false });
+    const map = await screen.findByRole('region', { name: 'World map' });
+
+    await fireEvent.keyDown(window, { key: 'l' });
+    expect(map.dataset.lasso).toBe('true');
+    await fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'All in view' }));
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(map.dataset.lasso).toBe('false');
+    expect(map.dataset.selected).toBe('7');
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(map.dataset.selected).toBe('');
+
+    const label = 'Select people on the Map by drawing round them';
+    await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const palette = await screen.findByRole('dialog', { name: 'Messages commands' });
+    await fireEvent.click(within(palette).getByRole('option', { name: new RegExp(label) }));
+    await waitFor(() => expect(map.dataset.lasso).toBe('true'));
+    await fireEvent.keyDown(window, { key: '?', shiftKey: true });
+    const help = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    expect(within(help).getByText(label)).toBeTruthy();
+    rendered.unmount();
+    state.destroy();
+  });
 });
