@@ -1053,15 +1053,17 @@ shared daily log files.
 | `dir` | `<data_dir>/logs` | Directory for log files |
 | `level` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 | `sql_trace` | `false` | Log every SQL query at info level (verbose, for debugging) |
-| `sql_slow_ms` | `100` | Threshold in ms above which SQL queries are logged at warn level. `0` uses the built-in default (100 ms). |
+| `sql_slow_ms` | `100` | Duration in ms at which a SQL query is logged as slow, at info level. At ten times this duration, it is logged at warn level. `0` uses the built-in default (100 ms). |
 
 msgvault writes daily logs as newline-delimited JSON in
 `msgvault-YYYY-MM-DD.log` (UTC date). When a daily file exceeds 50 MiB, it
 rotates to `.log.1`, `.log.2`, and so on, keeping up to 5 rotated files.
 
-With SQL logging enabled, slow and error entries include query arguments and
-streaming query durations, which helps you diagnose expensive reads without
-enabling full trace output.
+Even with `sql_trace` off, entries for slow and most failed queries include the
+SQL text, the duration, and the type of each query argument, plus the length of
+text and binary arguments. They don't list argument values, but a database error
+message can quote one. Other entries can include search text, command arguments,
+account addresses and file paths, so read a log before you share it.
 
 To view and tail logs from the selected local or remote daemon, run
 `msgvault logs`. See [CLI Reference: logs](/docs/cli-reference/#logs).
@@ -3212,6 +3214,32 @@ Tuning accelerator keys does not change the embedding generation fingerprint,
 because they affect only how stored vectors are searched or optimized, not how
 text is sent to the embedding provider.
 
+#### `[vector.rerank]`
+
+Optionally have a reranking model reorder the top vector or hybrid search
+results. Each reranked search sends your search text and the subject and body
+text of up to `candidates` results, even ones it doesn't show, to the configured
+provider, which is OpenRouter by default. Hybrid searches can send messages from
+accounts outside `[vector.embed.scope].accounts`, because keyword matches still
+cover them.
+
+Reranking works only when [search by meaning](#vector) is on. The
+default endpoint also needs an API key: set `OPENROUTER_API_KEY` in the daemon's
+environment or store a key with `msgvault credentials set vector.rerank --stdin`
+(see [Stored provider credentials](#stored-provider-credentials)). Restart the
+daemon after changing these settings or the key.
+
+| Key | Default | Description |
+|---|---|---|
+| `enabled` | `false` | Make reranking available. Searches use it only when they ask for it, unless `default = true`. |
+| `default` | `false` | Rerank vector and hybrid searches from `msgvault search`, the TUI, `GET /api/v1/search`, and the MCP `semantic_search_messages` and `search_messages` tools without being asked. Web UI searches are never reranked. To choose for one search, pass `--rerank` or `--rerank=false` to `msgvault search`, or `rerank` to the API or `semantic_search_messages`. |
+| `endpoint` | `https://openrouter.ai/api/v1` | HTTP(S) base URL of a Cohere-style rerank API. msgvault appends `/rerank`. |
+| `api_key_env` | `OPENROUTER_API_KEY` for the default endpoint; otherwise unset | Name of an environment variable containing the API key. A stored key takes precedence. Omit for a custom endpoint that needs no key. |
+| `model` | `cohere/rerank-4-pro` | Model name to pass in each request. |
+| `candidates` | `50` | Most results sent per search. Range: 1–100. `0` uses the default. |
+| `max_candidate_chars` | `4000` | Most characters sent per result, including the subject. Range: 1–32000. `0` uses the default. |
+| `timeout` | `10s` | Longest wait for the provider. `0s` uses the default; negative values are invalid. If reranking times out or fails, the search keeps its original order, but if the whole request times out first, the search fails. |
+
 #### `[vector.embed.scope]`
 
 Optionally limit newly built embedding generations to a subset of your archive.
@@ -3518,6 +3546,7 @@ below live under `[data].data_dir` (which defaults to the home directory), and
 | `tokens/` | OAuth tokens and stored provider credentials |
 | `tokens/server-api-key` | Persisted daemon API key, reused on later loopback and non-loopback starts |
 | `logs/` | Structured log files (when [file logging](/docs/configuration/#log) is enabled) |
+| `serve.log` | Output and log entries from the background daemon, written even when file logging is off. `[log].level` and the SQL settings apply; `[log].dir` does not move it, and msgvault does not rotate it. |
 | `analytics/` | Parquet cache files for Web UI and TUI analytical views |
 | `omi/` | Omi request pacing and provider cooldowns per backend and API key, shared by scheduled and manual syncs |
 

@@ -126,7 +126,7 @@ var settingsMetadata = map[string]settingMetadata{
 	"server.daemon_auto_restart": {"Automatic restart", "When the CLI restarts a running daemon after its binary changes.", "lifecycle"},
 	"log.enabled":                {"Persistent logs", "Write structured logs to the daemon log directory.", "logging"},
 	"log.level":                  {"Log level", "Lowest severity written to the log. Empty uses the default.", "logging"},
-	"log.sql_slow_ms":            {"Slow SQL threshold", "Log a warning when a SQL statement takes longer than this many milliseconds.", "logging"},
+	"log.sql_slow_ms":            {"Slow SQL threshold", "Log SQL statements that take at least this many milliseconds. Ten times this long logs a warning.", "logging"},
 	"log.sql_trace":              {"Trace every SQL statement", "Log every SQL statement. Produces a lot of output, so turn it on only while debugging.", "logging"},
 
 	"analytics.engine":                 {"Analytics engine", "Engine for aggregate queries. Auto picks the best one available.", "analytics"},
