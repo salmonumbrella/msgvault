@@ -187,9 +187,9 @@ describe('KataEvidenceDialog', () => {
     await fireEvent.input(screen.getByLabelText('Issue title'), { target: { value: 'Kata draft' } });
     await fireEvent.input(screen.getByLabelText('Description'), { target: { value: 'Brief draft' } });
     await fireEvent.click(screen.getByRole('radio', { name: 'Existing' }));
-    expect(screen.getByText('The quote is sent, with a reference msgvault uses to find the message; attachments stay out.')).toBeDefined();
+    expect(screen.getByText('The quote and message subject (if any) are sent, with a reference msgvault uses to find the message; attachments stay out.')).toBeDefined();
     await fireEvent.click(screen.getByRole('radio', { name: 'New' }));
-    expect(screen.getByText('The quote, title, and description are sent, with a reference msgvault uses to find the message; attachments stay out.')).toBeDefined();
+    expect(screen.getByText('The quote, title, description, and message subject (if any) are sent, with a reference msgvault uses to find the message; attachments stay out.')).toBeDefined();
     expect(screen.getByLabelText('Issue title')).toHaveProperty('value', 'Kata draft');
     expect(screen.getByLabelText('Description')).toHaveProperty('value', 'Brief draft');
   });

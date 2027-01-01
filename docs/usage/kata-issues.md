@@ -239,8 +239,9 @@ the plain values stay in the issue and in Kata's history.
 - If you then repeat `create` with the key that filed the old issue, you get
   `idempotency_conflict` with that issue. Submitting the same form again in the
   Web UI files a second issue.
-- Linking a passage the old issue already quotes changes nothing, unless the
-  message text or file processing changed since. Then it posts the quote again.
+- Linking a passage the old issue already quotes posts no new comment, even
+  after the source syncs again, as long as the passage's words and its position
+  in the text stay the same. Otherwise, it posts the passage as a new quote.
 
 Earlier versions can't read an issue that holds the new codes: `context` and
 `link` return `unsupported_issue_evidence`, and lookup skips the issue and
