@@ -5,7 +5,7 @@ import { AskHistory } from '../../ask-history.svelte';
 import { directoryPerson } from '../../directory/entity-data.test-support';
 import AskWorkspace from './AskWorkspace.svelte';
 
-function show(question: string, fetchFn: typeof fetch, activeRow: string | null = null) {
+function show(question: string, fetchFn: typeof fetch) {
   const onAsk = vi.fn();
   const onOpenPerson = vi.fn();
   const onOpenPeople = vi.fn();
@@ -15,7 +15,7 @@ function show(question: string, fetchFn: typeof fetch, activeRow: string | null 
     return request.method === 'POST' && request.url.endsWith('/ask/history') ? save(input) : fetchFn(input);
   });
   const history = new AskHistory(client, vi.fn());
-  const view = render(AskWorkspace, { client, history, question, activeRow, onAsk, onOpenPerson, onOpenPeople });
+  const view = render(AskWorkspace, { client, history, question, onAsk, onOpenPerson, onOpenPeople });
   const input = screen.getByRole('searchbox', { name: 'Ask about your people' });
   return { ...view, onAsk, onOpenPerson, onOpenPeople, input, save };
 }
@@ -37,7 +37,8 @@ function answer(count: number, total = count) {
 }
 
 it('commits trimmed drafts and sends only questions with three or more code points', async () => {
-  const fetchFn = vi.fn<typeof fetch>(async () => answer(0));
+  const fetchFn = vi.fn<typeof fetch>(async input =>
+    (input as Request).url.endsWith('/ask/starters') ? Response.json({ questions: [] }) : answer(0));
   const { input, onAsk, rerender } = show('', fetchFn);
   for (const question of ['ab', '😀a']) {
     await fireEvent.input(input, { target: { value: ` ${question} ` } });
@@ -68,19 +69,19 @@ it('asks a starter and offers People when there are none on the next visit', asy
 });
 
 it('still accepts a question after starters fail and shows the answer before saving finishes', async () => {
-  const { input, rerender, save } = show('', vi.fn<typeof fetch>().mockRejectedValueOnce(new Error()).mockResolvedValueOnce(answer(1, 35)));
+  const { input, rerender, save } = show('', vi.fn<typeof fetch>().mockRejectedValueOnce(new Error()).mockResolvedValueOnce(answer(30, 35)));
   await act(async () => {});
-  expect(screen.queryByText('Try asking')).toBeNull();
+  expect(screen.queryByText('Go to People')).toBeNull();
   expect(screen.getByText('Type 3 or more letters to ask')).toBeDefined();
   await fireEvent.input(input, { target: { value: 'Lisbon' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
   await rerender({ question: 'Lisbon' });
-  await screen.findByText('1 of 35 matches');
+  await screen.findByText('30 of 35 matches');
   expect(await (save.mock.calls[0]![0] as Request).json()).toEqual({ question: 'Lisbon', result_count: 35 });
 });
 
 it('skips a restored answer until Ask is pressed', async () => {
-  const { save } = show('Lisbon', async () => answer(1), 'person:1');
+  const { save } = show('Lisbon', async () => answer(1));
   await screen.findByText('1 match');
   expect(save).not.toHaveBeenCalled();
   await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
@@ -155,9 +156,12 @@ it('ignores an older response even if it arrives after the empty answer', async 
 
 it('shows error details, retries without losing typed words and resubmits an unchanged question', async () => {
   const fetchFn = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ message: 'Initial search failed' }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ message: 'Search unavailable' }, { status: 503 }))
     .mockResolvedValueOnce(answer(1)).mockResolvedValueOnce(answer(1)).mockResolvedValueOnce(answer(0));
   const { input, rerender, save } = show('Lisbon', fetchFn);
+  await screen.findByText('Could not search');
+  await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
   await screen.findByText('Could not search');
   expect(save).not.toHaveBeenCalled();
   await fireEvent.click(screen.getByText('Details'));

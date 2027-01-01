@@ -12,13 +12,13 @@ it('draws every kind before a repeat, up to six or the whole short pool', () => 
 
 it('groups by local days across months and keeps pinned rows separate', () => {
   const now = new Date(2026, 2, 2, 2);
-  const entries = [2, 2, 1, 0, -6, -7, -30].map((day, id) => ({
-    id, question: 'Porto', pinned: id === 0, run_count: 1, result_count: id,
+  const entries = [2, 2, 1, 0, -6, -7, -30].map((day, i) => ({
+    id: i + 1, question: `Question ${i + 1}`, pinned: i === 0, run_count: 1, result_count: i,
     last_run_at: new Date(2026, 2, day).toISOString(),
   }));
   expect(groupHistory(entries, now).map(([label, rows]) => [label, rows.map(row => row.id)])).toEqual([
-    ['Pinned', [0]], ['Today', [1]], ['Yesterday', [2]], ['This week', [3, 4]],
-    ['February 2026', [5]], ['January 2026', [6]],
+    ['Pinned', [1]], ['Today', [2]], ['Yesterday', [3]], ['This week', [4, 5]],
+    ['February 2026', [6]], ['January 2026', [7]],
   ]);
   expect(historyLine(entries[0]!, now)).toBe('no matches · 2 hours ago');
   expect(historyLine(entries[1]!, now)).toBe('1 person · 2 hours ago');

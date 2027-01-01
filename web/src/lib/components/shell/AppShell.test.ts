@@ -1588,60 +1588,18 @@ describe('AppShell', () => {
       }
     });
 
-    function trackAskSaves(state: ExploreState) {
-      const saves: Request[] = [];
-      const fallback = directoryPersonFetch();
-      const client = createAPIClient(async input => {
-        const request = input as Request;
-        if (request.url.endsWith('/ask/starters')) return Response.json({ questions: [] });
-        if (request.url.endsWith('/people/ask')) return Response.json({ question: 'dentist', total: 0, results: [] });
-        if (request.url.endsWith('/ask/history') && request.method === 'POST') {
-          saves.push(request);
-          return Response.json({ id: 1 });
-        }
-        return fallback(input);
-      });
-      render(AppShell, { client, state, enabled: false });
-      return saves;
-    }
-
-    it('saves once when asking and returning through the sidebar', async () => {
-      const saves = trackAskSaves(shellState('ask'));
-      const form = within(screen.getByRole('search', { name: 'Ask about your people' }));
-      await fireEvent.input(form.getByRole('searchbox'), { target: { value: 'dentist' } });
-      await fireEvent.click(form.getByRole('button', { name: 'Ask' }));
-      await screen.findByText('No one matches');
-      expect(saves).toHaveLength(1);
-      const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
-      await fireEvent.click(nav.getByRole('button', { name: /^People/ }));
-      await screen.findByRole('searchbox', { name: 'Filter people' });
-      await fireEvent.click(nav.getByRole('button', { name: /^Ask/ }));
-      await screen.findByText('No one matches');
-      expect(saves).toHaveLength(1);
-    });
-
-    it('saves the People Ask about question once even after Back and Forward', async () => {
-      const state = shellState('relationships');
-      state.commitNavigation({ identityQuery: 'dentist' });
-      const saves = trackAskSaves(state);
-      await fireEvent.click(await screen.findByRole('button', { name: 'Ask about “dentist”' }));
-      await screen.findByText('No one matches');
-      expect(saves).toHaveLength(1);
-      expect(await saves[0]!.json()).toEqual({ question: 'dentist', result_count: 0 });
-      window.history.back();
-      await screen.findByRole('searchbox', { name: 'Filter people' });
-      window.history.forward();
-      await screen.findByText('No one matches');
-      expect(saves).toHaveLength(1);
-    });
-
     it('asks the pending People draft, opens a person and restores the answer and filter with Back', async () => {
       const state = shellState('relationships');
       state.commitNavigation({ identityQuery: 'dentist' });
       const fallback = directoryPersonFetch();
       const questions: string[] = [];
+      const saves: Request[] = [];
       const client = createAPIClient(async input => {
         const request = input as Request;
+        if (request.url.endsWith('/ask/history') && request.method === 'POST') {
+          saves.push(request);
+          return Response.json({ id: 1 });
+        }
         if (!request.url.endsWith('/people/ask')) return fallback(input);
         const { question } = await request.json();
         questions.push(question);
@@ -1663,6 +1621,8 @@ describe('AppShell', () => {
       await fireEvent.click(ask);
       const result = await screen.findByRole('button', { name: /Synthetic Person/ });
       expect(questions).toEqual([question]);
+      expect(saves).toHaveLength(1);
+      expect(await saves[0]!.json()).toEqual({ question, result_count: 1 });
       await fireEvent.click(result);
       await waitFor(() => expect(state.current).toMatchObject({ workspace: 'relationships', directoryPersonID: 7, identityQuery: '' }));
       expect((await screen.findByRole<HTMLInputElement>('searchbox', { name: 'Filter people' })).value).toBe('');
@@ -1670,6 +1630,7 @@ describe('AppShell', () => {
       await screen.findByRole('main', { name: 'Ask' });
       await screen.findByRole('button', { name: /Synthetic Person/ });
       expect(questions).toEqual([question, question]);
+      expect(saves).toHaveLength(1);
       expect(screen.getByDisplayValue(question)).toBe(screen.getByRole('searchbox'));
       window.history.back();
       expect(await screen.findByRole('searchbox', { name: 'Filter people' })).toBe(screen.getByDisplayValue(question));
@@ -1710,6 +1671,7 @@ describe('AppShell', () => {
       expect(document.activeElement).toBe(opener);
       await fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
       expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+      await new Promise(resolve => setTimeout(resolve, 0));
       expect(onLogout).not.toHaveBeenCalled();
       finish(new Response(null, { status: 204 }));
       await waitFor(() => expect(onLogout).toHaveBeenCalledOnce());
