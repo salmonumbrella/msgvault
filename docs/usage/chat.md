@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-30"
+last_edited: "2027-01-01"
 title: MCP tool reference
 description: Tools, parameters, transports, and write controls for the msgvault MCP server.
 ---
@@ -701,13 +701,13 @@ The MCP server exposes these tools to connected AI clients:
 | `explain_person_tier` | Show every count behind one saved person's tier against its threshold, including tier 3 and any exclusion. Read-only. | `person_id` (int, required) |
 | `search_person_files` | Find archived attachment occurrences related to a saved person. | `person_id` (int, required), `directions` (array: `from_person`/`to_person`/`group`), `filename` (substring), `mime_families` (array), `after`, `before`, `limit` (1–100, default 100), `cursor` |
 | `get_person_record` | Read the structured person profile and ETag. | `person_id` (required), `offset`, `length`, `sha256` |
-| `get_pulse` | Get today's contact briefing, including upcoming dates, overdue people, replies you owe and open reminders due by today. Owner only. | None |
 | `get_person_record_history` | Read current and superseded profile values. | `person_id` (required) |
 | `get_person_record_media` | Read stored profile media in chunks. | `person_id`, `media_id` (required), `offset`, `length`, `sha256` |
 | `patch_person_record` | Atomically add and supersede profile values with approval. | `person_id`, `etag`, `patch` (required) |
 | `get_person_profile` | Read a saved person profile: contact history, current brief and its sources, contact details, non-sensitive attributes, employment, relationships, and categories. Includes the vCard UID and mapped CardDAV bindings when the daemon provides them; older daemons return no CardDAV binding entries. Excludes sensitive attributes, private Notes, and media; makes no provider calls. See [Brief text is data](#brief-text-is-data). | Exactly one of `person_id` (int) or `vcard_uid` (string; current or retired person UID, or mapped CardDAV UID) |
 | `list_organizations` | Find active organizations by canonical name or current saved name (alias, former, legal, or abbreviation) prefix. Returns canonical IDs and names. Preserve ambiguous names as separate candidates. Follow `has_more` with `offset + limit`; pages reflect live data. | `query`, `limit` (1–100, default 20), `offset` |
 | `search_semantic_people` | Rank saved profiles by supported current searchable non-sensitive fields. Sends query text to the configured embedding provider with separate people-embedding consent. Provider, consent and current index coverage are checked at call time. `organization_id` restricts membership to current employment at an active canonical organization. Returns IDs, names, vCard UIDs and scores; `exhaustive=false`. Excludes sensitive fields, Notes and observations. Use `get_person_profile` for values and provenance. | `query` (required), `organization_id`, `limit` (1–100, default 20) |
+| `get_pulse` | Get a briefing on who to contact today: upcoming dates, overdue people, replies you owe and reminders due by today. Owner-only and read-only. See [Who to contact today](#who-to-contact-today). | — |
 | `list_directory_people` | List durable Directory people with filtering and last-contact ordering when the daemon supports API schema 2.13.0 or newer. `organization_id` selects current employment at an active canonical organization; unknown, merged or retired IDs return no people. `address` requires API schema 3.29.0 or newer and matches a literal, case-insensitive substring of current bound participant addresses and identifiers or curated contact points on saved people. Sparse or absent address matches can scan all saved people; combine a known `query` to narrow candidates. `last_contact_after` and `last_contact_before` accept inclusive RFC3339 timestamps or `YYYY-MM-DD` dates (midnight UTC). Pages default to 50 rows and are capped at 100. Sort defaults to `last_contact_desc`; allowed values are `last_contact_desc`, `last_contact_asc`, `name`, `most_overdue`, and `next_due`. Cadence filters require API schema 5.18.0 or newer; see [contact lists](people.md#keep-in-touch-with-contact-lists). Rows include identity, revision, contact state, last contact time, primary channel, categories, and organizations; API schema 3.10.0 or newer also provides the vCard UID and CardDAV bindings. Older daemons return empty values for those fields. `next_cursor` is opaque and belongs to the same filter set. `search_people` remains the separate observed-contact and profile search on older compatible daemons. | `query`, `address`, `cursor`, `limit`, `sort`, `last_contact_after`, `last_contact_before`, `contact_state`, `category`, `organization`, `organization_id`, `primary_channel`, `cadence`, `due_within_days` |
 | `list_relationships` | List ranked observed relationships, strongest first, with the saved person ID, contact-list cadence, and last-contact channel when the counterpart is a saved person. Unsaved contacts stay in the ranking without cadence. `cadence` (`overdue`, `due`, `no_list`, `unknown`) keeps only saved people and filters the full ranking before paging; `due_within_days` (0–3660) applies only with `cadence=due`. `show_all` includes inbound-only relationships. Pages default to 50 rows and are capped at 500. See [contact lists](people.md#keep-in-touch-with-contact-lists). | `cadence`, `due_within_days`, `show_all`, `cursor`, `limit` |
 
@@ -777,17 +777,6 @@ entries. Use the participant ID for observed-contact tools. Pass the returned
 cursor with the same query and limit, and restart the lookup if profiles
 changed while you were paging. For semantic search over curated profile facts,
 use `search_semantic_people` (or [`msgvault person search`](/docs/usage/people/#find-a-person-by-what-you-remember) on the CLI).
-
-Ask “Who should I reach out to today, and what's due?” With `get_pulse`, your
-assistant can check birthdays, anniversaries and custom dates from today
-through 14 days ahead. It also sees the ten most overdue people and the total
-in `cadence_coverage.overdue`. If `stale` is true, contact dates are refreshing.
-
-The briefing includes up to ten replies you owe and 20 open reminders, oldest
-first. Compare each reminder's `effective_date` with `today` in the returned
-time zone. Earlier dates are overdue. If `reminders_truncated` is true, more
-reminders are due. If `replies.truncated` is true, more replies may be waiting.
-Check the [open loop warnings](#open-loops) before concluding nobody is waiting.
 
 People profile, Notes, relationship, and lookup tools require a successful
 capability check against a daemon with API schema `2.10.0` or newer. If these
@@ -1297,6 +1286,36 @@ but does not mean an unlimited budget. Omitted fields are preserved and
 `enabled: false` is explicit. Enabling requires valid provider configuration;
 native validation refuses to disable the last provider while global enrichment
 is enabled. Restart the daemon to apply provider policy changes.
+
+## Who to contact today
+
+On unreleased `main`, ask “Who should I reach out to today, and what's due?”
+An assistant connected as the owner can answer with one `get_pulse` call, which
+returns:
+
+- Birthdays, anniversaries and custom dates from today through 14 days ahead.
+- The ten people most overdue for contact under their
+  [contact lists](people.md#keep-in-touch-with-contact-lists).
+  `cadence_coverage.overdue` counts everyone overdue.
+- Up to ten replies you owe, oldest first.
+- Up to 20 open reminders due by today, earliest first. A reminder is overdue
+  if its `effective_date` is before `today`.
+
+`today` follows the time zone set under
+[`[activity]`](../configuration.md#activity), which is UTC by default.
+
+These fields mean the briefing may be incomplete:
+
+- **`stale`.** Contact dates are being updated, so the overdue list and count
+  may be wrong.
+- **`reminders_truncated`.** More reminders are due.
+- **`replies.truncated`.** You may owe more replies. Ask for your open loops to
+  see more.
+- **Other warnings in `replies`.** A reply you owe may be missing, or a listed
+  one already answered. They mean the same as the
+  [open loop warnings](#open-loops).
+
+If any part can't be read, the call fails instead of leaving that part out.
 
 ## Open loops
 
