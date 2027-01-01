@@ -1290,32 +1290,31 @@ is enabled. Restart the daemon to apply provider policy changes.
 ## Who to contact today
 
 On unreleased `main`, ask “Who should I reach out to today, and what's due?”
-An assistant connected as the owner can answer with one `get_pulse` call, which
-returns:
+An assistant connected as the owner can answer with one `get_pulse` call:
 
-- Birthdays, anniversaries and custom dates from today through 14 days ahead.
+- Birthdays, anniversaries and custom dates from today to 14 days ahead.
 - The ten people most overdue for contact under their
   [contact lists](people.md#keep-in-touch-with-contact-lists).
   `cadence_coverage.overdue` counts everyone overdue.
 - Up to ten replies you owe, oldest first.
-- Up to 20 open reminders due by today, earliest first. A reminder is overdue
-  if its `effective_date` is before `today`.
+- Up to 20 open reminders due by today, earliest first. Overdue ones
+  have an `effective_date` before `today`.
+
+Promises you made are left out; `list_open_loops` has them in `commitments`.
 
 `today` follows the time zone set under
 [`[activity]`](../configuration.md#activity), which is UTC by default.
 
 These fields mean the briefing may be incomplete:
 
-- **`stale`.** Contact dates are being updated, so the overdue list and count
-  may be wrong.
-- **`reminders_truncated`.** More reminders are due.
-- **`replies.truncated`.** You may owe more replies. Ask for your open loops to
-  see more.
-- **Other warnings in `replies`.** A reply you owe may be missing, or a listed
-  one already answered. They mean the same as the
-  [open loop warnings](#open-loops).
+- **`stale`.** The overdue list and count may be outdated.
+- **`reminders_truncated`.** More are due, maybe including today's.
+- **`replies.truncated`.** You owe more than ten, or `coverage_incomplete`
+  ended the search early. `list_open_loops` shows the 200 oldest loops at
+  most, maybe not every reply.
+- **Other warnings in `replies`.** See [open loop warnings](#open-loops).
 
-If any part can't be read, the call fails instead of leaving that part out.
+If any part can't be read, the whole call fails.
 
 ## Open loops
 
