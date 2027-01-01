@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, ConfirmDialog, IconButton, InlineRename, isComposingKey, Modal, SegmentedControl, showFlash, TextInput, Typeahead, type TypeaheadOption } from '@kenn-io/kit-ui';
+  import { Button, ConfirmDialog, debounce, dismissFlash, IconButton, InlineRename, isComposingKey, Modal, SegmentedControl, showFlash, TextInput, Typeahead, type TypeaheadOption } from '@kenn-io/kit-ui';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import Briefcase from '@lucide/svelte/icons/briefcase';
@@ -61,6 +61,7 @@
   let root = $state<HTMLElement>();
   let listAbort: AbortController | undefined;
   let searchAbort: AbortController | undefined;
+  const undoFlashes: number[] = [];
 
   const button = (label: string) => Array.from(root?.querySelectorAll('button') ?? []).find(node => node.getAttribute('aria-label') === label);
   const focusNewGroup = () => root?.querySelector<HTMLElement>('header button')?.focus();
@@ -95,11 +96,16 @@
     if (!groups.some(group => group.id === renaming)) renaming = undefined;
   }
   onMount(() => void load());
-  onDestroy(() => { listAbort?.abort(); searchAbort?.abort(); });
+  onDestroy(() => {
+    listAbort?.abort();
+    searchSoon.cancel();
+    searchAbort?.abort();
+    undoFlashes.forEach(dismissFlash);
+  });
 
   function edit(group?: PersonGroup): void {
     name = '';
-    icon = optionFor(group?.icon).value;
+    icon = group?.icon ?? 'users';
     saveError = '';
     editing = { group };
   }
@@ -134,7 +140,7 @@
     moving = true;
     const result = await write(reorderPersonGroups({ group_ids: ids }, client), 'Could not move group.', 'The groups changed elsewhere. Try again.');
     if (typeof result === 'string') refused = result;
-    else groups = result.data!.groups;
+    else await load();
     moving = false;
     await tick();
     // The moved row drops focus, and at either end the pressed button is now disabled.
@@ -162,13 +168,25 @@
     if (!next) searchError = "Couldn't search people.";
   }
 
+  const searchSoon = debounce((query: string) => void search(query), 250);
+  // Typing waits for a pause; an empty field, as on open, is asked for at once.
+  function queryPeople(query: string): void {
+    searchSoon.cancel();
+    if (!query.trim()) { void search(''); return; }
+    searchAbort?.abort();
+    found = [];
+    searchError = '';
+    searching = true;
+    searchSoon(query);
+  }
+
   async function add(group: PersonGroup, personID: string): Promise<void> {
     const person = found.find(option => option.name === personID)!.label;
     const result = await write(addPersonGroupMembers({ groupId: group.id }, { person_ids: [Number(personID)] }, client), 'Could not add to the group.');
     if (typeof result === 'string') { refused = result; return; }
     const added = result.data!.added_person_ids;
     if (!added.length) { showFlash(`${person} is already in ${group.name}`); return; }
-    showFlash(`Added ${person} to ${group.name}`, { durationMs: 10000, action: { label: 'Undo', onclick: () => void undo(group.id, added) } });
+    undoFlashes.push(showFlash(`Added ${person} to ${group.name}`, { durationMs: 10000, action: { label: 'Undo', onclick: () => void undo(group.id, added) } }));
     await load();
   }
 
@@ -223,7 +241,7 @@
             <span class="actions">
               <Button size="sm" surface="soft" label="Show in People" ariaLabel={`Show ${group.name} in People`} onclick={() => onOpenGroup?.(group.id)} />
               <Typeahead options={found} value="" remote disabled={held} fallbackLabel="Add people" placeholder="Search saved people" emptyLabel={searchError ? '' : 'No matching people'}
-                loading={searching} loadingLabel="Searching…" error={searchError} onquery={query => void search(query)} onselect={personID => void add(group, personID)}>
+                loading={searching} loadingLabel="Searching…" error={searchError} onquery={queryPeople} onselect={personID => void add(group, personID)}>
                 {#snippet trigger({ attachment })}
                   <IconButton size="sm" ariaLabel={`Add people to ${group.name}`} {@attach attachment}><UserPlus size={14} aria-hidden="true" /></IconButton>
                 {/snippet}
@@ -246,7 +264,7 @@
       {#if !editing.group}
         <label>Name<TextInput bind:value={name} ariaLabel="Name" block autofocus onkeydown={event => { if (event.key === 'Enter' && !isComposingKey(event)) void save(); }} /></label>
       {/if}
-      <SegmentedControl block ariaLabel="Icon" options={icons.map(({ value, label }) => ({ value, label, title: label }))} value={icon} busy={saving} onchange={value => (icon = value)}>
+      <SegmentedControl block ariaLabel="Icon" options={icons.map(({ value, label }) => ({ value, label, title: label }))} value={optionFor(icon).value} busy={saving} onchange={value => (icon = value)}>
         {#snippet segment(option)}
           {@const Icon = iconFor(option.value)}
           <Icon size={16} aria-hidden="true" />

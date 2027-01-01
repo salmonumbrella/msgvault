@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import { directoryPerson } from '../../directory/entity-data.test-support';
 import PeopleGroupsSettings from './PeopleGroupsSettings.svelte';
 
 afterEach(() => dismissFlash());
@@ -14,17 +15,21 @@ const statuses = { person_group_not_found: 404, person_group_name_taken: 409, in
 type Refusal = keyof typeof statuses | 'network';
 
 // The first write is refused with `refuse`, and later ones succeed.
-function renderGroups(initial: [string, number[], string?][], { refuse = undefined as Refusal | undefined, failList = false, failSearch = false } = {}) {
+function renderGroups(initial: [string, number[], string?][], { refuse = undefined as Refusal | undefined, failList = false, failSearch = false, holdOrder = undefined as Promise<void> | undefined } = {}) {
   let groups = initial.map(([name, members, icon = 'users'], index) => ({ id: index + 1, name, icon, members }));
   let nextID = groups.length + 1;
   const writes: { method: string; path: string; body?: unknown }[] = [];
+  const searches: string[] = [];
   const row = ({ members, ...group }: (typeof groups)[number], position: number) => ({ ...group, position, member_count: members.length, created_at: when, updated_at: when });
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
-    const path = new URL(request.url).pathname;
+    const { pathname: path, searchParams } = new URL(request.url);
     if (path === '/api/v1/people/directory') {
       if (failSearch) return Response.json({ error: 'unavailable' }, { status: 503 });
-      return Response.json({ people: [{ id: 7, display_name: 'Synthetic Person', organizations: [] }] });
+      const q = searchParams.get('q') ?? '';
+      searches.push(q);
+      const known = [directoryPerson(7, { display_name: 'Synthetic Person' }), directoryPerson(8, { display_name: 'Other Person' })];
+      return Response.json({ people: known.filter(person => person.display_name!.toLowerCase().includes(q.toLowerCase())) });
     }
     if (request.method === 'GET') {
       if (failList) { failList = false; return Response.json({ message: 'Unavailable' }, { status: 503 }); }
@@ -44,7 +49,9 @@ function renderGroups(initial: [string, number[], string?][], { refuse = undefin
     const group = groups.find(other => other.id === Number(id));
     if (id === 'order') {
       groups = body!.group_ids!.map(next => groups.find(other => other.id === next)!);
-      return Response.json({ groups: groups.map(row) });
+      const answer = Response.json({ groups: groups.map(row) });
+      await holdOrder;
+      return answer;
     }
     if (!group) {
       groups.push({ id: nextID++, name: body!.name!, icon: body!.icon!, members: [] });
@@ -64,8 +71,8 @@ function renderGroups(initial: [string, number[], string?][], { refuse = undefin
   });
   const onOpenGroup = vi.fn();
   const onGroupDelete = vi.fn();
-  render(PeopleGroupsSettings, { client, onOpenGroup, onGroupDelete });
-  return { writes, onOpenGroup, onGroupDelete };
+  const { unmount } = render(PeopleGroupsSettings, { client, onOpenGroup, onGroupDelete });
+  return { writes, searches, onOpenGroup, onGroupDelete, unmount };
 }
 
 const press = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
@@ -86,12 +93,15 @@ it('lists each group with its count and asks People for one', async () => {
 });
 
 it('shows the default icon for one it does not know, and picks it in the dialog', async () => {
-  renderGroups([['Advisors', [], 'users'], ['Investors', [], 'anchor'], ['Family', [], 'house']]);
+  const { writes } = renderGroups([['Advisors', [], 'users'], ['Investors', [], 'anchor'], ['Family', [], 'house']]);
   const drawn = async (name: string) => (await screen.findByRole('button', { name: `Change icon for ${name}` })).innerHTML;
   expect(await drawn('Investors')).toBe(await drawn('Advisors'));
   expect(await drawn('Family')).not.toBe(await drawn('Advisors'));
   await press('Change icon for Investors');
   expect(screen.getByRole('radio', { name: 'People' }).getAttribute('aria-checked')).toBe('true');
+  await press('Save');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(writes).toEqual([{ method: 'PATCH', path: '/api/v1/person-groups/2', body: { icon: 'anchor' } }]);
 });
 
 it('creates a group with the picked icon, last in the list', async () => {
@@ -164,6 +174,18 @@ it('saves the whole order after a move and keeps focus on the moved group', asyn
   expect(writes).toEqual([{ method: 'PUT', path: '/api/v1/person-groups/order', body: { group_ids: [2, 1, 3] } }]);
 });
 
+it('keeps a group deleted during a slow move off the page', async () => {
+  let answer!: () => void;
+  renderGroups([['Advisors', []], ['Family', []], ['Investors', []]], { holdOrder: new Promise<void>(resolve => { answer = resolve; }) });
+  await press('Move Family up');
+  await press('Delete Investors');
+  await press('Delete group');
+  await waitFor(() => expect(screen.queryByText('Investors')).toBeNull());
+  answer();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Move Family down' }).hasAttribute('disabled')).toBe(false));
+  expect(screen.queryByText('Investors')).toBeNull();
+});
+
 it('reloads after a move with an out-of-date order, and clears the notice on the next write', async () => {
   const { writes } = renderGroups([['Advisors', []], ['Family', []]], { refuse: 'invalid_person_group' });
   await press('Move Family up');
@@ -206,8 +228,17 @@ it('does not say nobody matches when the person search failed', async () => {
 });
 
 it('adds a person and takes only them out again on Undo', async () => {
-  const { writes } = renderGroups([['Investors', [1]]]);
-  await addPerson('Investors');
+  const { writes, searches } = renderGroups([['Investors', [1]]]);
+  await press('Add people to Investors');
+  await screen.findByRole('option', { name: /Other Person/ });
+  const field = screen.getByRole('combobox');
+  for (const value of ['S', 'Synth']) await fireEvent.input(field, { target: { value } });
+  // Old matches go while the next ones are awaited.
+  expect(screen.queryByRole('option')).toBeNull();
+  const match = await screen.findByRole('option', { name: /Synthetic Person/ });
+  expect(screen.queryByRole('option', { name: /Other Person/ })).toBeNull();
+  expect(searches).toEqual(['', 'Synth']);
+  await fireEvent.click(match);
   await flashed('Added Synthetic Person to Investors');
   expect(await screen.findByText('2 people')).toBeDefined();
   runFlashAction(getFlashes().at(-1)!.id);
@@ -216,6 +247,14 @@ it('adds a person and takes only them out again on Undo', async () => {
     { method: 'POST', path: '/api/v1/person-groups/1/members', body: { person_ids: [7] } },
     { method: 'POST', path: '/api/v1/person-groups/1/members/remove', body: { person_ids: [7] } },
   ]);
+});
+
+it('takes its Undo message with it when the section is left', async () => {
+  const { unmount } = renderGroups([['Investors', []]]);
+  await addPerson('Investors');
+  await flashed('Added Synthetic Person to Investors');
+  unmount();
+  expect(getFlashes()).toEqual([]);
 });
 
 it('says somebody is already in the group, with nothing to undo', async () => {
