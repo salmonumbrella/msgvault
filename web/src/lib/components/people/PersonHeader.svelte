@@ -133,7 +133,7 @@
     {#if profile && frequency && reminder}
       {#key profile}<KeepInTouchMenu {profile} group={frequency} label={reminder.label} save={write => save(profile, write)} />{/key}
     {/if}
-    {@render actions?.()}
+    <div class="record-actions">{@render actions?.()}</div>
   </div>
 </header>
 {#if notice}
@@ -165,6 +165,8 @@
   .portrait :global([data-ring='success'] svg) { color: var(--accent-green); }
   .field { display: flex; width: min(100%, 22rem); }
   .actions { flex-direction: row; align-items: center; display: flex; flex-wrap: wrap; gap: var(--space-group); }
+  /* Merge with… and ⋯ stay together when a long Keep in touch pushes them to the next row. */
+  .record-actions { display: flex; align-items: center; gap: var(--space-group); }
   .meta, .role { max-width: 100%; font-size: var(--type-meta-size); line-height: var(--type-meta-line); overflow-wrap: anywhere; }
   .meta { color: var(--text-muted); }
   .header-notice { flex: none; padding: var(--space-group) var(--space-pane) 0; }
