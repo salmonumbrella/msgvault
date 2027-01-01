@@ -305,15 +305,12 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 	require.NoError(t, err)
 	candidates, err := f.Store.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
 	require.NoError(t, err)
-	require.Len(t, candidates, 3)
+	require.Len(t, candidates, 2)
 	var owners []int64
 	for _, c := range candidates {
 		assert.Equal(t, store.IdentityMatchPerson, c.LeftKind)
 		assert.Equal(t, store.IdentityMatchEmail, c.Basis)
-		if c.Source == store.ProvenanceSystem {
-			assert.Equal(t, []int64{a, b}, []int64{c.LeftID, c.RightID})
-			continue
-		}
+		assert.Equal(t, store.ProvenanceVCardImport, c.Source)
 		assert.Equal(t, person.ID, c.RightID)
 		owners = append(owners, c.LeftID)
 	}
