@@ -211,16 +211,24 @@ func listMessagesSourceFilter(ctx context.Context, sourceIDs []int64, column str
 }
 
 // Production writers keep each message's source_id equal to its conversation's source_id.
-func listMessagesCountSQL(ctx context.Context, sourceIDs []int64) (string, []any) {
+func (s *Store) listMessagesCountSQL(ctx context.Context, sourceIDs []int64) (string, []any) {
 	scope, args := listMessagesSourceFilter(ctx, sourceIDs, "s.id")
+	counts := "source_message_counts"
+	live := LiveMessagesWhere("m", true)
+	if excluded, ok := sourcescope.ExcludedMessageType(ctx); ok {
+		counts = "(" + s.countsWithoutTypeSQL() + ")"
+		// Both policy corrections must also skip the rows removed from the totals.
+		live += " AND m.message_type <> ?"
+		args = append(args, excluded, excluded, excluded)
+	}
 	query := `WITH scoped AS (SELECT s.id, s.source_type FROM sources s WHERE 1=1` + scope + `)
-		SELECT (SELECT COALESCE(SUM(smc.live_count), 0) FROM source_message_counts smc
+		SELECT (SELECT COALESCE(SUM(smc.live_count), 0) FROM ` + counts + ` smc
 		JOIN scoped s ON s.id = smc.source_id WHERE s.source_type NOT IN (` + messagefilter.ChatSourceTypes + `))
-		- (SELECT COUNT(*) FROM messages m WHERE ` + LiveMessagesWhere("m", true) + `
+		- (SELECT COUNT(*) FROM messages m WHERE ` + live + `
 		AND m.conversation_id IN (SELECT cp.conversation_id FROM conversation_policy cp
 		CROSS JOIN conversations c JOIN scoped s ON s.id = c.source_id
 		WHERE c.id = cp.conversation_id AND cp.effective_tier <> 'full' AND s.source_type NOT IN (` + messagefilter.ChatSourceTypes + `)))
-		+ (SELECT COUNT(*) FROM messages m WHERE ` + LiveMessagesWhere("m", true) + `
+		+ (SELECT COUNT(*) FROM messages m WHERE ` + live + `
 		AND m.conversation_id IN (SELECT cp.conversation_id FROM conversation_policy cp
 		CROSS JOIN conversations c JOIN scoped s ON s.id = c.source_id
 		WHERE c.id = cp.conversation_id AND cp.effective_tier = 'full' AND s.source_type IN (` + messagefilter.ChatSourceTypes + `)))`
@@ -239,13 +247,13 @@ func (s *Store) ListMessagesContext(ctx context.Context, offset, limit int, sour
 	args = append(args, incomingArgs...)
 	countQuery := "SELECT COUNT(*) FROM messages m WHERE " + LiveMessagesWhere("m", true) + scope
 	countArgs := args
-	if !sourcescope.MessageRestricted(ctx) {
+	if !sourcescope.IncomingRestricted(ctx) {
 		applied, err := s.IsMigrationAppliedContext(ctx, migrationSourceMessageCounts, 1)
 		if err != nil {
 			return nil, 0, err
 		}
 		if applied {
-			countQuery, countArgs = listMessagesCountSQL(ctx, sourceIDs)
+			countQuery, countArgs = s.listMessagesCountSQL(ctx, sourceIDs)
 		}
 	}
 	// Query messages with sender info

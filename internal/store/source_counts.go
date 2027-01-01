@@ -20,13 +20,19 @@ type SourceMessageCounts struct {
 // SourceMessageCountsContext returns the stored SourceMessageCounts of every
 // source. Sources without a row have no counted messages (their counts are
 // zero). Triggers on messages keep the rows current in the writing
-// transaction. Reads with message restrictions count only visible rows instead.
+// transaction. Sender restrictions require counting visible messages directly.
 func (s *Store) SourceMessageCountsContext(ctx context.Context) (map[int64]SourceMessageCounts, error) {
-	if sourcescope.MessageRestricted(ctx) {
+	if sourcescope.IncomingRestricted(ctx) {
 		return s.incomingScopedSourceMessageCountsContext(ctx)
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT source_id, live_count, source_deleted_count FROM source_message_counts`)
+	query := `SELECT source_id, live_count, source_deleted_count FROM source_message_counts`
+	var args []any
+	if excluded, ok := sourcescope.ExcludedMessageType(ctx); ok {
+		scope, ids := sourceScopeClause(ctx, "s.id")
+		query = `WITH scoped AS (SELECT s.id FROM sources s WHERE 1=1` + scope + `) ` + s.countsWithoutTypeSQL()
+		args = append(ids, excluded)
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read source message counts: %w", err)
 	}
@@ -44,6 +50,28 @@ func (s *Store) SourceMessageCountsContext(ctx context.Context) (map[int64]Sourc
 		return nil, fmt.Errorf("read source message counts: %w", err)
 	}
 	return counts, nil
+}
+
+// countsWithoutTypeSQL subtracts only the excluded rows in the caller's scoped
+// sources, in the same snapshot as the stored totals.
+func (s *Store) countsWithoutTypeSQL() string {
+	from := "messages m"
+	if !s.IsPostgreSQL() {
+		// SQLite can prefer walking every granted message in source order for GROUP BY.
+		from += " INDEXED BY idx_messages_type"
+	}
+	return `SELECT c.source_id,
+		c.live_count - COALESCE(x.live, 0) AS live_count,
+		c.source_deleted_count - COALESCE(x.source_deleted, 0) AS source_deleted_count
+		FROM source_message_counts c JOIN scoped s ON s.id = c.source_id
+		LEFT JOIN (
+			SELECT m.source_id,
+				COUNT(*) FILTER (WHERE ` + LiveMessagesWhere("m", true) + `) AS live,
+				COUNT(*) FILTER (WHERE ` + SourceDeletedMessagesWhere("m") + `) AS source_deleted
+			FROM ` + from + `
+			WHERE m.message_type = ? AND m.source_id IN (SELECT id FROM scoped)
+			GROUP BY m.source_id
+		) x ON x.source_id = c.source_id`
 }
 
 func (s *Store) incomingScopedSourceMessageCountsContext(ctx context.Context) (map[int64]SourceMessageCounts, error) {

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -1579,9 +1579,9 @@ about 2 seconds:
 
 `GET /api/v1/cli/accounts` reads each account's `message_count` and
 `source_deleted_count` from totals the archive updates with every message
-write. For agent tokens with sender restrictions or without
-`calendar.event.read`, the endpoint instead counts visible messages in
-the granted sources on each request.
+write. For agent tokens without `calendar.event.read`, it subtracts calendar
+events in the granted sources from those totals. If a token has sender
+restrictions, the endpoint counts visible messages directly on each request.
 
 The virtual-account catalog on that endpoint has a two-second cold wait. Once a
 matching catalog exists, callers that send the

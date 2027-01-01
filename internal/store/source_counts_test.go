@@ -14,12 +14,46 @@ import (
 func TestAgentCalendarEventSourceCounts(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	src := testutil.CreateIndexedMailAndEvent(t, st)
-	_, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "other@example.test", "other", "Other mail", "")
+	other, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "other@example.test", "other", "Other mail", "")
 	require.NoError(t, err)
-	ctx := sourcescope.WithSourceIDs(t.Context(), []int64{src.ID})
-	counts, err := st.SourceMessageCountsContext(sourcescope.WithoutMessageType(ctx, "calendar_event"))
+	ctx := t.Context()
+	conv, err := st.EnsureConversation(ctx, src.ID, "retained", "")
 	require.NoError(t, err)
-	assert.Equal(t, map[int64]store.SourceMessageCounts{src.ID: {Live: 1}}, counts)
+	for _, kind := range []string{"email", "calendar_event"} {
+		id := "deleted-" + kind
+		_, err := st.UpsertMessageContext(ctx, &store.Message{
+			SourceID: src.ID, ConversationID: conv, SourceMessageID: id, MessageType: kind,
+		})
+		require.NoError(t, err)
+		require.NoError(t, st.MarkMessageDeletedContext(ctx, src.ID, id))
+	}
+
+	check := func(sourceID int64, want store.SourceMessageCounts) {
+		t.Helper()
+		scoped := sourcescope.WithoutMessageType(sourcescope.WithSourceIDs(ctx, []int64{sourceID}), "calendar_event")
+		counts, err := st.SourceMessageCountsContext(scoped)
+		require.NoError(t, err)
+		assert.Equal(t, map[int64]store.SourceMessageCounts{sourceID: want}, counts)
+		page, total, err := st.ListMessagesContext(scoped, 0, 10, nil)
+		require.NoError(t, err)
+		assert.Equal(t, want.Live, total)
+		require.Len(t, page, 1)
+		assert.Equal(t, "email", page[0].MessageType)
+	}
+	check(src.ID, store.SourceMessageCounts{Live: 1, SourceDeleted: 1})
+
+	// A policy-hidden event must not be subtracted twice.
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO conversation_policy (conversation_id, effective_tier)
+		SELECT conversation_id, 'cold' FROM messages WHERE source_id = ? AND source_message_id = 'event'
+		ON CONFLICT (conversation_id) DO UPDATE SET effective_tier = 'cold'`), src.ID)
+	require.NoError(t, err)
+	check(src.ID, store.SourceMessageCounts{Live: 1, SourceDeleted: 1})
+
+	// Distinguish a stored total from a recount on a mail-only grant.
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE source_message_counts
+		SET live_count = 17, source_deleted_count = 3 WHERE source_id = ?`), other.ID)
+	require.NoError(t, err)
+	check(other.ID, store.SourceMessageCounts{Live: 17, SourceDeleted: 3})
 }
 
 // requireStoredCountsMatch checks the stored counts of every source against

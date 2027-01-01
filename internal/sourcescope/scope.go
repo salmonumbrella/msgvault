@@ -18,6 +18,12 @@ func WithoutMessageType(ctx context.Context, messageType string) context.Context
 	return context.WithValue(ctx, excludedTypeKey{}, messageType)
 }
 
+// ExcludedMessageType returns the type omitted from a scoped read, if any.
+func ExcludedMessageType(ctx context.Context) (string, bool) {
+	excluded, ok := ctx.Value(excludedTypeKey{}).(string)
+	return excluded, ok
+}
+
 // MessageRestricted reports whether source-wide counts or queries would include hidden messages.
 func MessageRestricted(ctx context.Context) bool {
 	return ctx.Value(excludedTypeKey{}) != nil || IncomingRestricted(ctx)
@@ -63,7 +69,7 @@ func ConversationTitle(ctx context.Context, sourceID int64, title string) string
 // the qualified ID column of the messages table.
 func IncomingPredicate(ctx context.Context, message, source string, lower func(string) string) (string, []any) {
 	predicate, args := senderPredicate(ctx, message, source, lower)
-	if excluded, ok := ctx.Value(excludedTypeKey{}).(string); ok {
+	if excluded, ok := ExcludedMessageType(ctx); ok {
 		alias := strings.TrimSuffix(message, ".id")
 		predicate += " AND COALESCE(" + alias + ".message_type, '') <> ?"
 		args = append(args, excluded)
