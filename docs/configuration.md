@@ -208,7 +208,7 @@ link_previews = false
 
 | Key | Default | Description |
 |---|---|---|
-| `link_previews` | `false` | When you save a [dated note](usage/people.md#keep-dated-notes), fetch page titles for its first five links and show them in place of the addresses. Those sites see the IP address of the computer running msgvault. |
+| `link_previews` | `false` | Each time you save the text of a [dated note](usage/people.md#keep-dated-notes), fetch page titles for its first five links and show them in place of the addresses. Those sites see the IP address of the computer running msgvault. |
 
 You can also change this in **Settings > People**. It takes effect without a
 restart. Turning it off stops fetching and hides titles already fetched; turning

@@ -1224,11 +1224,12 @@ These owner-only operations manage [dated notes](usage/people.md#keep-dated-note
   the targets. Everyone mentioned in the resulting `body` stays linked, even
   if omitted from `person_ids`.
 
-While `link_previews` is on, msgvault fetches titles for the first five links in
-a saved `body`, including a reminder's `source_entry`. This can make the save
-take up to 4 seconds longer, plus up to 10 seconds if other archive work is
-running when the titles are ready to store. A failed title doesn't fail the
-save. The reply doesn't include `link_titles`; read them from
+While `link_previews` is on, msgvault fetches titles for the first five links
+each time a `body` is saved, including a reminder's `source_entry`. This can
+make the save take up to 4 seconds longer, plus up to 10 seconds if other
+archive work is running when the titles are ready to store. After that, the new
+titles are dropped. A failed or dropped title doesn't fail the save, and the
+link keeps its last title, if any, until `body` is next saved. The reply doesn't include `link_titles`; read them from
 `GET /api/v1/people/{id}/entries`.
 
 ### Person reminders
