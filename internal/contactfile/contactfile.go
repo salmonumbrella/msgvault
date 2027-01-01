@@ -166,7 +166,7 @@ func (f *reader) property(e *store.PersonImportEntryInput, v vcard.Version, p vc
 		value, err := vcard.FullNameValue(v, p)
 		person.Name = cmp.Or(person.Name, strings.TrimSpace(value))
 		return err
-	case "EMAIL", "TEL", "ORG", "ADR", "TITLE", "NOTE", "UID":
+	case "EMAIL", "TEL", "ORG", "ADR", "TITLE", "NOTE", "UID", "CATEGORIES", "NICKNAME":
 	default:
 		f.Omitted[name]++
 		return nil
@@ -177,6 +177,16 @@ func (f *reader) property(e *store.PersonImportEntryInput, v vcard.Version, p vc
 	}
 	p.RawValue = raw
 	switch name {
+	case "CATEGORIES", "NICKNAME":
+		values, err := vcard.SplitTextList(raw)
+		if err != nil {
+			return err
+		}
+		for _, value := range values {
+			if strings.TrimSpace(value) != "" {
+				f.Omitted[name]++
+			}
+		}
 	case "EMAIL", "TEL":
 		value, _, err := vcard.ContactPointValue(v, p)
 		if err != nil {

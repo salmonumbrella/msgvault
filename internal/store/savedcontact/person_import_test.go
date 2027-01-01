@@ -2,6 +2,7 @@ package savedcontact_test
 
 import (
 	"database/sql"
+	"encoding/json/v2"
 	"fmt"
 	"strconv"
 	"strings"
@@ -21,6 +22,12 @@ func TestPersonImportDamagedCardAndRetry(t *testing.T) {
 VERSION:3.0
 FN:Ada Example
 EMAIL:ada@example.com
+NICKNAME:Ace
+URL:https://example.com/ada
+IMPP:xmpp:chat@example.com
+CATEGORIES:Friends\, close,Team
+item1.X-ABDATE:2001-02-03
+item1.X-ABLabel:Graduation
 END:VCARD
 BEGIN:VCARD
 VERSION:3.0
@@ -35,6 +42,14 @@ END:VCARD
 		got, err := st.ImportPeopleContext(t.Context(), input, false)
 		require.NoError(t, err)
 		assert.Equal(t, want, got.Counts)
+		assert.Equal(t, map[string]int{
+			"NICKNAME": 1, "URL": 1, "IMPP": 1, "CATEGORIES": 2, "X-ABDATE": 1, "X-ABLABEL": 1,
+		}, got.Omitted)
+		report, err := json.Marshal(got)
+		require.NoError(t, err)
+		for _, value := range []string{"Ace", "example.com/ada", "chat@example.com", "Friends", "Team", "2001-02-03", "Graduation", "broken"} {
+			assert.NotContains(t, string(report), value)
+		}
 		require.Len(t, got.Entries, 1)
 		assert.Equal(t, 2, got.Entries[0].Ordinal)
 		assert.Equal(t, "unreadable", got.Entries[0].Error)
@@ -86,23 +101,7 @@ func TestPersonImportPreviewAndDetails(t *testing.T) {
 }
 
 func TestPersonImportExistingAndNewSenders(t *testing.T) {
-	for _, existing := range []bool{true, false} {
-		t.Run(strconv.FormatBool(existing), func(t *testing.T) {
-			f := storetest.New(t)
-			st, ctx := f.Store, t.Context()
-			const email = "ada@example.com"
-			var id int64
-			if existing {
-				id = curatedContact(f, store.ContactAddressEmail, email, nil)
-			}
-			sender := f.EnsureParticipant(email, "Ada", "example.com")
-			msg := f.NewMessage().Build()
-			msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
-			_, err := st.UpsertMessageContext(ctx, msg)
-			require.NoError(t, err)
-			phone, err := st.EnsureParticipantByPhone(ctx, "+12025550101", "Ada", "imessage")
-			require.NoError(t, err)
-			r := importFile(t, st, "vcard", `BEGIN:VCARD
+	const data = `BEGIN:VCARD
 VERSION:4.0
 FN:Ada Example
 EMAIL:ADA@example.com
@@ -112,7 +111,26 @@ ADR:;;One Street;Example;;;
 ADR:;;Two Street;Example;;;
 NOTE:Synthetic
 END:VCARD
-`, false)
+`
+	for _, existing := range []bool{true, false} {
+		t.Run(strconv.FormatBool(existing), func(t *testing.T) {
+			f := storetest.New(t)
+			st, ctx := f.Store, t.Context()
+			const email = "ada@example.com"
+			var id int64
+			sender := f.EnsureParticipant(email, "Ada", "example.com")
+			msg := f.NewMessage().Build()
+			msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+			_, err := st.UpsertMessageContext(ctx, msg)
+			require.NoError(t, err)
+			phone, err := st.EnsureParticipantByPhone(ctx, "+12025550101", "Ada", "imessage")
+			require.NoError(t, err)
+			if existing {
+				preview := importFile(t, st, "vcard", data, true)
+				assert.Equal(t, store.PersonImportCounts{WithHistory: 1}, preview.Counts)
+				id = curatedContact(f, store.ContactAddressEmail, email, nil)
+			}
+			r := importFile(t, st, "vcard", data, false)
 			people, err := st.ListPersonsContext(ctx)
 			require.NoError(t, err)
 			require.Len(t, people, 1)
@@ -159,6 +177,15 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 	data := "Name,E-mail 1 - Value\nFamily," + shared + "\n"
 	preview := importFile(t, f.Store, "google_csv", data, true)
 	assert.Equal(t, 1, preview.Counts.Review)
+	people, err := f.Store.ListPersonsContext(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, people, 2)
+	pending, err := f.Store.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+	imports, err := f.Store.ListPersonImportsContext(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, imports)
 	r := importFile(t, f.Store, "google_csv", data, false)
 	require.Len(t, r.Entries, 1)
 	person, err := f.Store.GetPersonByUIDContext(t.Context(), r.Entries[0].PersonUID)
