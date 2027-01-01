@@ -121,7 +121,7 @@ func (s *Store) CreatePersonReminderContext(ctx context.Context, input PersonRem
 
 func (s *Store) ListPersonRemindersContext(ctx context.Context, filter PersonReminderFilter) ([]PersonReminder, error) {
 	limit, err := normalizeActivityPage(filter.Limit, filter.Offset)
-	if err != nil || filter.PersonID < 0 || filter.Limit < 0 || filter.DueOnOrBefore != "" && !IsValidLocalDate(filter.DueOnOrBefore) {
+	if err != nil || filter.PersonID < 0 || filter.DueOnOrBefore != "" && !IsValidLocalDate(filter.DueOnOrBefore) {
 		return nil, ErrInvalidPersonReminder
 	}
 	query := reminderSelect + " WHERE 1 = 1"
