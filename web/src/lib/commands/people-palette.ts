@@ -57,7 +57,7 @@ export function personRow(
 }
 
 export function canCreatePerson(text: string, people: PalettePerson[]): boolean {
-  const fold = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+  const fold = (value: string) => value.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
   const name = fold(text);
   return /\p{L}/u.test(name) && !/[@:]/.test(name)
     && !people.some(person => person.name && fold(person.name) === name);

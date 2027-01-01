@@ -75,9 +75,14 @@ describe('findPalettePeople', () => {
   });
 });
 
-it('offers creation only for a new name, preserving accents', () => {
-  const people = [{ id: 7, label: 'Zoë', name: 'Zoë' }, { id: 8, label: 'Ada  Rivers', name: 'Ada  Rivers' }];
-  for (const text of [' ZOË ', 'ada rivers ', 'ada   rivers', 'zoe@example.com', 'from:zoe', '123 !']) {
+it('offers creation only for a new name, preserving accents', async () => {
+  // The directory matches in NFC but returns the name as stored, here decomposed.
+  const client = createAPIClient(async () => Response.json({ people: [
+    directoryPerson(7, { display_name: 'Zoe\u0308' }),
+    directoryPerson(8, { display_name: 'Ada  Rivers' }),
+  ] }));
+  const people = await findPalettePeople(client, 'Zo\u00eb', new AbortController().signal);
+  for (const text of [' ZO\u00cb ', 'ada rivers ', 'ada   rivers', 'zoe@example.com', 'from:zoe', '123 !']) {
     expect(canCreatePerson(text, people)).toBe(false);
   }
   expect(canCreatePerson('Zoe', people)).toBe(true);

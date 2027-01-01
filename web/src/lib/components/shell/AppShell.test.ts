@@ -4147,6 +4147,7 @@ it('opens the survivor and refreshes the duplicate pair after merging saved peop
   });
   const state = new ExploreState(null);
   state.commitNavigation({ workspace: 'relationships', relationshipSaved: true });
+  localStorage.setItem('msgvault.palette.recent-people', JSON.stringify([9, 7].map(id => ({ id, label: profile(id).display_name }))));
   const view = render(AppShell, { client, state });
   try {
     const grid = await screen.findByRole('grid', { name: 'People results' });
@@ -4162,6 +4163,7 @@ it('opens the survivor and refreshes the duplicate pair after merging saved peop
     await fireEvent.click(within(modal).getByRole('checkbox', { name: /I understand/ }));
     await fireEvent.click(within(modal).getByRole('button', { name: 'Merge into selected survivor' }));
     await waitFor(() => expect(state.current.directoryPersonID).toBe(7));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('msgvault.palette.recent-people')!).map((entry: { id: number }) => entry.id)).toEqual([7]));
     await waitFor(() => expect(document.getElementById('duplicate-17')?.textContent).toContain('Choose Merge to record this pair.'));
     await waitFor(() => expect(document.getElementById('duplicate-17')?.textContent).toContain('Synthetic One'));
     await screen.findByText('Changes saved, but related views may be out of date.');
