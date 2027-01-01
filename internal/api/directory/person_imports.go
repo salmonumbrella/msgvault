@@ -98,14 +98,10 @@ var importPreviewKey = sync.OnceValue(func() []byte { return []byte(rand.Text())
 func (s *Handler) importPeopleFile(w http.ResponseWriter, r *http.Request, st PersonImportStore) {
 	q := r.URL.Query()
 	name := strings.TrimSpace(q.Get("file_name"))
-	preview := false
-	if q.Has("dry_run") {
-		var err error
-		preview, err = strconv.ParseBool(q.Get("dry_run"))
-		if err != nil || len(q["dry_run"]) != 1 {
-			apiwire.WriteError(w, 400, "invalid_contact_file", "Invalid dry_run parameter")
-			return
-		}
+	preview, err := strconv.ParseBool(q.Get("dry_run")) // false when absent
+	if q.Has("dry_run") && (err != nil || len(q["dry_run"]) != 1) {
+		apiwire.WriteError(w, 400, "invalid_contact_file", "Invalid dry_run parameter")
+		return
 	}
 	if name == "" || strings.ContainsRune(name, 0) || len(q["file_name"]) != 1 || len(q["format"]) != 1 {
 		apiwire.WriteError(w, 400, "invalid_contact_file", "Provide format and file_name")
@@ -132,6 +128,9 @@ func (s *Handler) importPeopleFile(w http.ResponseWriter, r *http.Request, st Pe
 	}
 	input.FileName = filepath.Base(name)
 	report, err := st.ImportPeopleContext(r.Context(), input, preview)
+	if !preview { // a failed save may still have committed earlier batches
+		s.RefreshIdentityCache(r.Context())
+	}
 	if err != nil {
 		s.writePersonError(w, err)
 		return

@@ -15,7 +15,7 @@ import (
 )
 
 func TestImportPeopleFile(t *testing.T) {
-	srv, _ := newIdentityLinkTestServer(t)
+	srv, wrapped := newIdentityLinkTestServer(t)
 	upload := func(url string, data []byte) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader(data))
 		req.Header.Set("Content-Type", "application/octet-stream")
@@ -57,7 +57,9 @@ func TestImportPeopleFile(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(get.Body.Bytes(), &reports))
 	assert.Empty(t, reports.Imports)
+	assert.Zero(t, wrapped.refreshCalls)
 	rec := upload(save, body)
+	assert.Equal(t, 1, wrapped.refreshCalls)
 	require.Equal(t, 201, rec.Code, rec.Body.String())
 	var r store.PersonImport
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &r))
