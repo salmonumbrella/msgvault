@@ -302,25 +302,13 @@ func TestDocbankResolveAroundKeepsContextCharactersWhole(t *testing.T) {
 	assert.Equal(t, strings.Repeat("b", 499), around.After)
 }
 
-func TestDocbankResolvesLegacyReference(t *testing.T) {
-	docbank := newFakeDocbank()
-	legacy := docbank.binding.Reference
-	legacy.Version = 1
-	docbank.binding.Reference = kataevidence.Key{}.Protect(legacy)
-	svc := kataevidence.New(nil).WithDocbank(kataevidence.NewDocbankReader(docbank, docbank, func(context.Context) (string, error) { return "destination", nil }, docbank.MediaRevision))
-	prepared, err := svc.Prepare(t.Context(), []kataevidence.Selector{{Kind: legacy.Kind, MessageID: legacy.MessageID, AttachmentID: legacy.AttachmentID, MaxChars: new(10)}})
-	require.NoError(t, err)
-	legacy.DocbankRendition = prepared[0].Reference.DocbankRendition
-	resolved, err := svc.ResolveAround(t.Context(), legacy, 0)
-	require.NoError(t, err)
-	assert.Equal(t, kataevidence.Available, resolved.State)
-	assert.Equal(t, prepared[0].Excerpt, resolved.Evidence.Excerpt)
-}
-
 func TestDocbankWindowsPageAndResolve(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	docbank := newFakeDocbank()
+	legacy := docbank.binding.Reference
+	legacy.Version = 1
+	docbank.binding.Reference = kataevidence.Key{}.Protect(legacy)
 	svc := kataevidence.New(nil).WithDocbank(kataevidence.NewDocbankReader(docbank, docbank, func(context.Context) (string, error) { return "destination", nil }, docbank.MediaRevision))
 	selector := kataevidence.Selector{Kind: "docbank_rendition", MessageID: 4, AttachmentID: 9, MaxChars: new(kataevidence.MaxChars)}
 
@@ -348,6 +336,12 @@ func TestDocbankWindowsPageAndResolve(t *testing.T) {
 	assert.Equal(last[0].Excerpt, resolved.Evidence.Excerpt)
 	assert.Equal(last[0].Passage, resolved.Evidence.Passage)
 	assert.Equal(strings.Repeat("é", kataevidence.ContextRunes), resolved.Before)
+
+	legacy.DocbankRendition = ref.DocbankRendition
+	resolved, err = svc.ResolveAround(t.Context(), legacy, 0)
+	require.NoError(err)
+	assert.Equal(kataevidence.Available, resolved.State)
+	assert.Equal(last[0].Excerpt, resolved.Evidence.Excerpt)
 
 	unconfigured := kataevidence.New(nil)
 	_, err = unconfigured.Prepare(t.Context(), []kataevidence.Selector{selector})

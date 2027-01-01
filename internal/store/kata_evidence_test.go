@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -157,7 +158,20 @@ func TestKataEvidenceMessage(t *testing.T) {
 	prepared, err := svc.Prepare(t.Context(), []kataevidence.Selector{selector})
 	require.NoError(err)
 	assert.Equal("send the revised budget", prepared[0].Excerpt)
-	got, err := svc.ResolveAround(t.Context(), prepared[0].Reference, 0)
+	ref := prepared[0].Reference
+	assert.Equal(2, ref.Version)
+	data, err := json.Marshal(ref)
+	require.NoError(err)
+	assert.NotContains(string(data), f.Source.Identifier)
+	assert.NotContains(string(data), "evidence-message")
+	got, err := svc.ResolveAround(t.Context(), ref, 0)
+	require.NoError(err)
+	assert.Equal(kataevidence.Available, got.State)
+	assert.Equal(prepared[0].Excerpt, got.Evidence.Excerpt)
+
+	legacy := ref
+	legacy.Version, legacy.SourceIdentifier, legacy.SourceMessageID = 1, f.Source.Identifier, "evidence-message"
+	got, err = svc.ResolveAround(t.Context(), legacy, 0)
 	require.NoError(err)
 	assert.Equal(kataevidence.Available, got.State)
 	assert.Equal(prepared[0].Excerpt, got.Evidence.Excerpt)
