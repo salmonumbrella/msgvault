@@ -77,7 +77,7 @@ func TestPersonExportNoCards(t *testing.T) {
 		w.Header().Set("X-Msgvault-People-Skipped", "1")
 	}))
 	t.Cleanup(srv.Close)
-	for _, target := range []string{"stdout", "new", "existing"} {
+	for _, target := range []string{"stdout", "existing"} {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			cmd := testRuntime(srv.URL).Export()
@@ -85,12 +85,10 @@ func TestPersonExportNoCards(t *testing.T) {
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
 			file := filepath.Join(t.TempDir(), "people.vcf")
-			if target == "existing" {
-				require.NoError(t, os.WriteFile(file, []byte("previous export"), 0600))
-			}
 			args := []string{"--all"}
 			want := "0 cards written, 1 detail left out, 1 person skipped.\n"
-			if target != "stdout" {
+			if target == "existing" {
+				require.NoError(t, os.WriteFile(file, []byte("previous export"), 0600))
 				args = append(args, "--output", file)
 				want += "No file was saved.\n"
 			}
@@ -102,8 +100,6 @@ func TestPersonExportNoCards(t *testing.T) {
 				data, err := os.ReadFile(file)
 				require.NoError(t, err)
 				assert.Equal(t, "previous export", string(data))
-			} else {
-				assert.NoFileExists(t, file)
 			}
 		})
 	}

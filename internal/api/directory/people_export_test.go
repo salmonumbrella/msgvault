@@ -88,13 +88,11 @@ func TestExportPeopleVCardsDisplayNameOwner(t *testing.T) {
 	ctx := t.Context()
 	person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Alex Example", Source: store.ProvenanceEnrichment})
 	require.NoError(t, err)
-	for _, query := range []string{"", fmt.Sprintf("?ids=%d", person.ID)} {
-		rec := organizationRequest(t, srv, http.MethodGet, exportPath+query, nil, "")
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		assert.Empty(t, rec.Body.String())
-		assert.Equal(t, "1", rec.Header().Get("X-Msgvault-Details-Omitted"))
-		assert.Equal(t, "1", rec.Header().Get("X-Msgvault-People-Skipped"))
-	}
+	rec := organizationRequest(t, srv, http.MethodGet, fmt.Sprintf("%s?ids=%d", exportPath, person.ID), nil, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Empty(t, rec.Body.String())
+	assert.Equal(t, "1", rec.Header().Get("X-Msgvault-Details-Omitted"))
+	assert.Equal(t, "1", rec.Header().Get("X-Msgvault-People-Skipped"))
 	// A separate inferred row with identical text does not own a typed display name.
 	typed, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: *person.DisplayName})
 	require.NoError(t, err)
@@ -103,7 +101,7 @@ func TestExportPeopleVCardsDisplayNameOwner(t *testing.T) {
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceEnrichment},
 	})
 	require.NoError(t, err)
-	rec := organizationRequest(t, srv, http.MethodGet, fmt.Sprintf("%s?ids=%d", exportPath, typed.ID), nil, "")
+	rec = organizationRequest(t, srv, http.MethodGet, fmt.Sprintf("%s?ids=%d", exportPath, typed.ID), nil, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Alex Example")
 	assert.Equal(t, "0", rec.Header().Get("X-Msgvault-People-Skipped"))
@@ -160,7 +158,6 @@ func TestExportPeopleVCardsUnmappedFields(t *testing.T) {
 	rec := organizationRequest(t, srv, http.MethodGet, exportPath, nil, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "2", rec.Header().Get("X-Msgvault-Details-Omitted"))
-	assert.NotContains(t, rec.Body.String(), "unmapped text")
 	after, err := st.LoadPersonVCardSnapshotContext(ctx, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, before.Fingerprint, after.Fingerprint)

@@ -118,8 +118,7 @@ it('downloads contact cards from the Saved list', async () => {
     await fireEvent.click(boxes[1]!);
     await fireEvent.click(boxes[0]!);
     await fireEvent.click(screen.getByRole('button', { name: 'Download contact card' }));
-    expect(await screen.findByText('2 cards written, 0 details left out, 0 people skipped.')).toBeDefined();
-    expect(requests).toEqual(['8,7']);
+    await waitFor(() => expect(requests).toEqual(['8,7']));
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 

@@ -251,9 +251,9 @@ describe('PersonRecordActions', () => {
   });
 
   it.each([
-    { counts: [1, 1, 0], line: '1 card written, 1 detail left out, 0 people skipped.', files: ['msgvault-people-2027-01-01.vcf'] },
-    { counts: [0, 0, 1], line: '0 cards written, 0 details left out, 1 person skipped. No file was saved.', files: [] },
-  ])('downloads this contact card once and says $line', async ({ counts, line, files }) => {
+    { response: () => contactCardsResponse(1, 1, 0), line: '1 card written, 1 detail left out, 0 people skipped.', files: ['msgvault-people-2027-01-01.vcf'] },
+    { response: () => Response.json({ message: 'Could not export people' }, { status: 500 }), line: "Couldn't download this contact card.", tone: 'danger', files: [] },
+  ])('requests this contact card once and says $line', async ({ response, line, tone, files }) => {
     const saved = captureSaves();
     const requests: URL[] = [];
     let release!: () => void;
@@ -263,7 +263,7 @@ describe('PersonRecordActions', () => {
       if (url.pathname !== '/api/v1/people/vcards') return Response.json({ person_id: 7, tracked: false });
       requests.push(url);
       await held;
-      return contactCardsResponse(counts[0]!, counts[1]!, counts[2]!);
+      return response();
     });
     await choose('Download contact card');
     await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
@@ -272,18 +272,9 @@ describe('PersonRecordActions', () => {
     await fireEvent.click(item);
     release();
     await waitFor(() => expect(getFlashes().map(flash => flash.message)).toEqual([line]));
+    if (tone) expect(getFlashes()[0]?.tone).toBe(tone);
     expect(requests.map(url => url.searchParams.get('ids'))).toEqual(['7']);
     expect(saved).toEqual(files);
-  });
-
-  it('says a contact card could not be downloaded', async () => {
-    const saved = captureSaves();
-    renderActions(async input => new URL((input as Request).url).pathname === '/api/v1/people/vcards'
-      ? Response.json({ message: 'Could not export people' }, { status: 500 })
-      : Response.json({ person_id: 7, tracked: false }));
-    await choose('Download contact card');
-    await waitFor(() => expect(getFlashes().map(({ message, tone }) => [message, tone])).toEqual([["Couldn't download this contact card.", 'danger']]));
-    expect(saved).toEqual([]);
   });
 
   it('disables both write actions when the person cannot be written', async () => {

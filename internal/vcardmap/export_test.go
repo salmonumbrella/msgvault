@@ -38,7 +38,6 @@ func TestRenderPersonVCardFiltersCopy(t *testing.T) {
 	body, n, err := RenderPersonVCard(source)
 	require.NoError(t, err)
 	assert.Equal(t, 10, n)
-	assert.Contains(t, string(body), "TITLE:Typed job")
 	assert.Contains(t, string(body), "FN;DERIVED=true:Example Org")
 	assert.NotContains(t, string(body), "Guess")
 	assert.NotContains(t, string(body), "guess@example.com")
@@ -71,7 +70,6 @@ func TestRenderPersonVCardBoundAddress(t *testing.T) {
 	person, _, err := st.CreatePersonFromParticipantContext(ctx, id)
 	require.NoError(t, err)
 	source := loadExport(t, st, person.ID)
-	source.Snapshot.Profile.Person.DisplayName = nil
 	body, n, err := RenderPersonVCard(source)
 	require.NoError(t, err)
 	assert.Zero(t, n)

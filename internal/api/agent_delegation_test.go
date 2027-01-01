@@ -378,6 +378,7 @@ func TestDelegatedOperationAllowlistIsClosed(t *testing.T) {
 			}
 		}
 	}
+	assertions.True(seen["exportPeopleVCards"], "missing export operation")
 	for op := range reads {
 		assertions.True(seen[op], "missing read operation: "+op)
 	}

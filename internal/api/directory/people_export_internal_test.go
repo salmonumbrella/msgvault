@@ -74,6 +74,11 @@ func TestExportPeopleVCardsSharedLookups(t *testing.T) {
 	for _, email := range []string{"alex@example.com", "bea@example.com"} {
 		id, err := st.EnsureParticipantContext(ctx, email, "", "example.com")
 		require.NoError(t, err)
+		// Per-person lookups would query email twice and phone once.
+		if email == "alex@example.com" {
+			_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE participants SET phone_number = ? WHERE id = ?"), "+12025550123", id)
+			require.NoError(t, err)
+		}
 		_, _, err = st.CreatePersonFromParticipantContext(ctx, id)
 		require.NoError(t, err)
 	}
