@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-08"
+last_edited: "2027-01-01"
 title: Frequently asked questions
 description: Common questions about msgvault, Gmail API safety, and what the tool can and cannot do.
 ---
@@ -54,7 +54,8 @@ supported local embedding endpoint keeps embedding work local, though it does
 not automatically change the providers for other features. See
 [recommended configuration](usage/recommended-configuration.md). If you opt in,
 msgvault also sends anonymous
-[usage telemetry](configuration.md#usage-reporting).
+[usage telemetry](configuration.md#usage-reporting). [Privacy](usage/privacy.md)
+lists every service msgvault can contact and how to turn each one off.
 
 <p class="faq-question">Why is a documented feature missing from my binary?</p>
 

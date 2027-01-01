@@ -84,6 +84,7 @@ Run `msgvault agent setup` to connect Claude Code and Codex.
 ## Maintain and Operate
 
 - [Backup and Restore](https://msgvault.io/docs/usage/backup.md): snapshot repositories
+- [Privacy](https://msgvault.io/docs/usage/privacy.md): what is stored, what leaves your machine, and how to turn it off
 - [Verify Integrity](https://msgvault.io/docs/guides/verification.md)
 - [Deduplication](https://msgvault.io/docs/usage/deduplication.md)
 - [Deleting Email](https://msgvault.io/docs/usage/deletion.md): staging and gated execution
