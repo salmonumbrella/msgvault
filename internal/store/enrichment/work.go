@@ -340,6 +340,14 @@ func (s *Store) claimWorkOnce(
 			if err != nil {
 				return err
 			}
+			// Polls and retries belong to the active request. The row
+			// may already describe the next lookup.
+			trigger = active.Trigger
+		} else if trigger.Kind == personenrichment.TriggerManual || trigger.Kind == personenrichment.TriggerIdentity {
+			trigger, err = recoverCoalescedTrigger(ctx, tx, token, triggerMask, trigger)
+			if err != nil {
+				return err
+			}
 		}
 		lease = &personenrichment.WorkLease{
 			Token: token, ProviderName: options.ProviderName, ProfileFingerprint: fingerprint,
@@ -349,6 +357,42 @@ func (s *Store) claimWorkOnce(
 		return nil
 	})
 	return lease, err
+}
+
+// Between polls or retries, a lower-priority trigger shares the active
+// lookup's generation. Give it a fresh generation once that lookup ends.
+func recoverCoalescedTrigger(
+	ctx context.Context, tx dbcore.BoundTx, token personenrichment.LeaseToken,
+	mask int64, current personenrichment.Trigger,
+) (personenrichment.Trigger, error) {
+	var next personenrichment.Trigger
+	var nextMask int64
+	for _, candidate := range triggerPriority {
+		if candidate.kind != personenrichment.TriggerIdentity && candidate.kind != personenrichment.TriggerExpiry {
+			continue
+		}
+		if candidate.kind != current.Kind && mask&candidate.mask != 0 {
+			next.Kind, nextMask = candidate.kind, candidate.mask
+			break
+		}
+	}
+	if nextMask == 0 {
+		return current, nil
+	}
+	var finished bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM person_enrichment_attempts
+		WHERE person_id = ? AND profile_fingerprint = ? AND trigger_kind = ?
+		  AND trigger_generation = ? AND completed_at IS NOT NULL)`,
+		token.WorkPersonID, token.ProfileFingerprint, current.Kind, current.Generation).Scan(&finished); err != nil {
+		return current, fmt.Errorf("check completed enrichment lookup: %w", err)
+	}
+	if !finished {
+		return current, nil
+	}
+	next.Generation = "after:" + string(current.Kind) + ":" + current.Generation
+	return next, updateEnrichmentWorkLeaseTx(ctx, tx, token,
+		`trigger_mask = ?, trigger_generation = ?`, nextMask, next.Generation)
 }
 
 // A coalesced row carries several trigger bits but one generation. Claims
@@ -531,8 +575,7 @@ func (s *Store) BeginAttempt(
 	}
 	var attempt *personenrichment.DurableAttempt
 	var created bool
-	var stalePublication bool
-	var budgetExhausted error
+	var outcome error
 	err := s.owner.WriteOnce(ctx, func(tx dbcore.BoundTx) error {
 		if s.runtime.Hooks.Tx != nil {
 			s.runtime.Hooks.Tx("begin_before_authority_lock")
@@ -599,7 +642,7 @@ func (s *Store) BeginAttempt(
 				if err := ledger.SettleTerminalWork(ctx, tx, activeToken, nil); err != nil {
 					return err
 				}
-				stalePublication = true
+				outcome = personenrichment.ErrAttemptSuperseded
 				return nil
 			}
 			var requestHash string
@@ -648,7 +691,7 @@ func (s *Store) BeginAttempt(
 			if err := ledger.RequireOneLeaseRow(result); err != nil {
 				return err
 			}
-			stalePublication = true
+			outcome = ledger.ErrStaleLease
 			return nil
 		}
 
@@ -709,7 +752,7 @@ func (s *Store) BeginAttempt(
 			if deferErr := deferEnrichmentWorkTx(ctx, tx, token, budgetReset, now); deferErr != nil {
 				return deferErr
 			}
-			budgetExhausted = err
+			outcome = err
 			return nil
 		}
 		bound := start.GuaranteedMaxCost.AmountMicros
@@ -759,11 +802,8 @@ func (s *Store) BeginAttempt(
 		attempt, err = loadDurableAttemptTx(ctx, tx, attemptToken)
 		return err
 	})
-	if err == nil && stalePublication {
-		return nil, false, ledger.ErrStaleLease
-	}
-	if err == nil && budgetExhausted != nil {
-		return nil, false, budgetExhausted
+	if err == nil && outcome != nil {
+		return nil, false, outcome
 	}
 	return attempt, created, err
 }

@@ -256,18 +256,12 @@ func TestPersonEnrichmentScheduleRealWorkerPollsAndRetriesAcrossRestart(t *testi
 	retryRequestID := ""
 	s.provider = &enrichmenttest.Provider{
 		StartFunc: func(_ context.Context, request personenrichment.Request) (personenrichment.Attempt, error) {
-			jobID := "job:" + request.RequestHash[:16]
-			requestID := "request:" + request.RequestHash[:16]
-			requests[jobID] = request
+			pending := pendingAttempt(t, request, now)
+			requests[pending.JobID] = request
 			if strings.Contains(request.Identity.Email, "retry-person") {
-				retryRequestID = requestID
+				retryRequestID = pending.RequestID
 			}
-			return personenrichment.Attempt{
-				State: personenrichment.AttemptPending, RequestID: requestID,
-				JobID: jobID, PollAfter: time.Minute, StartedAt: now,
-				AdapterVersion: "schedule-adapter-v1", SchemaVersion: "schedule-wire-v1",
-				ProgramFingerprint: enrichmenttest.ProgramFingerprint(t),
-			}, nil
+			return pending, nil
 		},
 		PollFunc: func(_ context.Context, attempt personenrichment.Attempt) (personenrichment.Result, error) {
 			polls[attempt.JobID]++
@@ -319,6 +313,7 @@ func TestPersonEnrichmentScheduleRealWorkerPollsAndRetriesAcrossRestart(t *testi
 }
 
 type restartSchedule struct {
+	people   []int64
 	st       *store.Store
 	repo     *enrichment.Store
 	now      time.Time
@@ -340,6 +335,7 @@ func newRestartSchedule(t *testing.T, emails ...string) *restartSchedule {
 	require.NoError(t, err)
 	for _, email := range emails {
 		person := enrichmenttest.Person(t, f, email)
+		s.people = append(s.people, person.ID)
 		_, err := f.Store.SetPersonTrackingContext(t.Context(), person.ID, true)
 		require.NoError(t, err)
 	}
@@ -370,6 +366,26 @@ func (s *restartSchedule) wake(ctx context.Context) error {
 	return s.runner().Wake(ctx, s.now)
 }
 
+func pendingAttempt(t *testing.T, req personenrichment.Request, now time.Time) personenrichment.Attempt {
+	t.Helper()
+	return personenrichment.Attempt{
+		State: personenrichment.AttemptPending, RequestID: "request:" + req.RequestHash[:16],
+		JobID: "job:" + req.RequestHash[:16], PollAfter: time.Minute, StartedAt: now,
+		AdapterVersion: "schedule-adapter-v1", SchemaVersion: "schedule-wire-v1",
+		ProgramFingerprint: enrichmenttest.ProgramFingerprint(t),
+	}
+}
+
+func immediateSuccess(t *testing.T, req personenrichment.Request, target personfacts.TargetDescriptor, id string) personenrichment.Attempt {
+	t.Helper()
+	result := enrichmenttest.Result(t, req, target, id, "")
+	return personenrichment.Attempt{
+		State: personenrichment.AttemptComplete, RequestID: result.RequestID,
+		AdapterVersion: result.AdapterVersion, SchemaVersion: result.SchemaVersion,
+		ProgramFingerprint: enrichmenttest.ProgramFingerprint(t), Result: &result,
+	}
+}
+
 func TestPersonEnrichmentScheduleInterruptedStart(t *testing.T) {
 	s := newRestartSchedule(t, "ana@example.test", "ben@example.test")
 	ctx, stop := context.WithCancel(t.Context())
@@ -382,12 +398,7 @@ func TestPersonEnrichmentScheduleInterruptedStart(t *testing.T) {
 				stop()
 				return personenrichment.Attempt{}, call.Err()
 			}
-			result := enrichmenttest.Result(t, req, s.target, "immediate", "")
-			return personenrichment.Attempt{
-				State: personenrichment.AttemptComplete, RequestID: result.RequestID,
-				AdapterVersion: result.AdapterVersion, SchemaVersion: result.SchemaVersion,
-				ProgramFingerprint: enrichmenttest.ProgramFingerprint(t), Result: &result,
-			}, nil
+			return immediateSuccess(t, req, s.target, "immediate"), nil
 		},
 	}
 	require.ErrorIs(t, s.wake(ctx), context.Canceled)
@@ -440,12 +451,7 @@ func TestPersonEnrichmentScheduleRealWorkerIsolatesProviderCredentialsAndFailure
 			return &enrichmenttest.Provider{
 				StartFunc: func(_ context.Context, request personenrichment.Request) (personenrichment.Attempt, error) {
 					goodStarts++
-					result := enrichmenttest.Result(t, request, goodTarget, "good-request", "")
-					return personenrichment.Attempt{
-						State: personenrichment.AttemptComplete, RequestID: result.RequestID,
-						AdapterVersion: result.AdapterVersion, SchemaVersion: result.SchemaVersion,
-						ProgramFingerprint: enrichmenttest.ProgramFingerprint(t), Result: &result,
-					}, nil
+					return immediateSuccess(t, request, goodTarget, "good-request"), nil
 				},
 				PollFunc: func(context.Context, personenrichment.Attempt) (personenrichment.Result, error) {
 					return personenrichment.Result{}, nil
@@ -599,4 +605,100 @@ func TestScheduledEnrichmentCountsPersonWaitingImmediatelyAfterKeyRejection(t *t
 	require.NoError(err)
 	require.True(state.Paused)
 	require.Equal(int64(1), state.Waiting)
+}
+
+func TestPersonEnrichmentScheduleDuringManualLookup(t *testing.T) {
+	for _, scenario := range []string{"past employer", "expiry during poll", "rate limited"} {
+		t.Run(scenario, func(t *testing.T) { testDuringManualLookup(t, scenario) })
+	}
+}
+
+func testDuringManualLookup(t *testing.T, scenario string) {
+	t.Helper()
+	emails := []string{"ana@example.test"}
+	if scenario == "past employer" {
+		emails = append(emails, "ben@example.test")
+	}
+	s := newRestartSchedule(t, emails...)
+	ctx := t.Context()
+	ana := s.people[0]
+	run, _, err := s.repo.StartManualPersonEnrichmentRunContext(ctx, ana, s.profile.Fingerprint, "hand", s.now)
+	require.NoError(t, err)
+
+	expire := func() {
+		t.Helper()
+		require.NoError(t, s.repo.PutPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkInput{
+			PersonID: ana, ProfileFingerprint: s.profile.Fingerprint, DueAt: s.now.Add(-time.Hour),
+			Trigger: personenrichment.Trigger{Kind: personenrichment.TriggerExpiry, Generation: "claim:99"},
+		}))
+	}
+	var polls int
+	var accepted personenrichment.Request
+	var starts []string
+	s.provider = &enrichmenttest.Provider{
+		StartFunc: func(_ context.Context, req personenrichment.Request) (personenrichment.Attempt, error) {
+			starts = append(starts, req.Identity.Email)
+			if len(starts) == 1 {
+				if scenario == "rate limited" {
+					return personenrichment.Attempt{}, &personenrichment.ProviderError{Class: personenrichment.FailureRateLimited, Status: 429}
+				}
+				accepted = req
+				return pendingAttempt(t, req, s.now), nil
+			}
+			return immediateSuccess(t, req, s.target, "request:"+req.RequestHash[:16]), nil
+		},
+		PollFunc: func(_ context.Context, a personenrichment.Attempt) (personenrichment.Result, error) {
+			polls++
+			if scenario == "expiry during poll" && polls == 1 {
+				expire()
+				return personenrichment.Result{
+					State: personenrichment.ResultPending, RequestID: a.RequestID, JobID: a.JobID,
+					PollAfter: time.Minute, AdapterVersion: a.AdapterVersion, SchemaVersion: a.SchemaVersion,
+				}, nil
+			}
+			return enrichmenttest.Result(t, accepted, s.target, a.RequestID, a.JobID), nil
+		},
+	}
+	processed, err := s.runner().Worker.RunOnce(ctx, run.ID)
+	require.NoError(t, err)
+	require.True(t, processed)
+	switch scenario {
+	case "past employer":
+		org, err := s.st.CreateOrganizationContext(ctx, store.OrganizationInput{Name: "Former Company"})
+		require.NoError(t, err)
+		_, err = s.st.AddEmploymentContext(ctx, store.EmploymentInput{
+			PersonID: ana, OrganizationID: org.ID, IsCurrent: new(false), Source: store.ProvenanceUser,
+		})
+		require.NoError(t, err)
+	case "expiry during poll":
+		s.now = s.now.Add(2 * time.Minute)
+		processed, err = s.runner().Worker.RunOnce(ctx, run.ID)
+		require.NoError(t, err)
+		require.True(t, processed)
+	case "rate limited":
+		expire()
+	}
+	s.now = s.now.Add(15 * time.Minute)
+	require.NoError(t, s.wake(ctx))
+	assert.ElementsMatch(t, append([]string{"ana@example.test"}, emails...), starts)
+	attempts, err := s.repo.ListPersonEnrichmentAttemptsContext(ctx, enrichment.PersonEnrichmentAttemptFilter{
+		PersonID: ana, Limit: 3,
+	})
+	require.NoError(t, err)
+	require.Len(t, attempts, 2)
+	assert.Equal(t, "manual:hand", attempts[1].TriggerGeneration)
+	if scenario == "past employer" {
+		assert.Equal(t, "identity", attempts[0].TriggerKind)
+		assert.Greater(t, attempts[0].PersonRevision, attempts[1].PersonRevision)
+		assert.Equal(t, attempts[1].PayloadHash, attempts[0].PayloadHash)
+		return
+	}
+	assert.Equal(t, "claim_expiry", attempts[0].TriggerKind)
+	if scenario == "rate limited" {
+		require.NotNil(t, attempts[1].FailureClass)
+		assert.Equal(t, "policy", *attempts[1].FailureClass)
+	} else {
+		assert.Equal(t, 2, polls)
+		assert.Equal(t, "succeeded", attempts[1].State)
+	}
 }
