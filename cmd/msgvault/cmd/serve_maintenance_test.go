@@ -507,6 +507,8 @@ func TestDaemonAccountRemovalWarning(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	if st.IsPostgreSQL() {
 		cfg.Data.DatabaseURL = os.Getenv("MSGVAULT_TEST_DB")
+	} else {
+		cfg.Vector.DBPath = t.TempDir() // A directory cannot be opened as vectors.db.
 	}
 	const email = "cleanup@example.test"
 	hash := strings.Repeat("a", 64)
@@ -519,6 +521,10 @@ func TestDaemonAccountRemovalWarning(t *testing.T) {
 	out, stderr, err := runDaemonSource(t.Context(), t, a, "remove-account", email, "--yes")
 	require.NoError(t, err, stderr)
 	assert.Contains(t, out, "Account "+email+" removed.")
+	if !st.IsPostgreSQL() {
+		assert.Contains(t, stderr, "account removed, but vector cleanup failed")
+		assert.Contains(t, stderr, "msgvault embeddings prune")
+	}
 	assert.Contains(t, stderr, "Warning: could not remove 1 attachment file(s) from disk")
 	assert.Contains(t, stderr, path)
 	assert.FileExists(t, kept)

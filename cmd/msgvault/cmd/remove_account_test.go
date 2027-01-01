@@ -905,35 +905,14 @@ func TestRemoveAccountCmd_NotFound(t *testing.T) {
 }
 
 func TestRemoveAccountCmd_WithYesFlag(t *testing.T) {
-	cfg := testConfigValue()
-
 	require := require.New(t)
-	tmpDir := t.TempDir()
-	dbPath := tmpDir + "/msgvault.db"
-
-	s := testutil.NewSQLiteTestStoreAt(t, dbPath)
-
+	cfg := sourceTestConfig(t)
+	s := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
 	_, err := s.GetOrCreateSource("gmail", "test@example.com")
 	require.NoError(err, "create source")
 
-	savedCfg := cfg
-	defer func() { cfg = savedCfg }()
-
-	cfg = &config.Config{
-		HomeDir: tmpDir,
-		Data:    config.DataConfig{DataDir: tmpDir},
-	}
-	testCtx := testInvocationContext(t.Context(), cfg, invocationOptions{})
-	_ = testCtx
-
-	root := newTestRootCmd()
-	root.SetContext(testCtx)
-	root.AddCommand(newRemoveAccountLocalTestCmd())
-	root.SetArgs([]string{
-		"remove-account", "test@example.com", "--yes",
-	})
-
-	require.NoError(root.Execute(), "remove-account --yes")
+	require.NoError(executeRemoveAccount(withTestConfig(t, cfg), t, "test@example.com"))
+	require.NoFileExists(sqliteVectorPath(cfg))
 
 	// Verify account is gone
 	src, err := s.GetSourceByIdentifier(t.Context(), "test@example.com")

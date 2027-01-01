@@ -35,6 +35,7 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 	require.NoError(t, checkpoints.Save(t.Context(), building, []vector.EmbeddingCheckpoint{
 		{Owner: "message:1", Revision: "r", Key: "input", Vectors: [][]float32{{1, 0}}},
 		{Owner: "message:3", Revision: "r", Key: "input", Vectors: [][]float32{{1, 0}}},
+		{Owner: "context:message:3"}, {Owner: "context:meeting:3"},
 		{Owner: "context:chat-a", Revision: "r", Key: "input", Vectors: [][]float32{{1, 0}}},
 	}))
 
@@ -65,6 +66,9 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 		assert.Equal(t, int64(1), messageCount, "generation %d message_count", generation)
 	}
 
+	// An older index may predate saved responses.
+	_, err = db.ExecContext(t.Context(), "DROP TABLE embedding_checkpoints")
+	require.NoError(t, err)
 	pruned, err = pruner.PruneOrphanEmbeddings(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, pruned, "second prune is idempotent")

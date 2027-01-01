@@ -51,6 +51,9 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, backend.Upsert(t.Context(), building, []vector.Chunk{
 		{MessageID: 2, ChunkIndex: 0, Vector: unitVec(5, 0)},
+	}))
+	doc := documentPublication("message:3", "revision", 1, 3)
+	require.NoError(t, backend.PublishScope(t.Context(), building, doc.Key, 1, []vector.DocumentPublication{doc}, []vector.Chunk{
 		{MessageID: 3, ChunkIndex: 0, Vector: unitVec(5, 1)},
 	}))
 	activeAccelerator := installReadyFlatAccelerator(t, backend, active, 4)
@@ -95,7 +98,20 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 		assert.True(t, ready, "generation %d accelerator remains ready", generation)
 	}
 
+	record, err := backend.GetDocument(t.Context(), building, doc.Key)
+	require.NoError(t, err)
+	assert.Empty(t, record.Members)
+	assert.Equal(t, vector.DocumentTombstoned, record.State)
+
+	// Interrupted builds can leave saved responses without searchable vectors.
+	checkpoints := backend.EmbeddingCheckpoints()
+	require.NoError(t, checkpoints.Save(t.Context(), building, []vector.EmbeddingCheckpoint{
+		{Owner: "message:2"}, {Owner: "message:3"}, {Owner: "context:message:3"}, {Owner: "context:meeting:3"},
+	}))
 	pruned, err = pruner.PruneOrphanEmbeddings(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, pruned, "second prune is idempotent")
+	owners, err := checkpoints.Owners(t.Context(), building, "", "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"message:2"}, owners)
 }
