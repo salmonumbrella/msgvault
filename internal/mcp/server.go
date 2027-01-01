@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"go.kenn.io/kit/mcpskills"
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/daemonclient"
@@ -548,7 +549,10 @@ func newMCPServerWithPolicy(
 		if err != nil {
 			return nil, fmt.Errorf("serve bundled guides: %w", err)
 		}
-		result.StructuredContent = nil
+		// A read returns one entry. The list always includes workflow and people-review.
+		if out, ok := result.StructuredContent.(mcpskills.Output); ok && len(out.Skills) == 1 {
+			result.StructuredContent = nil
+		}
 		return result, nil
 	})
 

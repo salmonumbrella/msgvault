@@ -47,10 +47,10 @@ func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 			listed, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "msgvault_skills", Arguments: map[string]any{}})
 			requirements.NoError(err)
 			requirements.False(listed.IsError, task5SDKResultText(listed))
-			assertions.Nil(listed.StructuredContent)
+			catalog := task5StructuredAs[mcpskills.Output](t, listed)
 			list := task5SDKResultText(listed)
 			var names []string
-			for _, entry := range bundledSkills().Entries() {
+			for _, entry := range catalog.Skills {
 				names = append(names, entry.Name)
 				assertions.NotEmpty(entry.Title, entry.Name)
 				assertions.NotEmpty(entry.Summary, entry.Name)
