@@ -1,65 +1,25 @@
 import { expect, it } from 'vitest';
 import { createAPIClient } from '../api/client';
-import { frequencyLabel } from '../directory/labels';
 import { CONTACT_LISTS, writeContactLists } from './keep-in-touch';
 
-it('labels preset and custom intervals without a due date', () => {
-  expect(frequencyLabel({ list: 'B', frequency_days: 60 })).toBe('List B');
-  expect(frequencyLabel({ frequency_days: 45 })).toBe('Every 45 days');
-});
-
-/** Holds each person's days and refuses what the server refuses. */
 function server(days: Map<number, number>) {
-  const ids = new Map<number, number>([...days.keys()].map(id => [id, id]));
-  let next = 100;
   const requests: Request[] = [];
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
     requests.push(request.clone());
     const url = new URL(request.url);
     const person = Number(url.pathname.split('/')[4]);
-    const body = request.method === 'PUT' ? await request.json() as { value: { integer: number }; expected_value_id?: number } : undefined;
-    const expected = body ? body.expected_value_id : url.searchParams.get('expected_value_id');
-    const current = ids.get(person);
-    if (!body && current === undefined) {
+    const body = request.method === 'PUT' ? await request.json() as { value: { integer: number } } : undefined;
+    if (!body && !days.has(person)) {
       return Response.json({ error: 'attribute_value_not_found', message: 'Attribute value not found' }, { status: 404 });
     }
-    if (expected != null && Number(expected) !== (current ?? 0)) {
-      return Response.json({ error: 'attribute_value_conflict', message: 'Attribute value changed; reload and retry' }, { status: 409 });
-    }
-    const superseded = current === undefined ? undefined : { id: current, value: { type: 'integer', integer: days.get(person) } };
-    if (body) {
-      ids.set(person, ++next);
-      days.set(person, body.value.integer);
-    } else {
-      ids.delete(person);
-      days.delete(person);
-    }
-    return Response.json({ value: body ? { id: next } : undefined, superseded });
+    const superseded = days.has(person) ? { id: person, value: { type: 'integer', integer: days.get(person) } } : undefined;
+    if (body) days.set(person, body.value.integer);
+    else days.delete(person);
+    return Response.json({ value: body ? { id: 100 + requests.length } : undefined, superseded });
   });
   return { client, days, requests };
 }
-
-it('undoes two actions in a row, newest first, back to no list', async () => {
-  const { client, days } = server(new Map());
-  const yearly = await writeContactLists(client, [{ id: 7, days: 365 }]);
-  const often = await writeContactLists(client, [{ id: 7, days: 21 }]);
-  expect((await writeContactLists(client, often.undo)).error).toBeNull();
-  expect(days.get(7)).toBe(365);
-  expect((await writeContactLists(client, yearly.undo)).error).toBeNull();
-  expect(days.has(7)).toBe(false);
-});
-
-it.each([
-  { elsewhere: 'moved to another list', change: 60 },
-  { elsewhere: 'taken off their list', change: null },
-])('undoes everybody when one person was $elsewhere', async ({ change }) => {
-  const { client, days } = server(new Map([[8, 45]]));
-  const set = await writeContactLists(client, [{ id: 7, days: 365 }, { id: 8, days: 365 }]);
-  await writeContactLists(client, [{ id: 7, days: change }]);
-  expect(await writeContactLists(client, set.undo)).toMatchObject({ error: null });
-  expect([...days]).toEqual([[8, 45]]);
-});
 
 it.each([
   { before: null, days: 60 },

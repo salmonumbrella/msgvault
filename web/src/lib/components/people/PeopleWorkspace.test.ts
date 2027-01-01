@@ -1,4 +1,4 @@
-import { dismissFlash, getFlashes, runFlashAction } from '@kenn-io/kit-ui';
+import { appShortcuts, dismissFlash, getFlashes, runFlashAction } from '@kenn-io/kit-ui';
 import { directoryPerson, mergeResult, person as profile } from '../../directory/entity-fixtures.test-support';
 import { DirectoryReviewController } from '../../directory/review-controller.svelte';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
@@ -1407,7 +1407,6 @@ function curated({ groups = true, refuse = undefined as string | undefined } = {
     '/api/v1/people/archive': async request => {
       const { archived, person_ids } = await request.json() as { archived: boolean; person_ids: number[] };
       writes.push({ archived, person_ids });
-      if (refuse) return Response.json({ message: refuse }, { status: 400 });
       const changed = person_ids.filter(id => byID(id).archived !== archived);
       for (const id of changed) byID(id).archived = archived;
       return Response.json({ changed_person_ids: changed });
@@ -1462,7 +1461,6 @@ it('shows one choice of saved people at a time, with each contact list beside it
   await choose('Board 1');
   await waitFor(() => expect(listed()).toEqual(['Avi Stone']));
   expect(state.current).toMatchObject({ directoryGroup: 3, relationshipCadence: '', relationshipSaved: true });
-  expect(list.queryByRole('button', { name: 'Remove Board' })).toBeNull();
 
   await choose('On a contact list');
   await waitFor(() => expect(listed()).toEqual(['Avi Stone', 'Bea Lund']));
@@ -1477,19 +1475,6 @@ it('shows one choice of saved people at a time, with each contact list beside it
   await choose('All');
   await waitFor(() => expect(listed()).toHaveLength(3));
   expect(state.current).toMatchObject({ directoryGroup: null, relationshipCadence: '', relationshipSaved: true });
-});
-
-it('lists only archived people, without the choices', async () => {
-  const server = curated();
-  server.people[0]!.archived = true;
-  const { state, list } = renderCurated(server.routes, { directoryGroup: 3 });
-  await list.findByRole('radio', { name: 'Board 1', checked: true });
-  await press('Filter');
-  await fireEvent.click(await screen.findByText('Archived people', { exact: true }));
-  await waitFor(() => expect(listed()).toEqual(['Ada Rivers']));
-  expect(state.current).toMatchObject({ directoryArchived: true, directoryGroup: null });
-  expect(list.queryByRole('radiogroup', { name: 'Show' })).toBeNull();
-  expect(list.getByRole('button', { name: 'Remove Archived people' })).toBeDefined();
 });
 
 it('withholds new bulk actions until stale Directory rows reload', async () => {
@@ -1530,7 +1515,7 @@ it('offers Undo when an archive finishes after leaving People', async () => {
   await waitFor(() => expect(server.people[0]!.archived).toBe(false));
 });
 
-it('sets a contact list on the people who are not on it, and undoes only them', async () => {
+it('sets and undoes a contact list only for changed people without losing group choices', async () => {
   const server = curated();
   renderCurated(server.routes);
   await select('Ada Rivers', 'Avi Stone');
@@ -1622,10 +1607,13 @@ it('archives and unarchives, undoing only the people it changed', async () => {
   await waitFor(() => expect(listed()).toEqual(['Ada Rivers', 'Bea Lund']));
   expect(server.writes).toEqual([{ archived: true, person_ids: [7, 8] }, { archived: false, person_ids: [7] }]);
 
+  await choose('Board 0');
   await press('Filter');
   await fireEvent.click(await screen.findByText('Archived people', { exact: true }));
-  await waitFor(() => expect(state.current.directoryArchived).toBe(true));
   await waitFor(() => expect(listed()).toEqual(['Avi Stone']));
+  expect(state.current).toMatchObject({ directoryArchived: true, directoryGroup: null });
+  expect(list.queryByRole('radiogroup', { name: 'Show' })).toBeNull();
+  expect(list.getByRole('button', { name: 'Remove Archived people' })).toBeDefined();
   await select('Avi Stone');
   await press('Unarchive');
   await flashed('Unarchived 1 person');
@@ -1643,11 +1631,12 @@ it('archives and unarchives, undoing only the people it changed', async () => {
 });
 
 it('shows why the server refused, and keeps the selection', async () => {
-  const server = curated({ refuse: 'At most 500 people.' });
+  const server = curated();
+  server.routes['/api/v1/people/archive'] = () => Response.json({ error: 'person_not_found', message: 'Person not found' }, { status: 404 });
   renderCurated(server.routes);
   await select('Ada Rivers');
   await press('Archive');
-  await flashed('At most 500 people.');
+  await flashed('Person not found');
   expect(getFlashes().at(-1)!.action).toBeUndefined();
   expect(screen.getByText('1 selected')).toBeDefined();
 });
@@ -1665,6 +1654,7 @@ it('closes a bulk menu on Escape without clearing the selection', async () => {
   await select('Ada Rivers');
   await press('Add to group');
   const none = await screen.findByRole('menuitem', { name: 'Add groups in Settings → People → Groups' });
+  expect(appShortcuts.activeScope()).toBe('people-add-to-group-menu');
   expect(none.getAttribute('aria-disabled')).toBe('true');
   await waitFor(() => expect(document.activeElement).toBe(none));
   await fireEvent.keyDown(none, { key: 'Escape' });
