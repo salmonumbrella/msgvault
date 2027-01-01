@@ -67,6 +67,7 @@ export class DirectoryReviewController {
   mergeRequired = $state<{
     candidateID: number;
     conflict: PersonMergeRequiredError;
+    details: Record<number, string>;
   } | null>(null);
   lastMerge = $state<DirectoryReviewMergeCompletion | null>(null);
   readonly summaries = new SvelteMap<string, EndpointSummary | 'failed'>();
@@ -240,7 +241,7 @@ export class DirectoryReviewController {
     if (!pending) return Promise.resolve(undefined);
     this.pending = undefined;
     const { candidate, decision, context, notes } = pending;
-    this.settlement = this.decideIdentity(candidate.id, decision, notes, context, candidate.review_token).finally(() => { this.settlement = undefined; });
+    this.settlement = this.decideIdentity(candidate, decision, notes, context, candidate.review_token).finally(() => { this.settlement = undefined; });
     return this.settlement;
   }
   async invalidate(active: boolean): Promise<void> {
@@ -340,13 +341,26 @@ export class DirectoryReviewController {
     this.decisionDrafts.clear();
     this.loading = false;
   }
+  /** The email, phone or employer each side's card shows, keyed by the person it belongs to. */
+  private personDetails(candidate: IdentityMatchCandidate): Record<number, string> {
+    const details: Record<number, string> = {};
+    for (const side of ['left', 'right'] as const) {
+      const saved = candidate[`${side}_kind`] === 'person';
+      const personID = saved ? candidate[`${side}_id`] : candidate[`${side}_person`]?.person_id;
+      const summary = this.summaries.get(endpointKey(candidate, side));
+      const detail = saved ? candidate.review?.[side].detail : summary === 'failed' ? '' : summary?.address;
+      if (personID && detail) details[personID] = detail;
+    }
+    return details;
+  }
   private async decideIdentity(
-    candidateID: number,
+    candidate: IdentityMatchCandidate,
     decision: 'accept' | 'reject',
     notes: string | undefined,
     context: DirectoryReviewContextSnapshot,
     displayedToken?: string,
   ): Promise<IdentityDecisionResult> {
+    const candidateID = candidate.id;
     if (!displayedToken && !this.isReviewContextCurrent(context)) {
       return { ok: false, kind: 'error', status: 0, message: 'The review context changed.' };
     }
@@ -396,7 +410,7 @@ export class DirectoryReviewController {
       const mergeConflict =
         decision === 'accept' && response.response.status === 409 ? validatePersonMergeRequired(response.error) : null;
       if (mergeConflict) {
-        this.mergeRequired = { candidateID, conflict: mergeConflict };
+        this.mergeRequired = { candidateID, conflict: mergeConflict, details: this.personDetails(candidate) };
         return result = { ok: false, kind: 'merge_required', conflict: mergeConflict };
       }
       if (response.response.status === 409 && response.error?.error === 'identity_match_review_stale') {

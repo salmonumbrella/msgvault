@@ -95,12 +95,15 @@ it('tells two saved people apart and explains why they are listed', () => {
     expect(card(17).getByText('ben@example.com')).toBeDefined();
     expect(card(17).getByText('North Co')).toBeDefined();
     expect(card(17).queryByText('Saved person')).toBeNull();
-    expect(footer(17).textContent).toContain('Check carefully · Same name. Both are saved as different people');
-    expect(card(17).getByText('Different organizations · Different places')).toBeDefined();
+    const lines = (id: number) => Array.from(footer(id).children, line => line.textContent);
+    expect(lines(17)).toEqual([
+      'Check carefully · Same name',
+      'Different organizations · Different places',
+      'Both are saved as different people, so merging needs a choice of which to keep.',
+    ]);
 
     expect(card(18).getAllByText('Saved person')).toHaveLength(1);
-    expect(footer(18).textContent?.trim()).toBe('Very likely · Same email address: ada@example.com');
-    expect(footer(18).children).toHaveLength(0);
+    expect(lines(18)).toEqual(['Very likely · Same email address: ada@example.com']);
 
     expect(card(19).getAllByText('Saved person')).toHaveLength(2);
     expect(footer(19).textContent?.trim()).toBe('Same display name');

@@ -132,9 +132,13 @@
             <span class="basis">
               {#if decided}
                 {candidate.application_pending ? 'Merge pending' : decidedLabel[candidate.state] ?? candidate.state} · {formatRelativeTime(candidate.decided_at ?? candidate.updated_at)}
+              {:else if candidate.review}
+                {@const blocker = conflicted(candidate) ? blockerLine(candidate.blocker) : ''}
+                <span class="reason">{basisLine(candidate)}</span>
+                {#if candidate.review.cautions.length}<span class="cautions">{candidate.review.cautions.join(' · ')}</span>{/if}
+                {#if blocker}<span class="blocker">{blocker}</span>{/if}
               {:else}
                 {basisLine(candidate)}{conflicted(candidate) ? `. ${blockerLine(candidate.blocker)}` : ''}
-                {#if candidate.review?.cautions.length}<span class="cautions">{candidate.review.cautions.join(' · ')}</span>{/if}
               {/if}
             </span>
             {#if !decided}
@@ -258,7 +262,9 @@
     font-size: var(--font-size-sm);
   }
 
-  .cautions { display: block; }
+  .reason, .cautions, .blocker { display: block; }
+  .reason { color: var(--text-primary); }
+  .blocker { color: var(--text-muted); }
 
   .status {
     margin: 0;
