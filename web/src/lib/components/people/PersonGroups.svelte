@@ -1,6 +1,6 @@
 <script lang="ts" module>
-  // Raised by a write that finished after its groups left the page, so that those now there read again.
-  let late = $state(0);
+  // The last write that finished after its groups left the page, so that those now there read again.
+  let answered = $state.raw<{ personID: number; refusal?: string } | null>(null);
 </script>
 
 <script lang="ts">
@@ -12,13 +12,14 @@
   import type { Person, PersonGroup } from '../../api/generated/models';
   import { focusAfterRemove } from '../../people/person-header';
   import InlineNotice from '../common/InlineNotice.svelte';
+  import { trimAttributeText } from '../../directory/attribute-text';
 
   /** A saved person's groups. A merge or a split reloads `person`, which reads them again. */
   let { client, person }: { client: APIClient; person: Person } = $props();
 
   const refusals: Record<string, string> = { person_group_name_taken: 'A group with this name exists', person_group_not_found: 'This group no longer exists', person_profile_not_found: 'This person no longer exists' };
   // Group names are unique ignoring case and outer spaces, compared as the server folds them: ẞ is ss, ς is σ, and ı isn't i.
-  const fold = (name: string) => name.trim().normalize('NFC').toLowerCase()
+  const fold = (name: string) => trimAttributeText(name).normalize('NFC').toLowerCase()
     .replace(/[^ı]+/gu, part => part.toUpperCase().toLowerCase()).replaceAll('ς', 'σ');
 
   let groups = $state.raw<PersonGroup[]>([]);
@@ -32,14 +33,19 @@
   let reading: AbortController | undefined;
   let gone = false;
 
-  const key = $derived(fold(query));
-  const named = $derived(groups.some(group => fold(group.name) === key));
-  // The group with the typed name comes first, so that Enter takes it; when the person is already in it, nothing
-  // is offered. A typed name can't hold a newline, so an option's name is never mistaken for one.
-  const options = $derived((joined.some(group => fold(group.name) === key) ? [] : groups)
-    .filter(group => !joined.some(other => other.id === group.id) && fold(group.name).includes(key))
-    .sort((a, b) => Number(fold(b.name) === key) - Number(fold(a.name) === key))
-    .map(group => ({ name: `\n${group.id}`, label: group.name })));
+  const named = $derived(groups.some(group => fold(group.name) === fold(query)));
+  // The group with the typed name comes first, so that Enter takes it. It is listed even when the person is in it,
+  // so that Enter joins no similar group. A typed name can't hold a newline, so an option's name is never mistaken
+  // for one.
+  const options = $derived.by(() => {
+    // Read even with no groups: kit takes Enter only once an edit brings a new list.
+    const typed = fold(query);
+    const isJoined = (group: PersonGroup) => joined.some(other => other.id === group.id);
+    return groups
+      .filter(group => fold(group.name).includes(typed) && (fold(group.name) === typed || !isJoined(group)))
+      .sort((a, b) => Number(fold(b.name) === typed) - Number(fold(a.name) === typed))
+      .map(group => ({ name: `\n${group.id}`, label: group.name, meta: isJoined(group) ? 'Added' : undefined }));
+  });
 
   const addButton = () => root?.querySelector<HTMLElement>('.add');
 
@@ -56,29 +62,38 @@
     joined = own.data.groups ?? [];
     loaded = true;
   }
-  $effect(() => { void person; void late; untrack(() => void load()); });
+  $effect(() => {
+    const id = person.id, answer = answered; // A merge or a split replaces `person`, which runs this again.
+    untrack(() => {
+      void load();
+      if (answer?.personID !== id || !answer.refusal) return;
+      refused = answer.refusal;
+      answer.refusal = undefined; // Said once.
+    });
+  });
   onDestroy(() => { gone = true; reading?.abort(); });
 
   /** Sends a change, or says why it was refused. True when it read the groups again, with the controls held until then. */
   async function change(fallback: string, send: () => Promise<{ error?: { error?: string }; response: Response }>): Promise<boolean> {
+    const personID = person.id;
     writing = true;
     refused = '';
     try {
       const result = await send();
-      if (gone) {
-        if (result.response.ok) late += 1;
-        return false;
-      }
       if (!result.response.ok) {
         refused = refusals[result.error?.error ?? ''] ?? fallback;
         // The group was deleted elsewhere: reading again drops its chip and its option.
         if (result.error?.error !== 'person_group_not_found') return false;
       }
+      if (gone) return false;
       await load();
       return true;
     } catch {
       refused = fallback;
-    } finally { writing = false; }
+    } finally {
+      writing = false;
+      if (gone) answered = { personID, refusal: refused || undefined };
+    }
     return false;
   }
 
@@ -115,7 +130,7 @@
     {/snippet}
   </ChipStack>
   <Typeahead {options} value="" remote allowCustom={!named} customLabel={'Create group "{query}"'} fallbackLabel="Add to group" placeholder="Find or create a group"
-    emptyLabel={key ? 'Already in this group' : 'Type a name for a new group'} onquery={text => query = text} onselect={value => void add(value)}>
+    emptyLabel="Type a name for a new group" onquery={text => query = text} onselect={value => void add(value)}>
     {#snippet trigger({ attachment })}
       <button class="add kit-control-states" type="button" aria-disabled={writing || !loaded} {@attach attachment}>+ group</button>
     {/snippet}

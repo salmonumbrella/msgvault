@@ -39,6 +39,7 @@ function daemon() {
     if (path === '/api/v1/person-groups/3/members') {
       const { person_ids } = await request.json();
       await state.held;
+      if (state.refuse) return Response.json({ error: 'internal_error', message: 'refused' }, { status: 500 });
       for (const each of person_ids) state.joined.add(each);
       return Response.json({});
     }
@@ -88,6 +89,8 @@ async function choose(action: string): Promise<void> {
 it('archives the open person, leaves them out of the saved list, and brings them back', async () => {
   const { state } = await open();
   await waitFor(() => expect(listed()).not.toBeNull());
+  await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Synthetic One' }));
+  expect(screen.getByText('1 selected')).toBeDefined();
   await openMenu();
   await screen.findByRole('menuitem', { name: 'Archive' });
   const items = screen.getAllByRole('menuitem').map(item => item.textContent!.trim());
@@ -95,6 +98,7 @@ it('archives the open person, leaves them out of the saved list, and brings them
   await fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
   await waitFor(() => expect(badge()).not.toBeNull());
   await waitFor(() => expect(listed()).toBeNull());
+  expect(screen.queryByText('1 selected')).toBeNull();
   expect(screen.getByRole('heading', { name: 'Synthetic One' })).toBeDefined();
   await choose('Unarchive');
   await waitFor(() => expect(badge()).toBeNull());
@@ -146,11 +150,16 @@ it.each([
   await screen.findByText(shown);
 });
 
-it('shows a group joined after leaving the person and coming back', async () => {
+it.each([
+  ['a group joined', false],
+  ['a refused group change, once,', true],
+])('shows %s after leaving the person and coming back', async (_, refuse) => {
   const { state, select } = await open();
+  state.refuse = refuse;
   let release!: () => void;
   state.held = new Promise(resolve => { release = resolve; });
   const idle = () => expect(screen.getByRole('button', { name: '+ group' }).getAttribute('aria-disabled')).toBe('false');
+  const refusal = () => screen.queryByText("Couldn't add to the group.");
   await waitFor(idle);
   await fireEvent.click(screen.getByRole('button', { name: '+ group' }));
   await fireEvent.click(screen.getByRole('option', { name: 'Investors' }));
@@ -158,7 +167,16 @@ it('shows a group joined after leaving the person and coming back', async () => 
   await select(7);
   await waitFor(idle);
   await act(async () => { release(); });
-  await screen.findByRole('button', { name: 'Remove from Investors' });
+  if (!refuse) {
+    await screen.findByRole('button', { name: 'Remove from Investors' });
+    return;
+  }
+  await waitFor(() => expect(refusal()).not.toBeNull());
+  await select(9);
+  expect(refusal()).toBeNull();
+  await select(7);
+  await waitFor(idle);
+  expect(refusal()).toBeNull();
 });
 
 it('reads groups and the archive state again after the person is merged or split', async () => {
@@ -193,6 +211,12 @@ it('says that the archive state did not load and reads it again on Retry', async
   await fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(badge()).not.toBeNull());
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions' }));
+  // What a change answered stands when reading it back fails.
+  server.state.failArchiveReads = 1;
+  await choose('Unarchive');
+  await screen.findByText("Couldn't check whether this person is archived.");
+  expect(badge()).toBeNull();
+  expect(await openMenu()).toContain('Archive');
 });
 
 it('offers no groups or archive for somebody not saved', async () => {

@@ -1,6 +1,6 @@
 <script lang="ts" module>
   // The last archive write answered. Leaving a person replaces the page that asked, so the page now there learns of it here.
-  let answered = $state.raw<{ personID: number; refusal?: string } | null>(null);
+  let answered = $state.raw<{ personID: number; archived?: boolean; refusal?: string } | null>(null);
 </script>
 
 <script lang="ts">
@@ -42,7 +42,7 @@
     details = $bindable(false), selectedDate = $bindable<string | null>(null), domainYear = $bindable<number | null>(null),
     sort = $bindable<FileSearchSort>({ field: 'occurred_at', direction: 'desc' }), filenameQuery = $bindable(''), mimeFamilies = $bindable<FileMIMEFamily[]>([]) }:
     { client: APIClient; directory: DirectoryController; onRecordDeleted?: (personID: number) => void; onSplitCommitted?: (context: import('../../directory/person-merge-history-controller.svelte').PersonSplitCommittedContext) => void | Promise<void>; onOpenCardDAVConflict?: (id: number) => void; onOpenCardDAVSettings?: () => void; controller: RelationshipsController; target: string | null; filesOpen: boolean; predicate: ExplorePredicate; durablePersonID?: number | null;
-      onReconcilePersonMerge: (context: RelationshipsMergeContext, participantsLinked?: boolean, success?: PersonMergeSuccess) => Promise<void>; onIdentityChange?: () => Promise<void>; onArchiveChange?: () => Promise<void>;
+      onReconcilePersonMerge: (context: RelationshipsMergeContext, participantsLinked?: boolean, success?: PersonMergeSuccess) => Promise<void>; onIdentityChange?: () => Promise<void>; onArchiveChange?: (personID: number) => Promise<void>;
       onFilesToggle: (value: boolean) => void; onBack?: () => void;
       onOpenDirectoryPerson?: (id: number) => void; onAnnounce?: (message: string) => void; onOpenPerson?: (id: number) => void;
       sweepConfigured?: boolean; onConfigureVisualSearch?: () => void; onOpenMeeting?: (meeting: MeetingRef) => void; onOpenSettings?: (category?: string) => void; onOpenFileItem?: (key: string) => void;
@@ -99,17 +99,19 @@
     void owner?.person;
     if (owner && id !== null) untrack(() => {
       void readArchive(owner, id);
-      if (answer?.personID !== id || !answer.refusal) return;
-      archiveFailure = { owner, message: answer.refusal };
-      answer.refusal = undefined; // Said once.
+      if (answer?.personID !== id) return;
+      // Applied and said once. The state the write answered stands if reading it again fails.
+      if (answer.archived !== undefined) archive = { owner, archived: answer.archived };
+      if (answer.refusal) archiveFailure = { owner, message: answer.refusal };
+      answer.archived = answer.refusal = undefined;
     });
   });
   async function setArchived(id: number, value: boolean): Promise<void> {
     archiveFailure = null;
     const response = await setPersonArchive({ id }, { archived: value }, client).catch(() => undefined);
-    if (response?.data) void onArchiveChange?.();
+    if (response?.data) void onArchiveChange?.(id);
     const refusal = response?.error?.error === 'person_profile_not_found' ? 'This person no longer exists' : `Couldn't ${value ? 'archive' : 'unarchive'} this person.`;
-    answered = { personID: id, refusal: response?.data ? undefined : refusal };
+    answered = { personID: id, archived: response?.data?.archived, refusal: response?.data ? undefined : refusal };
   }
   const routes = $derived(contactRoutes(savedProfile?.structuredProfile?.contact_points, person?.identifiers));
   const name = $derived(domain ?? savedProfile?.person?.display_name ?? person?.display_label ?? 'Person');

@@ -70,10 +70,10 @@ it("adds a chosen group, offering only groups the person isn't in", async () => 
   expect(document.activeElement).toBe(addButton());
 });
 
-it('creates a group with the typed name and adds the person to it', async () => {
-  const { writes } = setup([[3, 'Investors']], []);
-  await openPicker('Advisors');
-  await fireEvent.click(screen.getByRole('option', { name: 'Create group "Advisors"' }));
+it('creates the first group with the typed name on Enter and adds the person to it', async () => {
+  const { writes } = setup([], []);
+  const input = await openPicker('Advisors');
+  await fireEvent.keyDown(input, { key: 'Enter' });
   await waitFor(() => expect(chip('Advisors')).not.toBeNull());
   expect(writes).toEqual([['/api/v1/person-groups', { name: 'Advisors' }], added(100)]);
 });
@@ -82,6 +82,8 @@ it('takes a name in other capitals as that group', async () => {
   const { writes } = setup([[3, 'Family friends'], [5, 'Family']], []);
   const input = await openPicker('  fAMILY ');
   expect(offered()).toEqual(['Family', 'Family friends']);
+  // An edit that changes only capitals.
+  await fireEvent.input(input, { target: { value: '  FAMILY ' } });
   await fireEvent.keyDown(input, { key: 'Enter' });
   await waitFor(() => expect(chip('Family')).not.toBeNull());
   expect(writes).toEqual([added(5)]);
@@ -91,19 +93,20 @@ it.each([
   ['Κόσμος', 'Κόσ', ['Κόσμος', 'Create group "Κόσ"']],
   ['Straße', 'STRAẞE', ['Straße']],
   ['Kır', 'Kir', ['Create group "Kir"']],
+  ['Family', '\u0085FAMILY\u0085', ['Family']],
 ])('compares %s with the typed %s as the server does', async (name, typed, expected) => {
   setup([[3, name]], []);
   await openPicker(typed);
   expect(offered()).toEqual(expected);
 });
 
-it("offers nothing for the typed name of a group the person is in", async () => {
+it('keeps the typed name of a group the person is in first, marked Added, so that Enter joins no other', async () => {
   const { writes } = setup([[3, 'Family friends'], [5, 'Family']], [5]);
   const input = await openPicker('family');
-  expect(offered()).toEqual([]);
-  expect(screen.getByText('Already in this group')).toBeDefined();
+  expect(offered()).toEqual([expect.stringMatching(/^Family\s*Added$/), 'Family friends']);
   await fireEvent.keyDown(input, { key: 'Enter' });
-  expect(writes).toEqual([]);
+  await waitFor(() => expect(writes).toEqual([added(5)]));
+  expect(chip('Family friends')).toBeNull();
 });
 
 it('adds the new group to the person it was created for, after another is opened', async () => {
