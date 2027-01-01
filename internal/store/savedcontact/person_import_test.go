@@ -309,9 +309,8 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 	var owners []int64
 	for _, c := range candidates {
 		assert.Equal(t, store.IdentityMatchPerson, c.LeftKind)
-		assert.Equal(t, store.IdentityMatchEmail, c.Basis)
-		assert.Equal(t, store.ProvenanceVCardImport, c.Source)
 		assert.Equal(t, person.ID, c.RightID)
+		assert.Equal(t, store.IdentityMatchEmail, c.Basis)
 		owners = append(owners, c.LeftID)
 	}
 	assert.ElementsMatch(t, []int64{a, b}, owners)

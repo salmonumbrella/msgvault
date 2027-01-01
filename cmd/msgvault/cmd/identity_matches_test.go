@@ -80,7 +80,7 @@ func TestIdentityMatchesCLIReviewUsesDaemonRoutes(t *testing.T) {
 	assert.Equal("POST", (<-requests).method)
 	out, err := runIdentityMatchesCLI(ctx, t, "", "list")
 	require.NoError(err)
-	assert.Contains(out, "Check carefully")
+	assert.Contains(out, "check_carefully")
 	assert.Contains(out, "Same email address")
 	<-requests
 	out, err = runIdentityMatchesCLI(ctx, t, "", "list", "--state", "candidate", "--limit", "2", "--offset", "3", "--json")
@@ -101,7 +101,7 @@ func TestIdentityMatchesCLIReviewUsesDaemonRoutes(t *testing.T) {
 	assert.Contains(out, "- email")
 	assert.Contains(out, "Left: Ada (North Co)")
 	assert.Contains(out, "Right: Ben")
-	assert.Contains(out, "Match: Check carefully. Same email address")
+	assert.Contains(out, "Match: check_carefully. Same email address")
 	assert.Contains(out, "Caution: A shared inbox")
 	assert.Equal("/api/v1/identity/match-candidates/17", (<-requests).path)
 

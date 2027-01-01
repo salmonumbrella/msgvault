@@ -183,22 +183,13 @@ func identityMatchDecisionView(response any, candidate *generated.IdentityMatchC
 	}}
 }
 
-// matchLevel spells a tier as the Web UI does, such as "Check carefully".
-func matchLevel(tier generated.PersonDuplicateReviewTier) string {
-	level := strings.ReplaceAll(string(tier), "_", " ")
-	if level == "" {
-		return ""
-	}
-	return strings.ToUpper(level[:1]) + level[1:]
-}
-
 func writeIdentityMatchesTable(w io.Writer, response *generated.IdentityMatchCandidatesResponse) error {
 	tw := newTableWriter(w)
 	_, _ = fmt.Fprintln(tw, "ID\tSTATE\tENDPOINTS\tBASIS\tMATCH\tREASON\tEVIDENCE\tREVIEW TOKEN\tBLOCKER")
 	for _, candidate := range response.Candidates {
 		var tier, reason string
 		if v := candidate.Review; v != nil {
-			tier, reason = matchLevel(v.Tier), v.Reason
+			tier, reason = string(v.Tier), v.Reason
 		}
 		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s:%d → %s:%d\t%s\t%s\t%s\t%d\t%s\t%s\n",
 			candidate.ID, candidate.State, candidate.LeftKind, candidate.LeftID,
@@ -213,9 +204,11 @@ func writeIdentityMatchesTable(w io.Writer, response *generated.IdentityMatchCan
 }
 
 func writeIdentityMatchDetail(w io.Writer, c *generated.IdentityMatchCandidate) error {
-	var out strings.Builder
-	_, _ = fmt.Fprintf(&out, "Match %d: %s:%d → %s:%d\nState: %s\nBasis: %s\nEvidence: %d\nReview token: %s\n",
-		c.ID, c.LeftKind, c.LeftID, c.RightKind, c.RightID, c.State, c.Basis, len(c.Evidence), textutil.SanitizeTerminal(stringOrEmpty(c.ReviewToken)))
+	if _, err := fmt.Fprintf(w, "Match %d: %s:%d → %s:%d\nState: %s\nBasis: %s\nEvidence: %d\nReview token: %s\n",
+		c.ID, c.LeftKind, c.LeftID, c.RightKind, c.RightID, c.State, c.Basis,
+		len(c.Evidence), textutil.SanitizeTerminal(stringOrEmpty(c.ReviewToken))); err != nil {
+		return fmt.Errorf("write identity match detail: %w", err)
+	}
 	if v := c.Review; v != nil {
 		side := func(p generated.PersonDuplicateSide) string {
 			if p.Detail != "" {
@@ -223,23 +216,35 @@ func writeIdentityMatchDetail(w io.Writer, c *generated.IdentityMatchCandidate) 
 			}
 			return textutil.SanitizeTerminal(p.Name)
 		}
-		_, _ = fmt.Fprintf(&out, "Left: %s\nRight: %s\nMatch: %s. %s\n", side(v.Left), side(v.Right), textutil.SanitizeTerminal(matchLevel(v.Tier)), textutil.SanitizeTerminal(v.Reason))
-		for _, warning := range v.Cautions {
-			_, _ = fmt.Fprintln(&out, "Caution:", textutil.SanitizeTerminal(warning))
+		if _, err := fmt.Fprintf(w, "Left: %s\nRight: %s\nMatch: %s. %s\n", side(v.Left), side(v.Right), v.Tier, textutil.SanitizeTerminal(v.Reason)); err != nil {
+			return fmt.Errorf("write identity match review: %w", err)
+		}
+		for _, caution := range v.Cautions {
+			if _, err := fmt.Fprintln(w, "Caution:", textutil.SanitizeTerminal(caution)); err != nil {
+				return fmt.Errorf("write identity match caution: %w", err)
+			}
 		}
 	}
 	for _, evidence := range c.Evidence {
-		_, _ = fmt.Fprintf(&out, "  - %s (%s; %d archive source(s))", textutil.SanitizeTerminal(evidence.EvidenceKind), evidence.Source, len(evidence.SourceSupport))
-		if detail := stringOrEmpty(evidence.Detail); detail != "" {
-			out.WriteString(": " + textutil.SanitizeTerminal(detail))
+		if _, err := fmt.Fprintf(w, "  - %s (%s; %d archive source(s))",
+			textutil.SanitizeTerminal(evidence.EvidenceKind), evidence.Source,
+			len(evidence.SourceSupport)); err != nil {
+			return fmt.Errorf("write identity match evidence: %w", err)
 		}
-		out.WriteByte('\n')
+		if evidence.Detail != nil && *evidence.Detail != "" {
+			if _, err := fmt.Fprintf(w, ": %s", textutil.SanitizeTerminal(*evidence.Detail)); err != nil {
+				return fmt.Errorf("write identity match evidence detail: %w", err)
+			}
+		}
+		if _, err := fmt.Fprintln(w); err != nil {
+			return fmt.Errorf("finish identity match evidence: %w", err)
+		}
 	}
-	if blocker := stringOrEmpty(c.Blocker); blocker != "" {
-		out.WriteString("Blocker: " + textutil.SanitizeTerminal(blocker) + "\n")
-	}
-	if _, err := io.WriteString(w, out.String()); err != nil {
-		return fmt.Errorf("write identity match detail: %w", err)
+	if c.Blocker != nil && *c.Blocker != "" {
+		_, err := fmt.Fprintf(w, "Blocker: %s\n", textutil.SanitizeTerminal(*c.Blocker))
+		if err != nil {
+			return fmt.Errorf("write identity match blocker: %w", err)
+		}
 	}
 	return nil
 }
