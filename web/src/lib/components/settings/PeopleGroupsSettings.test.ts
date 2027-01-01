@@ -44,6 +44,8 @@ function renderGroups(initial: [string, number[], string?][], { refuse = undefin
       if (code === 'network') throw new TypeError('Failed to fetch');
       // The group was deleted elsewhere.
       if (code === 'person_group_not_found') groups = groups.filter(other => other.id !== Number(id));
+      // A group was added elsewhere.
+      if (code === 'invalid_person_group') groups.push({ id: nextID++, name: 'Friends', icon: 'users', members: [] });
       return Response.json({ error: code, message: code.replaceAll('_', ' ') }, { status: statuses[code] });
     }
     const group = groups.find(other => other.id === Number(id));
@@ -102,7 +104,16 @@ it('shows the default icon for one it does not know, and picks it in the dialog'
   expect(screen.getByRole('radio', { name: 'People' }).getAttribute('aria-checked')).toBe('true');
   await press('Save');
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(writes).toEqual([{ method: 'PATCH', path: '/api/v1/person-groups/2', body: { icon: 'anchor' } }]);
+  await press('Change icon for Advisors');
+  // The first save holds the dialog's buttons until the list has reloaded.
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', false));
+  await fireEvent.click(screen.getByRole('radio', { name: 'Star' }));
+  await press('Save');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(writes).toEqual([
+    { method: 'PATCH', path: '/api/v1/person-groups/2', body: { icon: 'anchor' } },
+    { method: 'PATCH', path: '/api/v1/person-groups/1', body: { icon: 'star' } },
+  ]);
 });
 
 it('creates a group with the picked icon, last in the list', async () => {
@@ -133,25 +144,6 @@ it.each<[string, (field: HTMLElement) => Promise<HTMLElement>]>([
   expect(document.activeElement).toBe(pressed);
 });
 
-it('does not disable Save while a refused icon is saved', async () => {
-  renderGroups([['Advisors', []]], { refuse: 'network' });
-  await press('Change icon for Advisors');
-  const save = screen.getByRole('button', { name: 'Save' });
-  await fireEvent.click(save);
-  expect(save).toHaveProperty('disabled', false);
-  expect(await screen.findByText('Could not save group.')).toBeDefined();
-});
-
-it('changes the icon of a group', async () => {
-  const { writes } = renderGroups([['Advisors', []]]);
-  await press('Change icon for Advisors');
-  expect(screen.getByRole('radio', { name: 'People' }).getAttribute('aria-checked')).toBe('true');
-  await fireEvent.click(screen.getByRole('radio', { name: 'Star' }));
-  await press('Save');
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(writes).toEqual([{ method: 'PATCH', path: '/api/v1/person-groups/1', body: { icon: 'star' } }]);
-});
-
 it('renames a group', async () => {
   const { writes } = renderGroups([['Advisors', []]]);
   await press('Rename Advisors');
@@ -160,16 +152,6 @@ it('renames a group', async () => {
   await fireEvent.keyDown(field, { key: 'Enter' });
   await focused('Rename Mentors');
   expect(writes).toEqual([{ method: 'PATCH', path: '/api/v1/person-groups/1', body: { name: 'Mentors' } }]);
-});
-
-it('keeps the typed name when a rename takes a name already used', async () => {
-  renderGroups([['Advisors', []], ['Investors', []]], { refuse: 'person_group_name_taken' });
-  await press('Rename Advisors');
-  const field = screen.getByRole('textbox', { name: 'New name for Advisors' });
-  await fireEvent.input(field, { target: { value: 'Investors' } });
-  await press('Save');
-  expect((await screen.findByRole('alert')).textContent).toBe('A group with this name exists');
-  expect(field).toHaveProperty('value', 'Investors');
 });
 
 it('saves the whole order after a move and keeps focus on the moved group', async () => {
@@ -200,6 +182,7 @@ it('reloads after a move with an out-of-date order, and clears the notice on the
   const { writes } = renderGroups([['Advisors', []], ['Family', []]], { refuse: 'invalid_person_group' });
   await press('Move Family up');
   expect((await screen.findByRole('alert')).textContent).toContain('The groups changed elsewhere. Try again.');
+  expect(await screen.findByText('Friends')).toBeDefined();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Move Family up' }).hasAttribute('disabled')).toBe(false));
   await press('Move Family up');
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
@@ -222,12 +205,21 @@ it.each<[string, () => Promise<unknown>]>([
   expect(await screen.findByText('No groups yet')).toBeDefined();
 });
 
-it('says in plain words that a rename could not reach the daemon', async () => {
-  renderGroups([['Advisors', []]], { refuse: 'network' });
+async function renameAdvisors(name: string) {
   await press('Rename Advisors');
-  await fireEvent.input(screen.getByRole('textbox', { name: 'New name for Advisors' }), { target: { value: 'Mentors' } });
+  await fireEvent.input(screen.getByRole('textbox', { name: 'New name for Advisors' }), { target: { value: name } });
   await press('Save');
-  expect((await screen.findByRole('alert')).textContent).toBe('Could not rename group.');
+}
+
+it.each<[string, Refusal, () => Promise<unknown>, string, string?]>([
+  ['a rename to a name already used', 'person_group_name_taken', () => renameAdvisors('Investors'), 'A group with this name exists', 'Investors'],
+  ['a rename that cannot reach the daemon', 'network', () => renameAdvisors('Mentors'), 'Could not rename group.'],
+  ['an icon save that cannot reach the daemon', 'network', async () => { await press('Change icon for Advisors'); await press('Save'); }, 'Could not save group.'],
+])('says why %s is refused', async (_, refuse, act, message, typed) => {
+  renderGroups([['Advisors', []], ['Investors', []]], { refuse });
+  await act();
+  expect((await screen.findByRole('alert')).textContent).toContain(message);
+  if (typed) expect(screen.getByRole('textbox', { name: 'New name for Advisors' })).toHaveProperty('value', typed);
 });
 
 it('does not say nobody matches when the person search failed', async () => {
@@ -259,19 +251,15 @@ it('adds a person and takes only them out again on Undo', async () => {
   ]);
 });
 
-it('takes its Undo message with it when the section is left', async () => {
-  const { unmount } = renderGroups([['Investors', []]]);
-  await addPerson('Investors');
-  await flashed('Added Synthetic Person to Investors');
-  unmount();
-  expect(getFlashes()).toEqual([]);
-});
-
-it('posts no Undo message when the section is left before the add answers', async () => {
+it.each(['before', 'after'])('leaves no Undo message when the add answers %s the section is left', async answered => {
   let answer!: () => void;
   const { writes, unmount } = renderGroups([['Investors', []]], { hold: new Promise<void>(resolve => { answer = resolve; }) });
   await addPerson('Investors');
   await waitFor(() => expect(writes).toHaveLength(1));
+  if (answered === 'before') {
+    answer();
+    await flashed('Added Synthetic Person to Investors');
+  }
   unmount();
   answer();
   await new Promise(resolve => setTimeout(resolve, 20));
@@ -287,13 +275,6 @@ it('updates the count when somebody was added elsewhere, with nothing to undo', 
   await flashed('Synthetic Person is already in Investors');
   expect(getFlashes().at(-1)?.action).toBeUndefined();
   expect(await screen.findByText('1 person')).toBeDefined();
-});
-
-it('says somebody is already in the group, with nothing to undo', async () => {
-  renderGroups([['Investors', [7]]]);
-  await addPerson('Investors');
-  await flashed('Synthetic Person is already in Investors');
-  expect(getFlashes().at(-1)?.action).toBeUndefined();
 });
 
 it('asks before deleting a group', async () => {

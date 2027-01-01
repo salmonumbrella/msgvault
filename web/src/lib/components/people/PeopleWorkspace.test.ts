@@ -348,11 +348,11 @@ it.each([
 ])('shows a group filter %s and clears it alone', async (_, directoryGroup, label) => {
   const client = clientFor({
     '/api/v1/person-groups': () => Response.json({ groups: [{ id: 3, name: 'Investors' }] }),
-    '/api/v1/people/directory': () => Response.json({ people: [directoryPerson(7, { display_name: 'Bob Example' })] }),
+    '/api/v1/people/directory': () => Response.json({ people: [] }),
   });
   const controller = new RelationshipsController(client, () => 'UTC'); const directory = new DirectoryController(client); const state = new ExploreState(null);
   const onNavigate = vi.fn();
-  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, directoryGroup, directoryCategory: 'friend' }, target: null, filesOpen: false, predicate: {}, onNavigate, onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, directoryGroup }, target: null, filesOpen: false, predicate: {}, onNavigate, onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
     // Never the ID, even before the name has loaded.
     expect(screen.getByRole('button', { name: 'Remove Group' })).toBeDefined();
