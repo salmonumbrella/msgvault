@@ -142,22 +142,10 @@ func cardDAVParticipantAddresses(body []byte) (map[cardDAVParticipantAddress]str
 	addresses := map[cardDAVParticipantAddress]struct{}{}
 	incomplete := cardDAVUncertainKinds{}
 	for _, occurrence := range envelope.PropertyTree {
-		property := occurrence.Property
-		var kind ContactAddressKind
-		switch strings.ToUpper(property.Name) {
-		case "EMAIL":
-			kind = ContactAddressEmail
-		case "TEL":
-			kind = ContactAddressPhone
-		default:
+		kind, value, uri, err := CardDAVContactValue(envelope.RenderMetadata.StoredVersion, occurrence.Property)
+		if kind == "" {
 			continue
 		}
-		property.RawValue, err = vcard.DecodeLegacyRawValue(property)
-		if err != nil {
-			incomplete[kind] = true
-			continue
-		}
-		value, uri, err := vcard.ContactPointValue(envelope.RenderMetadata.StoredVersion, property)
 		if err != nil {
 			incomplete[kind] = true
 			continue

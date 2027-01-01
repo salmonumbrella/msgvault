@@ -457,8 +457,7 @@ func TestSyncRebasesUntouchedRemoteProjectionAndPreservesUserOwnedPersonOnTombst
 	bob, err := st.GetPersonContext(t.Context(), *bobMapping.PersonID)
 	require.NoError(err)
 	require.NotNil(bob.DisplayName)
-	assert.Equal("Bob Initial", *bob.DisplayName,
-		"user-owned state must keep the local projection while the remote ledger advances")
+	assert.Equal("Bob Remote", *bob.DisplayName)
 	bobEnvelope, err := st.GetVCardResourceEnvelopeContext(t.Context(), "carddav:1", bobHref)
 	require.NoError(err)
 	assert.Contains(string(bobEnvelope.StoredBody), "FN:Bob Remote")
@@ -473,7 +472,7 @@ func TestSyncRebasesUntouchedRemoteProjectionAndPreservesUserOwnedPersonOnTombst
 	bob, err = st.GetPersonContext(t.Context(), *bobMapping.PersonID)
 	require.NoError(err)
 	require.NotNil(bob.DisplayName)
-	assert.Equal("Bob Initial", *bob.DisplayName)
+	assert.Equal("Bob Remote", *bob.DisplayName)
 	var links int
 	err = st.DB().QueryRow(st.Rebind(`SELECT COUNT(*) FROM daily_note_entry_persons
 		WHERE entry_id = ? AND person_id = ?`), noteID, *bobMapping.PersonID).Scan(&links)

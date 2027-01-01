@@ -349,15 +349,15 @@ func (s *Service) prepareMappingConflict(
 		localHash = snapshot.Fingerprint
 	}
 	localChanged := localTombstone || localHash != mapping.LocalHash
-	unsafe := false
-	if !unresolved && !localChanged && remoteChanged && !remoteTombstone {
+	needsConflict := localChanged && remoteChanged
+	if !unresolved && remoteChanged && !remoteTombstone && !localTombstone {
 		var err error
-		unsafe, err = s.store.CardDAVRemoteUpdateNeedsConflictContext(ctx, book.ID, mapping.Href, *remote)
+		needsConflict, err = s.store.CardDAVRemoteUpdateNeedsConflictContext(ctx, book.ID, mapping.Href, *remote)
 		if err != nil {
 			return carddavrecord.ConflictCapture{}, false, err
 		}
 	}
-	if !unresolved && !unsafe && (!localChanged || !remoteChanged) {
+	if !unresolved && !needsConflict {
 		return carddavrecord.ConflictCapture{}, false, nil
 	}
 	if !unresolved && localTombstone && remoteTombstone {

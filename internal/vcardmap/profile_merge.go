@@ -123,7 +123,7 @@ func mergeProjectedProperties(
 		return vcard.ResourceEnvelope{}, err
 	}
 	stale := staleMappedOccurrences(envelope, bindings, retainedOwners)
-	bindings = dropRedundantAppends(envelope.PropertyTree, bindings, stale)
+	bindings = dropRedundantAppends(envelope, bindings, stale)
 	edits, err := projectedEdits(envelope, bindings)
 	if err != nil {
 		return vcard.ResourceEnvelope{}, err
@@ -275,11 +275,11 @@ func staleMappedOccurrences(
 	return stale
 }
 
-// dropRedundantAppends leaves an existing FN or matching chat profile
+// dropRedundantAppends leaves an existing FN, address or chat profile
 // unowned when it can stand in for a derived property. Stale occurrences
 // cannot stand in because the merge will delete them.
 func dropRedundantAppends(
-	tree []vcard.PropertyOccurrence, bindings []projectedBinding,
+	envelope vcard.ResourceEnvelope, bindings []projectedBinding,
 	stale []vcard.PropertyIdentity,
 ) []projectedBinding {
 	taken := claimedKeys(bindings)
@@ -288,7 +288,7 @@ func dropRedundantAppends(
 	}
 	kept := make([]projectedBinding, 0, len(bindings))
 	for _, binding := range bindings {
-		if binding.appended() && redundantAppend(binding, tree, taken) {
+		if binding.appended() && redundantAppend(binding, envelope, taken) {
 			continue
 		}
 		kept = append(kept, binding)
@@ -296,16 +296,35 @@ func dropRedundantAppends(
 	return kept
 }
 
-func redundantAppend(binding projectedBinding, tree []vcard.PropertyOccurrence, taken map[string]struct{}) bool {
+func redundantAppend(binding projectedBinding, envelope vcard.ResourceEnvelope, taken map[string]struct{}) bool {
 	if binding.property.FullNameFallback {
-		return hasUnclaimedFullName(tree, taken)
+		return hasUnclaimedFullName(envelope.PropertyTree, taken)
+	}
+	if binding.property.UserAddress != "" {
+		return hasUnclaimedAddress(binding.property, envelope.Residue, taken)
 	}
 	if binding.property.Owner.Table != ownerChatHandle.table {
 		return false
 	}
-	return slices.ContainsFunc(tree, func(occurrence vcard.PropertyOccurrence) bool {
+	return slices.ContainsFunc(envelope.PropertyTree, func(occurrence vcard.PropertyOccurrence) bool {
 		_, used := taken[occurrence.Identity.Key()]
 		return !used && vcard.SameChatProfile(binding.property.Property, occurrence.Property)
+	})
+}
+
+// A hand-added address may already be present as unmapped card residue.
+// Preserve that occurrence and its parameters without claiming it.
+func hasUnclaimedAddress(point projectedProperty, tree []vcard.PropertyOccurrence, taken map[string]struct{}) bool {
+	return slices.ContainsFunc(tree, func(o vcard.PropertyOccurrence) bool {
+		if _, used := taken[o.Identity.Key()]; used || !strings.EqualFold(point.Property.Name, o.Property.Name) {
+			return false
+		}
+		kind, value, uri, err := store.CardDAVContactValue(vcard.Version40, o.Property)
+		if err != nil || kind == store.ContactAddressPhone && !slices.Equal(vcard.TelephoneParameters(uri), vcard.TelephoneParameters(point.Property.RawValue)) {
+			return false
+		}
+		normalized, err := store.NormalizeServiceValue(nil, kind, value)
+		return err == nil && normalized == point.UserAddress
 	})
 }
 

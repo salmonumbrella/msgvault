@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2027-01-01"
 title: CardDAV Contacts
 description: Bring address-book contacts into msgvault, publish profiles, and resolve competing edits.
 ---
@@ -436,17 +436,33 @@ When a card has no formatted name (`FN`), msgvault uses its structured name
 "Ann Diaz", and `ORG:Acme;Sales` becomes "Acme".
 
 Contacts that earlier msgvault versions synced without a name stay unnamed
-until their card changes on the server. If you've edited the profile, or the
-card was matched to an existing person, name that person yourself.
+until their card changes on the server. If the card was matched to an existing
+person, name that person yourself.
 
 A new card is attached to an existing person when one of its addresses
 belongs to one of that person's participants, under the same matching rules,
 instead of becoming a second profile. People already attached to a different
 card are not considered. If that person has no name, a card from a subscribed
 book also gives them its name, emails, and phone numbers, tracked to the card.
-Renaming the person locally takes the name back from the card. If the address
-belongs to several people, the card stays unbound and each person becomes a
-conflict in
+Renaming the person locally takes the display name back from the card.
+
+For cards you haven't published, phone numbers and email addresses keep
+updating after you rename, track, or tag someone, or split a merged profile.
+Sync keeps details you add by hand. If you remove a hand-added number or
+email address that the card also contains, sync can import it again. Remove
+the imported copy to keep it off your profile.
+
+If you remove or replace an imported detail and the address book changes
+that same detail, you may need to [review it](#resolve-competing-edits).
+If both sides remove the same email address, sync can still update the phone
+number.
+
+The first sync after upgrading checks subscribed books for changes earlier
+versions missed. It leaves published cards and unresolved conflicts alone
+during that check.
+
+If the address belongs to several people, the card stays unbound and each
+person becomes a conflict in
 [identity match review](people.md#review-identity-matches) (list them with
 `msgvault identity matches list --state conflict`); accepting one names that
 person the same way. Acceptance is refused as stale if that person no longer
