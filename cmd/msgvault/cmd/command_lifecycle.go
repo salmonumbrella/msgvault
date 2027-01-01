@@ -140,7 +140,12 @@ func newCommandLogger(lc fx.Lifecycle, cmd *cobra.Command, options invocationOpt
 		}
 	}
 
+	var consolePath string
+	if cmd.Name() == "serve" && os.Getenv(serveBackgroundChildEnv) == "1" {
+		consolePath = serveLogPath(cfg.Data.DataDir)
+	}
 	result, err := logging.BuildHandler(logging.Options{
+		ConsolePath:   consolePath,
 		LogsDir:       logsDir,
 		FilePath:      options.logFile,
 		FileDisabled:  fileDisabled,

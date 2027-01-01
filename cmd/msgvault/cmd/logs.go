@@ -120,7 +120,7 @@ Examples:
 	logsCmd.Flags().StringVar(&logsGrep, "grep", "",
 		"substring filter applied to the raw JSON record")
 	logsCmd.Flags().BoolVar(&logsAll, "all", false,
-		"read every log file in the logs directory, not just today's")
+		"read every log file, not just today's, including the background daemon's old logs")
 	logsCmd.Flags().BoolVar(&logsPath, "path", false,
 		"print the log directory path and exit")
 	return logsCmd

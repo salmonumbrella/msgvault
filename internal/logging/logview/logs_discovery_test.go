@@ -93,6 +93,26 @@ func TestFindLogFilesOrdersServeLogByLastWrite(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, files, "serve.log last written %s", tc.written)
 		}
+
+		for _, suffix := range []string{"", ".1", ".3", ".5"} {
+			path := serveLog + suffix
+			writeFile(t, path, "banner\n")
+			day := now
+			if suffix == ".5" {
+				day = now.AddDate(0, 0, -1)
+			}
+			require.NoError(t, os.Chtimes(path, day, day))
+		}
+		require.NoError(t, os.Mkdir(serveLog+".2", 0o700))
+		files, err := Files(dir, serveLog, true)
+		require.NoError(t, err)
+		assert.Equal(t, []string{yesterday, serveLog + ".5", today + ".1", today, serveLog + ".3", serveLog + ".1", serveLog}, files)
+		files, err = Files(filepath.Dir(serveLog), serveLog, true)
+		require.NoError(t, err)
+		assert.Equal(t, []string{serveLog + ".5", serveLog + ".3", serveLog + ".1", serveLog}, files)
+		files, err = Files(dir, serveLog, false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{today, serveLog}, files)
 	})
 }
 

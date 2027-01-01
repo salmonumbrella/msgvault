@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/msgvault/internal/store/carddavrepo"
 	"go.kenn.io/msgvault/internal/store/operationlog"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.uber.org/fx/fxtest"
 )
 
 func TestNativeOperationRecoveryRunsBeforeDaemonServices(t *testing.T) {
@@ -1254,12 +1255,18 @@ func TestRunServeStartReportsThisAttemptsStartupError(t *testing.T) {
 			dataDir := t.TempDir()
 			logPath := filepath.Join(dataDir, "serve.log")
 			require.NoError(t, os.WriteFile(logPath, []byte("Error: an earlier attempt\n"), 0o600))
+			if tc.mode == "startup-error" {
+				require.NoError(t, os.Truncate(logPath, 50<<20))
+			}
 			cmd, _, _ := lifecycleTestCommand(t)
 
 			err := runServeStart(cmd, lifecycleTestConfig(dataDir))
 
 			require.EqualError(t, err, "server exited before becoming ready: exit status 7\n"+
 				tc.want+"Logs: "+logPath)
+			if tc.mode == "startup-error" {
+				assert.FileExists(t, logPath+".1")
+			}
 		})
 	}
 }
@@ -2363,6 +2370,24 @@ func TestDaemonLifetimeMetadata(t *testing.T) {
 			assert.Equal(tc.wantTimeout, owner.record.Metadata[runtimeIdleTimeout])
 		})
 	}
+}
+
+func TestBackgroundServeLoggerRotatesServeLog(t *testing.T) {
+	t.Setenv(serveBackgroundChildEnv, "1")
+	c := lifecycleTestConfig(t.TempDir())
+	path := serveLogPath(c.Data.DataDir)
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	require.NoError(t, os.Truncate(path, 50<<20))
+	lc := fxtest.NewLifecycle(t)
+	_, logger, err := newCommandLogger(lc, &cobra.Command{Use: "serve"}, invocationOptions{noLogFile: true}, c)
+	require.NoError(t, err)
+	lc.RequireStart()
+	t.Cleanup(func() { lc.RequireStop() })
+
+	// Error level, so console quieting cannot drop the record.
+	logger.Error("full log")
+
+	assert.FileExists(t, path+".1")
 }
 
 func lifecycleTestCommand(t *testing.T) (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
