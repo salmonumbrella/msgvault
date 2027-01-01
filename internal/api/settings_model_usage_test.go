@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,8 +10,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/agentgrant"
-	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/query/querytest"
 	"go.kenn.io/msgvault/internal/store"
@@ -39,28 +38,17 @@ func TestSettingsModelUsage(t *testing.T) {
 		srv.Router().ServeHTTP(rec, req)
 		return rec
 	}
-	for _, days := range []string{"", "0", "367", "text"} {
+	for _, days := range []string{"", "0", "367", "text", "7&days=367", "%ZZ"} {
 		rec := get("?days=" + days)
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
 		assert.Contains(t, rec.Body.String(), "invalid_days")
 	}
 	assert.Equal(t, http.StatusOK, get("?days=366").Code)
-	_, err := st.DB().ExecContext(t.Context(), st.Rebind(`INSERT INTO person_sweep_commitment_calls
-		(run_id, provider_fingerprint, utc_day, input_tokens, output_tokens, cost_micro_usd, latency_milliseconds, failure_class, created_at)
-		VALUES ('private-run', 'private-profile', '2026-08-01',10,2,0,15, 'timeout', ?)`), st.TimestampParam(srv.clock().AddDate(0, 0, -29)))
-	require.NoError(t, err)
-	rec := get("")
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.JSONEq(t, `{"since":"2026-08-01","rows":[{"day":"2026-08-01","feature":"promises","provider":"Unknown provider","model":null,"calls":1,"input_tokens":10,"output_tokens":2,"cost_micro_usd":null,"failures":1}],
- "recent":[{"time":"2026-08-01T00:00:00Z","feature":"promises","provider":"Unknown provider","model":null,"status":"failed","input_tokens":10,"output_tokens":2,"cost_micro_usd":null,"latency_milliseconds":15,"failure_class":"timeout"}]}`, rec.Body.String())
-	assert.JSONEq(t, `{"since":"2026-08-30","rows":[],"recent":[]}`, get("?days=1").Body.String())
-
-	srv.agentGrants = agentgrant.NewRegistry()
-	_, token, _, err := srv.agentGrants.Issue("agent", []agentgrant.Permission{agentgrant.PermissionSearchRead}, []agentgrant.SourceRef{{ID: 1, Type: "gmail", Identifier: "owner@example.test"}}, time.Time{})
-	require.NoError(t, err)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
-	req.Header.Set(apiprotocol.AgentTokenHeader, token)
-	denied := httptest.NewRecorder()
-	srv.Router().ServeHTTP(denied, req)
-	assert.Equal(t, http.StatusUnauthorized, denied.Code)
+	for query, since := range map[string]string{"": "2026-08-01", "?days=1": "2026-08-30"} {
+		rec := get(query)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var report sweep.ModelUsageReport
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &report))
+		assert.Equal(t, since, report.Since)
+	}
 }

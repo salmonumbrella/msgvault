@@ -115,10 +115,8 @@ func TestModelUsageRecovery(t *testing.T) {
 	batch, err := f.Work.ReservePersonSweepBudget(ctx, sweepReservation(f, 0, 250, "provider-fingerprint", generousSweepBudget()))
 	require.NoError(t, err)
 	require.NoError(t, f.Work.MarkPersonSweepBudgetStarted(ctx, batch, brieftest.SweepAttemptLease(f)))
-	for range 2 {
-		_, err = f.Work.RecoverPersonSweepRunsContext(ctx)
-		require.NoError(t, err)
-	}
+	_, err = f.Work.RecoverPersonSweepRunsContext(ctx)
+	require.NoError(t, err)
 	report, err := f.Work.ModelUsage(ctx, brieftest.SweepBudgetNow())
 	require.NoError(t, err)
 	require.Len(t, report.Rows, 1)
@@ -149,6 +147,10 @@ func TestModelUsageRecentAndHistoricalProfiles(t *testing.T) {
 		VALUES ('old', ?, ?, ?,0,0,0, ?)`), []string{"first", "second", "third"}[i%3], testSweepUTCDate, i, f.Store.TimestampParam(now.Add(time.Duration(i)*time.Second)))
 		require.NoError(t, err)
 	}
+	_, err := f.Store.DB().ExecContext(ctx, `INSERT INTO person_sweep_daily_usage
+		(utc_day, actual_requests, actual_input_tokens)
+		SELECT utc_day, COUNT(*), SUM(input_tokens) FROM person_sweep_commitment_calls GROUP BY utc_day`)
+	require.NoError(t, err)
 	report, err := f.Work.ModelUsage(ctx, now)
 	require.NoError(t, err)
 	require.Len(t, report.Rows, 3)

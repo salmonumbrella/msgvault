@@ -600,25 +600,28 @@ func TestListLeavesOutPromisesFromHiddenMessages(t *testing.T) {
 
 func TestCommitmentUsageDispatch(t *testing.T) {
 	s := newPromiseSweep(t)
+	s.worker.Config.Budgets.InputCostMicroUSDPerMillionTokens = 1_000_000
+	s.worker.Config.Budgets.OutputCostMicroUSDPerMillionTokens = 1_000_000
 	s.track(alex)
 	s.email(alex, []string{me}, "I'll call tomorrow.", ago(day))
-	run := func() sweep.ModelUsageReport {
+	run := func() (sweep.ModelUsageReport, int64) {
 		t.Helper()
-		_, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
+		result, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
 		require.Error(t, err)
 		report, err := sweep.New(s.f.Store).ModelUsage(t.Context(), now)
 		require.NoError(t, err)
-		return report
+		return report, result.Usage.EstimatedCostMicroUSD
 	}
 	s.model.beforeSend = context.DeadlineExceeded
-	empty := run()
+	empty, _ := run()
 	assert.Empty(t, empty.Rows)
 	assert.Empty(t, empty.Recent)
 	s.model.beforeSend = nil
 	s.model.afterSend = context.DeadlineExceeded
-	got := run()
+	got, charged := run()
 	require.Len(t, got.Recent, 1)
 	assert.Equal(t, "failed", got.Recent[0].Status)
 	assert.Equal(t, "timeout", got.Recent[0].FailureClass)
-	assert.Nil(t, got.Recent[0].CostMicroUSD)
+	require.Positive(t, charged)
+	assert.Equal(t, &charged, got.Recent[0].CostMicroUSD)
 }

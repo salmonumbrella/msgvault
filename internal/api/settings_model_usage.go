@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -23,16 +25,13 @@ type modelUsageReader interface {
 }
 
 func (s *Server) handleSettingsModelUsage(w http.ResponseWriter, r *http.Request) {
-	days, ok, err := apiwire.QueryInt(r, "days")
-	if err != nil {
-		apiwire.RejectBadParam(w, err)
-		return
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	days := 30
+	if err == nil && query.Has("days") {
+		days, err = strconv.Atoi(query.Get("days"))
 	}
-	if !ok && !r.URL.Query().Has("days") {
-		days = 30
-	}
-	if days < 1 || days > 366 {
-		apiwire.RejectBadParam(w, apiwire.NewParamError("days", "days must be between 1 and 366"))
+	if err != nil || len(query["days"]) > 1 || days < 1 || days > 366 {
+		apiwire.RejectBadParam(w, apiwire.NewParamError("days", "days must be supplied once as an integer between 1 and 366"))
 		return
 	}
 	reader, ok := s.store.(modelUsageReader)
