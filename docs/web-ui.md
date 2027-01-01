@@ -128,8 +128,7 @@ The home-screen app opens on **People**. On devices that support app shortcuts,
 press and hold the icon to choose **People** or **Messages**.
 
 The app can keep a separate sign-in from your browser. If prompted, enter the
-API key again inside the app. The session ends when you log out, the session
-expires, the daemon restarts, or the API key changes.
+API key again inside the app. See [when sessions end](#start-and-discover-the-url).
 
 ## Messages and search
 

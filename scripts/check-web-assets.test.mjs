@@ -199,6 +199,8 @@ test('rejects missing or external web manifest icons', (t) => {
   appendReleaseFile(paths, 'index.html', '<link rel="manifest" href="/demo.webmanifest">');
   writeReleaseFile(paths, 'demo.webmanifest', JSON.stringify({ icons: [{ src: '/missing.png' }] }));
   assert.throws(() => validateWebAssets(paths), /release asset is missing: missing\.png/);
+  writeReleaseFile(paths, 'demo.webmanifest', JSON.stringify({ icons: [{ src: '/icons/App-192.png' }] }));
+  assert.throws(() => validateWebAssets(paths), /release asset is missing: icons\/App-192\.png/);
   writeReleaseFile(paths, 'demo.webmanifest', JSON.stringify({
     shortcuts: [{ icons: [{ src: 'https://example.com/icon.png' }] }]
   }));

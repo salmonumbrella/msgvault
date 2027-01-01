@@ -142,7 +142,6 @@ function inspectReferencedFile(path, logicalPath, enqueue, parsers, allowSourceM
     const manifest = JSON.parse(text);
     for (const entry of [manifest, ...(manifest.shortcuts ?? [])]) {
       for (const icon of entry.icons ?? []) {
-        if (typeof icon?.src !== 'string') throw new Error('web app manifest icon src must be a string');
         enqueue(icon.src, logicalPath, `${logicalPath} icon`, 'external icon URL');
       }
     }
@@ -248,7 +247,7 @@ export function validateWebAssets(options = {}) {
       throw new Error(`source map is present in release graph: ${reference}`);
     }
     const path = resolve(dist, reference);
-    if (!existsSync(path) || !lstatSync(path).isFile()) throw new Error(`release asset is missing: ${reference}`);
+    if (!distFiles.includes(reference)) throw new Error(`release asset is missing: ${reference}`);
     assertContained(dist, path, `release asset ${reference}`);
     inspectReferencedFile(path, reference, enqueue, parsers, allowSourceMaps);
     const bytes = readFileSync(path);

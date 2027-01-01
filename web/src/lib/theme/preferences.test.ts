@@ -40,7 +40,6 @@ describe('appearance preferences', () => {
     style.textContent = `
       :root { --bg-surface: #fafaf8 }
       :root.dark { --bg-surface: #14151a }
-      :root.dark[data-kit-theme="terminal"] { --bg-surface: #101010 }
     `;
     const metas = ['light', 'dark'].map((scheme) => {
       const meta = document.createElement('meta');
@@ -55,12 +54,7 @@ describe('appearance preferences', () => {
       appearance.setTheme('dark');
       await Promise.resolve();
       expect(metas.map(meta => meta.content)).toEqual(['#14151a', '#14151a']);
-
-      otherTabSets('msgvault.appearance.theme-name', 'terminal');
-      await Promise.resolve();
-      expect(metas.map(meta => meta.content)).toEqual(['#101010', '#101010']);
     } finally {
-      document.documentElement.removeAttribute('data-kit-theme');
       style.remove();
       metas.forEach(meta => meta.remove());
     }

@@ -105,7 +105,7 @@ export function startAppearance(): () => void {
   }
   updateThemeColor();
   const observer = new MutationObserver(updateThemeColor);
-  observer.observe(root, { attributeFilter: ['class', 'data-kit-theme'] });
+  observer.observe(root, { attributeFilter: ['class'] });
   return () => {
     observer.disconnect();
     cleanupTheme();
