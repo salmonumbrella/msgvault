@@ -750,7 +750,9 @@ func (s *Handler) handlePersonResearch(w http.ResponseWriter, r *http.Request) {
 	research, ok := facts.(interface {
 		ListPersonResearchContext(ctx context.Context, personID, beforeID int64, limit int) ([]enrichment.PersonResearchAttempt, error)
 	})
-	if !ok {
+	if native, isNative := facts.(*store.Store); isNative {
+		research = enrichment.New(native)
+	} else if !ok {
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "research_unavailable", "Person research is unavailable")
 		return
 	}
