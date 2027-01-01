@@ -592,6 +592,8 @@ The People badge counts waiting pairs
 and displays **500+** once it reaches 500. Both **Merge** and **Keep separate**
 offer **Undo** for up to 8 seconds before saving your decision. For two saved
 profiles, choose the **Person to keep** and read **After the merge** first.
+If a sender pair remains in **To review** after the profiles merge, review it
+and choose **Merge** again to link the senders.
 Closing the tab while **Undo** is visible can interrupt the merge.
 Completed merges appear in the kept person's **History**. **History** in this view lists
 other decisions. See

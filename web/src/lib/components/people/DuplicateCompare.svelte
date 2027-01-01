@@ -160,6 +160,9 @@
         <section class="outcome" aria-labelledby={`outcome-${candidate.id}`}>
           <h3 id={`outcome-${candidate.id}`}>After the merge</h3>
           <ul>{#each mergeOutcomeLines(merge.survivor, merge.absorbed) as line (line)}<li>{line}</li>{/each}</ul>
+          {#if candidate.left_kind === 'participant' && candidate.right_kind === 'participant'}
+            <p>After merging profiles, review the refreshed pair and choose Merge again to link the senders.</p>
+          {/if}
           <p class="muted">You can undo for up to 8 seconds, until you decide another pair or leave this page. Closing this tab during Undo can interrupt the merge. You may be able to split them later from {personName(merge.survivor.person)}'s History, but not always.</p>
         </section>
       {/if}

@@ -18,6 +18,18 @@ it('keeps case-sensitive URL paths distinct in the comparison and preview', () =
   expect(mergeOutcomeLines(a, b)[1]).toContain('1 other contact');
 });
 
+it('shows and compares extensions on the same saved number', () => {
+  const a = side(7), b = side(9), number = '+12025550100';
+  for (const [profile, ext] of [[a, '42'], [b, '43']] as const) {
+    profile.contact_points.push({ address_kind: 'phone', original_value: number, normalized_value: number,
+      uri: `tel:${number};ext=${ext}`, identity_key: number, normalization: 'phone_e164',
+      normalization_version: 1, person_id: profile.person.id, envelope: envelope(profile.person.id) });
+  }
+  expect(comparisonRows(a, b).find(row => row.key === 'phone')).toMatchObject({
+    same: false, left: [`${number} ext. 42`], right: [`${number} ext. 43`],
+  });
+});
+
 it('counts linked contacts toward the suggested keeper', () => {
   expect(suggestKeeper(side(9), side(7))).toBe(9);
 });

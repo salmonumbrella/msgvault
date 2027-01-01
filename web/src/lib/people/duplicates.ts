@@ -4,7 +4,7 @@ import { personName } from '../directory/person-merge';
 import { postalAddressText } from '../directory/postal-address';
 import { identityBasisLabel } from '../relationships/identity-chip';
 import { formatRelativeTime } from '../util/format';
-import { addressKey } from './contact-links';
+import { addressKey, contactRoutes } from './contact-links';
 
 /** A match joins two endpoints of different kinds, so ids are only unique with their kind: "participant:12". */
 export function endpointKey(candidate: IdentityMatchCandidate, side: 'left' | 'right'): string {
@@ -64,6 +64,17 @@ const labels = { name: 'Name', email: 'Email', phone: 'Phone', other: 'Other con
 type Field = keyof typeof labels;
 const fields = Object.keys(labels) as Field[];
 
+function contactValue(kind: string, value: string, point?: PersonContactPoint) {
+  const key = addressKey(kind, point?.normalized_value || value);
+  const route = kind === 'phone' && point ? contactRoutes([point]).call[0] : undefined;
+  const extension = route?.href.match(/;ext=\d+$/i);
+  if (route && extension) return { label: route.label, key: key + extension[0] };
+  if (kind === 'email' || kind === 'phone') return { label: value, key };
+  const scope = [point?.service_slug, point?.scope_kind, point?.scope_value].filter(Boolean).join(' · ');
+  const suffix = scope ? ` · ${scope}` : '';
+  return { label: `${kind}: ${value}${suffix}`, key: key + suffix };
+}
+
 function values(side: ComparisonSide) {
   const result = new Map<Field, Map<string, string>>();
   function add(field: Field, value: string, key = value) {
@@ -73,11 +84,8 @@ function values(side: ComparisonSide) {
   }
   function contact(kind: string, value: string, point?: PersonContactPoint) {
     const field = kind === 'email' || kind === 'phone' ? kind : 'other';
-    const key = addressKey(kind, point?.normalized_value || value);
-    if (field !== 'other') return add(field, value, key);
-    const scope = [point?.service_slug, point?.scope_kind, point?.scope_value].filter(Boolean).join(' · ');
-    const suffix = scope ? ` · ${scope}` : '';
-    add(field, `${kind}: ${value}${suffix}`, key + suffix);
+    const { label, key } = contactValue(kind, value, point);
+    add(field, label, key);
   }
   if (side && side !== 'failed') {
     if ('person' in side) {

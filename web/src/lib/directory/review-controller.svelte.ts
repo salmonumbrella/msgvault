@@ -1,7 +1,7 @@
 import { ENDPOINT_NAMES, endpointKey, groupByTier, savedID, suggestKeeper, tierOf, type ComparisonSide, type SavedSide, type EndpointSummary } from '../people/duplicates';
 import {
   getParticipant as generatedGetParticipant,
-  getPersonStructuredProfile, listPersonIdentities, getIdentityMatchCandidate,
+  getPersonStructuredProfile, listPersonIdentities,
   reviewAcceptIdentityMatchCandidate as generatedAcceptIdentityMatchCandidate,
   listIdentityMatchCandidates as generatedListIdentityMatchCandidates,
   reviewRejectIdentityMatchCandidate as generatedRejectIdentityMatchCandidate,
@@ -444,13 +444,14 @@ export class DirectoryReviewController {
     this.decisionDrafts.clear();
     this.loading = false;
   }
-  private async recordSenderPair(id: number, survivor: number, signal: AbortSignal) {
-    const options = { ...this.client, signal, keepalive: true };
-    const { data: row } = await getIdentityMatchCandidate({ id }, options);
-    if (row?.id !== id || !row.review_token || !['candidate', 'conflict'].includes(row.state) ||
-        row.left_person?.person_id !== survivor || row.right_person?.person_id !== survivor) return;
-    return (await generatedAcceptIdentityMatchCandidate({ id }, { review_token: row.review_token }, options)).data;
+
+  private async refreshChangedPair(id: number, context: Pending['context']) {
+    this.invalidateSummaries();
+    if (this.isReviewContextCurrent(context)) void this.openPair();
+    await this.loadIdentityPage(this.offset, this.identityState, id);
+    if (this.selected?.id === id) this.focus = { on: 'heading' };
   }
+
   private async decideIdentity({ candidate, decision, notes, context, merge }: Pending): Promise<IdentityDecisionResult> {
     const { id, review_token } = candidate;
     const abort = new AbortController();
@@ -470,21 +471,19 @@ export class DirectoryReviewController {
       if ('message' in response || ('response' in response && !response.data)) {
         const saved = 'message' in response;
         const status = saved ? response.status : response.response.status;
-        const stale = saved ? response.stale || status === 404 : ['identity_match_review_stale', 'person_merge_required'].includes(response.error?.error ?? '');
-        if (!stale) return result = { ok: false, kind: 'error', status, message: saved ? response.message : failureMessage(response.error, status) };
-        this.invalidateSummaries();
-        if (this.isReviewContextCurrent(context)) void this.openPair();
-        await this.loadIdentityPage(this.offset, this.identityState, id);
-        if (this.selected?.id === id) this.focus = { on: 'heading' };
+        const stale = status === 404 || (saved ? response.stale : ['identity_match_review_stale', 'person_merge_required'].includes(response.error?.error ?? ''));
+        if (!stale) {
+          await this.loadIdentityPage();
+          return result = { ok: false, kind: 'error', status, message: saved ? response.message : failureMessage(response.error, status) };
+        }
+        await this.refreshChangedPair(id, context);
         const message = saved ? 'One of these people changed, so nothing was merged.' : changedPair;
         return result = { ok: false, kind: 'stale', status, message };
       }
       if (decision === 'accept') this.invalidateSummaries();
       const success = 'result' in response ? response : undefined;
-      const recorded = success && candidate.left_kind === 'participant' && candidate.right_kind === 'participant'
-        ? await this.recordSenderPair(id, success.survivor.id, abort.signal).catch(() => undefined) : undefined;
-      const data = 'result' in response ? recorded ?? response.result : response.data!;
-      const decided = 'result' in response ? recorded?.candidate ?? candidate : response.data!.candidate;
+      const data = 'result' in response ? response.result : response.data!;
+      const decided = 'result' in response ? candidate : response.data!.candidate;
       this.decisionDrafts.delete(id);
       this.keeperChoices.delete(id);
       if (this.isReviewContextCurrent(context)) {

@@ -407,6 +407,9 @@ profiles requires a separate [person merge](#merge-duplicate-profiles-and-revers
    Each date or category earns 1 point. The lower person ID wins a tie.
 3. Read **After the merge**, then choose **Merge into** that person or
    **Keep separate**.
+4. If the pair compares two senders on different saved profiles, merging the
+   profiles leaves the sender pair in **To review**. Check the refreshed
+   evidence and choose **Merge** again to link the senders.
 
 The person you keep also gets the other's emails, phones, addresses, dates,
 categories and linked contacts. Some details work differently:

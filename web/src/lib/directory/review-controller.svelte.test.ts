@@ -32,6 +32,24 @@ function profileResponse(path: string, revision?: number) {
   return Response.json({ person: data }, { headers: { ETag: `"person-${id}-r${data.revision}"` } });
 }
 
+it.each([
+  { status: 404, error: 'not_found', kind: 'stale' },
+  { status: 503, error: 'identity_match_state_unavailable', kind: 'error' },
+])('reloads the remaining pairs after a $status review response', async ({ status, error, kind }) => {
+  const controller = new DirectoryReviewController(createAPIClient(async input => {
+    const request = requestOf(input);
+    if (request.method === 'POST') return Response.json({ error, message: 'Decision unavailable' }, { status });
+    return profileResponse(new URL(request.url).pathname) ?? page([saved]);
+  }));
+  controller.rows = [candidate(16), saved];
+  try {
+    const result = await settle(controller, 16, 'reject');
+    expect(result).toMatchObject({ status, kind });
+    expect(controller.rows).toEqual([saved]);
+    expect(controller.decisionError).toBe(status === 404 ? 'That pair changed, so your decision was not saved.' : 'Decision unavailable');
+  } finally { controller.destroy(); }
+});
+
 describe('DirectoryReviewController', () => {
   it.each(['rejection', 'split'])('refuses a saved merge after a %s in another tab', async change => {
     const split = change === 'split';
@@ -423,34 +441,29 @@ describe('DirectoryReviewController', () => {
     } finally { controller.destroy(); }
   });
 
-  it.each([
-    { right: 7, unavailable: false },
-    { right: 11, unavailable: false },
-    { right: 7, unavailable: true },
-  ])('records a sender pair only when both now belong to the survivor (right $right, unavailable $unavailable)', async ({ right, unavailable }) => {
+  it('leaves the refreshed sender pair for a separate decision after merging profiles', async () => {
     const row = { ...candidate(17), blocker: 'person_merge_required', left_person: { person_id: 7, revision: 4 }, right_person: { person_id: 9, revision: 2 } };
     const accepts: unknown[] = [];
-    const refreshed = { ...row, review_token: 'fresh', right_person: { person_id: right, revision: 5 }, actionable: true, blocker: undefined };
+    const refreshed = { ...row, review_token: 'fresh', right_person: { person_id: 7, revision: 5 }, actionable: true, blocker: undefined };
     const controller = new DirectoryReviewController(createAPIClient(async input => {
       const request = requestOf(input), path = new URL(request.url).pathname;
       if (path.endsWith('/merge')) return Response.json(mergeResult(person(7, 5)));
       if (path.endsWith('/17')) return Response.json(refreshed);
       if (path.endsWith('/accept')) {
         accepts.push(await request.json());
-        if (accepts.length === 1) return mergeRequired();
-        if (unavailable) return Response.json({ message: 'Unavailable' }, { status: 503 });
-        return Response.json({ candidate: candidate(17, 'accepted'), cache_state: 'ready', identity_revision: 9 });
+        return mergeRequired();
       }
-      return profileResponse(path) ?? page(unavailable ? [refreshed] : []);
+      return profileResponse(path) ?? page([refreshed]);
     }));
     controller.rows = [row];
     try {
       await controller.openPair(row);
       await controller.queueDecision(row, 'accept');
       const result = await controller.settleDecision();
-      expect(accepts).toEqual([{ review_token: row.review_token }, ...(right === 7 ? [{ review_token: 'fresh' }] : [])]);
-      expect(result).toMatchObject({ ok: true, identityRevision: right === 7 && !unavailable ? 9 : 8 });
-      expect(controller.status).toBe('Profiles merged into Synthetic One.' + (unavailable ? ' Review the refreshed pair to finish.' : ''));
+      expect(accepts).toEqual([{ review_token: row.review_token }]);
+      expect(result).toMatchObject({ ok: true, identityRevision: 8 });
+      expect(controller.rows).toEqual([refreshed]);
+      expect(controller.status).toBe('Profiles merged into Synthetic One. Review the refreshed pair to finish.');
     } finally { controller.destroy(); }
   });
 
