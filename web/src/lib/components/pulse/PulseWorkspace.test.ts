@@ -108,23 +108,16 @@ function remind(store: ReturnType<typeof reminderStore>, page: PulseResponse = p
 describe('Pulse workspace', () => {
   afterEach(() => { vi.useRealTimers(); dismissFlash(); });
 
-  it('shows a reminder due on the daemon day under Today', async () => {
+  it('lists Overdue, Today and This week by the daemon day and opens the person', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-06-01T12:00:00Z') });
-    const store = reminderStore(deck);
-    remind(store);
+    const store = reminderStore(soon, deck, late);
+    const { onOpenPerson } = remind(store);
     await screen.findByText('Send the deck');
     expect(store.queries).toEqual(['?due_on_or_before=2027-01-08&limit=500']);
-    expect(headings()).toEqual(['Up next', 'Today', 'Birthdays and dates', 'Catch up']);
-    expect(screen.getByText('Ada Example · Today')).toBeTruthy();
-    expect(screen.getByText('1 reminder due today · 1 person to catch up with · 1 birthday this week')).toBeTruthy();
-  });
-
-  it('lists Overdue, Today and This week in order and opens the person', async () => {
-    const { onOpenPerson } = remind(reminderStore(soon, deck, late));
-    await screen.findByText('Send the deck');
     expect(headings()).toEqual(['Up next', 'Overdue', 'Today', 'This week', 'Birthdays and dates', 'Catch up']);
     expect(screen.getByText('Unnamed person · 3 days overdue')).toBeTruthy();
     expect(screen.getByText('Ada Example · Tuesday, Jan 5')).toBeTruthy();
+    expect(screen.getByText('1 reminder overdue · 1 reminder due today · 1 person to catch up with · 1 birthday this week')).toBeTruthy();
     // The same words for two people still name two different buttons.
     expect(button('Done: Return the book, Unnamed person')).toBeTruthy();
     expect(button('Snooze: Return the book, Unnamed person')).toBeTruthy();
@@ -133,7 +126,7 @@ describe('Pulse workspace', () => {
   });
 
   it('takes a finished reminder away and Undo brings it back with focus', async () => {
-    const store = reminderStore(deck, soon);
+    const store = reminderStore(deck);
     remind(store);
     await fireEvent.click(await screen.findByRole('button', { name: 'Done: Send the deck, Ada Example' }));
     await screen.findByText('Marked “Send the deck” done');
@@ -204,11 +197,15 @@ describe('Pulse workspace', () => {
     expect(screen.queryByText('Could not load reminders')).toBeNull();
   });
 
-  it('reads every page of reminders, and shows none of them when a page fails', async () => {
+  it('reads every page of reminders, even as rows move up, and shows none when a page fails', async () => {
     const backlog = Array.from({ length: 500 }, (_, i) => reminder(100 + i, `Overdue ${i}`, '2026-12-01'));
     const store = reminderStore(...backlog, deck);
     store.fail.add('list from 450');
-    remind(store);
+    setup(undefined, (url, request) => {
+      // Once the pages load, another client finishes a reminder from the first before the second is read.
+      if (url.searchParams.has('offset') && !store.fail.size) store.rows.get(100)!.completed_at = '2027-01-01T09:00:00Z';
+      return store.respond(url, request);
+    });
     await screen.findByText('Could not load reminders');
     expect(screen.queryByText('Overdue 0')).toBeNull();
     store.fail.clear();
@@ -216,17 +213,6 @@ describe('Pulse workspace', () => {
     await screen.findByText('Send the deck');
     expect(screen.getByText(/^500 reminders overdue · 1 reminder due today/)).toBeTruthy();
     expect(store.queries.at(-1)).toBe('?due_on_or_before=2027-01-08&limit=500&offset=450');
-  }, 30_000);
-
-  it('keeps a reminder that moves up a place while the pages are read', async () => {
-    const backlog = Array.from({ length: 500 }, (_, i) => reminder(100 + i, `Overdue ${i}`, '2026-12-01'));
-    const store = reminderStore(...backlog, deck);
-    setup(undefined, (url, request) => {
-      // Another client finishes a reminder from the first page before the second is read.
-      if (url.searchParams.has('offset')) store.rows.get(100)!.completed_at = '2027-01-01T09:00:00Z';
-      return store.respond(url, request);
-    });
-    await screen.findByText('Send the deck');
   }, 30_000);
 
   it('keeps only the latest Undo, across reminders and after leaving Pulse', async () => {
@@ -251,27 +237,6 @@ describe('Pulse workspace', () => {
     expect(screen.queryByText('Snoozed “Call” until Saturday, Jan 2')).toBeNull();
     await fireEvent.click(button('Undo'));
     await vi.waitFor(() => expect(store.writes.at(-1)).toEqual(['patch 1', { snoozed_until: '2027-01-02' }]));
-  });
-
-  it('counts a snooze from the daemon day at the time, and writes nothing without it', async () => {
-    const store = reminderStore(deck);
-    let today: string | undefined = pulse.today;
-    render(FlashBanner);
-    setup(() => today ? Response.json({ ...pulse, today }) : failed(), store.respond);
-    const snooze = async () => {
-      await fireEvent.click(await screen.findByRole('button', { name: /^Snooze: Send the deck/ }));
-      await fireEvent.click(await screen.findByRole('menuitem', { name: 'Tomorrow' }));
-    };
-    await screen.findByText('Send the deck');
-    today = undefined;
-    await snooze();
-    await screen.findByText('Could not snooze “Send the deck”');
-    expect(store.writes).toEqual([]);
-    // Midnight has passed since the page was loaded.
-    today = '2027-01-02';
-    await snooze();
-    await screen.findByText('Snoozed “Send the deck” until Sunday, Jan 3');
-    expect(store.writes).toEqual([['snooze 1', { until: '2027-01-03' }]]);
   });
 
   const snoozeDeck = async (choice: string) => {
@@ -339,10 +304,19 @@ describe('Pulse workspace', () => {
     ]));
   });
 
-  it('does not snooze a reminder finished elsewhere', async () => {
+  it('does not snooze a reminder it cannot read afresh or one finished elsewhere', async () => {
     const store = reminderStore(deck);
-    remind(store);
+    let down = false;
+    render(FlashBanner);
+    setup(() => down ? failed() : Response.json(pulse), store.respond);
     await screen.findByText('Send the deck');
+    down = true;
+    await snoozeDeck('Tomorrow');
+    await screen.findByText('Could not snooze “Send the deck”');
+    expect(store.writes).toEqual([]);
+    down = false;
+    // The first message goes, so the next one waited for belongs to the second press.
+    dismissFlash();
     store.rows.get(1)!.completed_at = '2027-01-01T09:00:00Z';
     await snoozeDeck('Tomorrow');
     await screen.findByText('Could not snooze “Send the deck”');

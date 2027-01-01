@@ -57,7 +57,8 @@ export function dayLine(
     const unit = dates.every((date) => date.date_kind === 'birthday') ? 'birthday' : 'date';
     parts.push(`${plural(dates.length, unit)} this week`);
   }
-  if (parts.length) return parts.join(' · ');
+  // Each part starts with its count; a no-break space keeps the count on the same line as its word.
+  if (parts.length) return parts.map((part) => part.replace(' ', '\u00a0')).join(' · ');
   // While due dates are being updated, an empty count doesn't show that nothing is due.
   if (stale || !reminders.loaded) return undefined;
   return coverage.scheduled && !coverage.unknown ? 'All caught up' : 'Nothing due today';
