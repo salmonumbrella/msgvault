@@ -25,9 +25,10 @@
     chosen: number[];
     onOpenPerson: (id: number) => void;
     onShowEveryone: () => void;
+    onClearQuery: () => void;
   }
 
-  let { client, query, chosen, onOpenPerson, onShowEveryone }: Props = $props();
+  let { client, query, chosen, onOpenPerson, onShowEveryone, onClearQuery }: Props = $props();
 
   const savedView = new Setting<Camera | null>('msgvault.map.view', null, jsonCodec(
     (value): value is Camera | null => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite),
@@ -168,6 +169,9 @@
     adjusting = null;
     listingMissing = false;
     await load();
+    if (query && limited.some((person) => person.id === id) && !shown.some((person) => person.id === id)) {
+      onClearQuery();
+    }
     await tick();
     const onMap = shown.some((person) => person.id === id);
     if (onMap) canvas?.show(id);

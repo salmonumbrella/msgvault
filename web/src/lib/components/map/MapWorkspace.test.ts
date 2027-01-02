@@ -17,7 +17,7 @@ const people = [
 ];
 
 function setup(props: { query?: string; chosen?: number[] } = {}, respond: (request: Request) => Response = () => Response.json({ people, unplaced: [] })) {
-  const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn() };
+  const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn(), onClearQuery: vi.fn() };
   const client = createAPIClient(async (input) => respond(input as Request));
   const view = render(MapWorkspace, { client, query: '', chosen: [], ...handlers, ...props });
   return { ...handlers, ...view };
@@ -180,7 +180,7 @@ describe('MapWorkspace', () => {
 
   it('reloads after a location is set and shows the person', async () => {
     let saved = false;
-    setup({}, (request) => {
+    const { onClearQuery, rerender } = setup({ query: 'Harbour' }, (request) => {
       if (request.url.includes('/profile')) {
         saved ||= request.method === 'PATCH';
         return Response.json(profile(7), { headers: { ETag: '"1"' } });
@@ -189,11 +189,13 @@ describe('MapWorkspace', () => {
         ? { people: [...people, placed(7, 'Sam Example', -9.4, 38.8, { pin_source: 'saved_point' })], unplaced: [] }
         : { people, unplaced: unplaced.slice(0, 1) });
     });
+    onClearQuery.mockImplementation(() => rerender({ query: '' }));
     await fireEvent.click(await screen.findByRole('button', { name: '1 not on the map' }));
     await press('Set location for Sam Example');
     await fireEvent.click(await screen.findByRole('button', { name: 'Drag the pin' }));
     await press('Save');
 
+    await vi.waitFor(() => expect(onClearQuery).toHaveBeenCalledOnce());
     await status('4 in view, of 4 on the map');
     await vi.waitFor(() => expect(canvas().textContent).toContain('show 7'));
     expect(screen.queryByRole('dialog')).toBeNull();

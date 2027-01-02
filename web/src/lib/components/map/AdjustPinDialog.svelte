@@ -191,7 +191,7 @@
       {/if}
       <p role="status" data-mono={point ? '' : undefined}>{coordinates}</p>
       {#if !noMap}<p class="hint">{point
-        ? 'Drag the pin, click the map, or Tab to it and use arrow keys (Shift: faster).'
+        ? 'Drag the pin, click the map, or Tab to the pin and use arrow keys (Shift: faster).'
         : 'To add a pin, find a place or click the map.'}</p>{/if}
     {/if}
   </div>

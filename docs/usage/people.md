@@ -735,8 +735,9 @@ The count leaves out people without an address. **Filter people** doesn’t chan
 
 **Set location** opens the same dialog as **Adjust pin**. **Find a place** starts
 with a guess at the town from the address. You can change it. Choose **Find** or
-click the map to add a pin, then choose **Save**. If the browser can't draw the
-map, **Find a place** still works.
+click the map to add a pin, then choose **Save**. Saving clears **Filter people**
+if it would hide the person. If the browser can't draw the map, **Find a place**
+still works.
 
 The [map API](../api-server.md#get-apiv1mappeople) lists everyone it couldn't place
 under `unplaced`.
