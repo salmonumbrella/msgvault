@@ -232,7 +232,7 @@ describe('TimelineController', () => {
     controller.destroy();
   });
 
-  it('reads the days up to today again on return, and keeps a chosen date as loaded', async () => {
+  it('reads today, a chosen date and a person again on return', async () => {
     let today = '2026-10-22';
     const { controller, requests } = recording((search) => {
       const date = search.get('date') ?? today;
@@ -253,8 +253,15 @@ describe('TimelineController', () => {
     await controller.applyURLState({ ...day, timelineDate: '2026-10-20' });
     controller.cancel();
     await controller.applyURLState({ ...day, timelineDate: '2026-10-20' });
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
     expect(controller.result?.window.to).toBe('2026-10-20');
+
+    const person: TimelineURLState = { ...day, timelineTab: 'person', timelineWith: 'person:7' };
+    await controller.applyURLState(person);
+    controller.cancel();
+    await controller.applyURLState(person);
+    expect(requests).toHaveLength(6);
+    expect(query(requests[5]!)).toMatchObject({ mode: 'relationship', with: 'person:7' });
     controller.destroy();
   });
 });

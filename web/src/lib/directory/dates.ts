@@ -84,6 +84,15 @@ export function formatPartialDate(value: { year?: number; month?: number; day?: 
 }
 
 const MONTHS = monthLabels('short');
+
+/** Render a yearless profile date without inventing a year for it. */
+export function monthDayText(value: string): string {
+  const parts = profileParts(value.trim());
+  if (!parts || partsError(parts)) return '';
+  const [year, month, day] = parts;
+  return !year && month && day ? `${MONTHS[month - 1]} ${day}` : '';
+}
+
 type PartialDateParts = { year?: number; month?: number; day?: number };
 
 /**

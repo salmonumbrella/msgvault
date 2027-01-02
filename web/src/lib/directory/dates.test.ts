@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { intervalDateError, isCalendarDate, isTextProfileDate, profileDateError } from './dates';
+import { intervalDateError, isCalendarDate, isTextProfileDate, monthDayText, profileDateError } from './dates';
+
+describe('monthDayText', () => {
+  it.each([
+    ['--05-15', 'May 15'], ['--02-29', 'Feb 29'], ['--04-31', ''], ['--05', ''], ['2024-05-15', ''],
+  ])('%s → %s', (value, want) => expect(monthDayText(value)).toBe(want));
+});
 
 describe('isCalendarDate', () => {
   it.each([

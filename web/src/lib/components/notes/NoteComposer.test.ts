@@ -233,4 +233,28 @@ describe('NoteComposer', () => {
     await save();
     await waitFor(() => expect(writes(calls)[0]?.path).toBe(`/api/v1/days/${todayStr()}/entries`));
   });
+
+  it.each([
+    { scenario: 'note alone', words: 'Talked about the deck', follow: false, entryID: 41 },
+    { scenario: 'note with follow-up', words: 'Talked about the deck', follow: true, entryID: 42 },
+    { scenario: 'follow-up alone', words: '', follow: true, entryID: undefined },
+  ])('offers Capture details only for a saved note ($scenario)', async ({ words, follow, entryID }) => {
+    const onCapture = vi.fn();
+    const { client } = answers((call) => call.path === REMINDERS && !call.query.dry_run
+      ? Response.json({ id: 3, person_id: 7, title: 'Send the deck', due_date: '2026-10-20', source_entry_id: words ? 42 : undefined }, { status: 201 }) : undefined);
+    render(NoteComposer, { client, personID: 7, onCapture });
+
+    if (words) await type(note(), words);
+    if (follow) await type(followUp(), 'Send the deck next Tuesday');
+    await save();
+    await screen.findByText(follow ? /^Follow-up set for / : 'Note saved');
+
+    const offer = { name: 'Capture details' };
+    if (entryID !== undefined) {
+      await fireEvent.click(screen.getByRole('button', offer));
+      expect(onCapture.mock.calls).toEqual([[entryID]]);
+      await type(note(), 'Next');
+    }
+    expect(screen.queryByRole('button', offer)).toBeNull();
+  });
 });

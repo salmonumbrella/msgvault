@@ -23,8 +23,9 @@
     onOpenPerson?: (id: number) => void;
     /** After an edit or a delete. */
     onChanged: () => void;
+    onCapture?: (entryID: number) => void;
   }
-  let { client, personID, entry, people = [], label, onOpenPerson, onChanged }: Props = $props();
+  let { client, personID, entry, people = [], label, onOpenPerson, onChanged, onCapture }: Props = $props();
 
   const mentionedIn = (text: string) => new Set(noteSegments(text).flatMap((segment) => segment.kind === 'mention' ? [segment.personID] : []));
   const segments = $derived(noteSegments(entry.body));
@@ -93,6 +94,7 @@
 
 <DetailRow {label} actionLabel={name} menu={[
   { label: 'Edit', onselect: edit },
+  ...(onCapture ? [{ label: 'Capture details', onselect: () => onCapture(entry.id) }] : []),
   { label: 'Delete', danger: true, onselect: () => { failure = ''; deleting = true; } },
 ]}>
   <div class="meta">{kindLabel}{#if via}{' · '}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(via.id)}>via {via.name}</button>{/if}</div>

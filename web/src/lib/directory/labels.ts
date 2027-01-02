@@ -8,6 +8,8 @@ import { readablePartialDate } from './dates';
 
 export const organizationKindOptions = Object.values(OrganizationCreateBodyKind).map(value => ({ value, label: sentenceCase(value) }));
 
+export const DATE_LABELS: Record<string, string> = { birthday: 'Birthday', anniversary: 'Anniversary', death: 'Died' };
+
 const CONTACT_STATES: Record<string, string> = { active: 'Active', inactive: 'Inactive' };
 // The directory projection uses ActivityChannel (internal/store/activity.go).
 const CHANNELS: Record<string, string> = {

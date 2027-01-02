@@ -17,8 +17,8 @@
   import NoteBodyField from './NoteBodyField.svelte';
   import { NOTE_KINDS, type NoteKind } from './kinds';
 
-  let { client, personID, onAnnounce }:
-    { client: APIClient; personID: number; onAnnounce?: (message: string) => void } = $props();
+  let { client, personID, onAnnounce, onCapture }:
+    { client: APIClient; personID: number; onAnnounce?: (message: string) => void; onCapture?: (entryID: number) => void } = $props();
 
   const draft = (field: string) => textDraft('note', String(untrack(() => personID)), field);
   const drafts = { body: draft('body'), followUp: draft('follow-up'), kind: draft('kind'), date: draft('date') };
@@ -31,7 +31,8 @@
   const pickedDate = $derived(drafts.date.read());
   const saving = $derived(savingNotes.has(personID));
   let failure = $state<{ message: string; details?: string }>();
-  let saved = $state('');
+  /** What the last save did, and the note it wrote, until typing starts. */
+  let saved = $state<{ text: string; entryID?: number }>();
   /** The date the follow-up line reads as. */
   let due = $state('');
   let followUpEl = $state<HTMLInputElement>();
@@ -63,12 +64,12 @@
 
   function setBody(value: string): void {
     if (value === body) return;
-    saved = '';
+    saved = undefined;
     drafts.body.write(value);
   }
 
   function setFollowUp(value: string): void {
-    saved = '';
+    saved = undefined;
     drafts.followUp.write(value);
   }
 
@@ -79,7 +80,7 @@
     const line = followUp.trim();
     const note = { kind, body: text };
     const date = pickedDate || today;
-    saved = '';
+    saved = undefined;
     failure = text || line ? undefined : { message: 'Write a note or a follow-up.' };
     if (failure) return;
     const sent = Object.values(drafts).map((stored) => ({ stored, value: stored.read() }));
@@ -91,14 +92,15 @@
         const { data, error } = await createPersonReminder({ id }, { text: line, today, source_entry: text ? { date, ...note } : undefined }, undefined, client);
         undated = error?.error === 'reminder_date_missing';
         if (!data) throw new Error(errorMessage(error, ''));
-        saved = `Follow-up set for ${dateLabel(data.due_date)}`;
+        saved = { text: `Follow-up set for ${dateLabel(data.due_date)}`, entryID: data.source_entry_id };
       } else {
         const { data, error } = await createDayEntry({ date }, { ...note, person_ids: [id] }, client);
         if (!data) throw new Error(errorMessage(error, ''));
+        saved = { text: 'Note saved', entryID: data.id };
       }
       // Another tab may have typed during the request, so only what was sent goes.
       for (const { stored, value } of sent) if (stored.read() === value) stored.clear();
-      onAnnounce?.(saved || 'Note saved');
+      onAnnounce?.(saved.text);
     } catch (cause) {
       failure = undated ? { message: 'Add a date to the follow-up, such as "Friday".' } : {
         message: `Couldn't save the ${!line ? 'note' : text ? 'note or the follow-up' : 'follow-up'}`,
@@ -139,7 +141,13 @@
     </div>
   </div>
   {#if failure}<InlineNotice message={failure.message} details={failure.details} />{/if}
-  {#if saved}<p class="muted">{saved}</p>{/if}
+  {#if saved}
+    {@const entryID = saved.entryID}
+    <div class="saved">
+      <p class="muted">{saved.text}</p>
+      {#if entryID && onCapture}<Button label="Capture details" class="text-action" size="sm" onclick={() => onCapture(entryID)} />{/if}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -147,6 +155,7 @@
   .follow-up { display: flex; align-items: center; gap: var(--space-group); }
   .follow-up :global(.kit-text-input) { min-width: 0; flex: 1; }
   .muted { flex: none; margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .saved { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-group); }
   .footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-group); }
   .save { display: flex; align-items: center; gap: var(--space-group); margin-left: auto; }
   @media (max-width: 640px) {

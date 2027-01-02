@@ -12,6 +12,17 @@ async function choose(item: string): Promise<void> {
 }
 
 describe('NoteEntryCard', () => {
+  it('opens Capture details for its own note, between Edit and Delete', async () => {
+    const onCapture = vi.fn();
+    render(NoteEntryCard, { client: fakeClient(() => undefined).client, personID: 7, entry: entry(3), onChanged: vi.fn(), onCapture });
+
+    await fireEvent.click(screen.getByRole('button', { name: /^Actions for / }));
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['Edit', 'Capture details', 'Delete']);
+    await fireEvent.click(items[1]!);
+    expect(onCapture).toHaveBeenCalledWith(3);
+  });
+
   it('names whose page a mentioning entry was written on and opens people', async () => {
     const onOpenPerson = vi.fn();
     const props = { client: fakeClient(() => undefined).client, personID: 7, onOpenPerson, onChanged: vi.fn() };

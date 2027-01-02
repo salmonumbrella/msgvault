@@ -193,6 +193,53 @@ it.each([
   } finally { view.unmount(); controller.destroy(); }
 });
 
+it('refreshes the ranked list and keeps the loaded People pages after captured details are saved', async () => {
+  const person = { id: 7, revision: 1, display_name: 'Saved Person', participant_ids: [], vcard_uid: 'saved-7', created_at: when, updated_at: when };
+  const item = { id: 1, decision: 'pending', proposal: { kind: 'category', value: 'Wine', quote: 'wine', quote_start: 0, quote_end: 4 } };
+  const capture = { id: 5, person_id: 7, entry_id: 2, status: 'proposed', dropped_count: 0, created_at: when, items: [item] };
+  const note = { id: 2, local_date: '2026-07-19', ordinal: 0, kind: 'note', body: 'wine', author: 'user', source: 'user', person_ids: [7], created_at: when, updated_at: when };
+  let profileReads = 0, directoryReads = 0;
+  const client = createAPIClient(async input => {
+    const request = input instanceof Request ? input : new Request(input); const url = new URL(request.url), path = url.pathname;
+    if (path === '/api/v1/people/directory') {
+      directoryReads++;
+      return url.searchParams.get('cursor')
+        ? Response.json({ people: [{ id: 8, display_name: 'Second Page', organizations: [] }] })
+        : Response.json({ people: [{ id: 7, display_name: 'Saved Person', organizations: [] }], next_cursor: 'two' });
+    }
+    if (path === '/api/v1/people/7') return Response.json(person, { headers: { ETag: '"person-7-r1"' } });
+    if (path.endsWith('/profile')) { profileReads++; return Response.json(emptyProfile(person), { headers: { ETag: '"person-7-r1"' } }); }
+    if (path.endsWith('/entries')) return Response.json({ entries: [note], total_count: 1, people: [] });
+    if (path.endsWith('/note-captures')) return Response.json({ captures: [capture] });
+    if (path.endsWith('/decisions')) return Response.json({ ...capture, status: 'reviewed', items: [{ ...item, decision: 'accepted', outcome: 'saved' }] });
+    if (path.endsWith('/attribute-definitions')) return Response.json({ definitions: [] });
+    if (path.endsWith('/attributes')) return Response.json({ person_id: 7, attributes: [] });
+    if (path.endsWith('/employments')) return Response.json({ employments: [] });
+    if (path.endsWith('/relationships')) return Response.json({ relationships: [] });
+    if (path.endsWith('/network')) return Response.json({ root_person_id: 7, depth: 1, nodes: [], edges: [], truncated: false });
+    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+  });
+  const directory = new DirectoryController(client), controller = new RelationshipsController(client, () => 'UTC');
+  await directory.loadFirstPage();
+  await directory.loadNextPage();
+  await directory.loadSelection(7);
+  const refreshList = vi.spyOn(controller, 'refreshList');
+  const view = render(PersonPage, { props: { client, directory, controller, durablePersonID: 7, target: null, filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
+  try {
+    await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
+    await fireEvent.click(await screen.findByRole('button', { name: /^Actions for note from/ }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Capture details' }));
+    const save = await screen.findByRole('button', { name: 'Save selected (1)' });
+    const before = profileReads, beforeDirectory = directoryReads;
+    await fireEvent.click(save);
+
+    await waitFor(() => expect(profileReads).toBe(before + 1));
+    expect(directoryReads).toBe(beforeDirectory);
+    expect(directory.rows.map(row => row.id)).toEqual([7, 8]);
+    expect(refreshList).toHaveBeenCalledOnce();
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); }
+});
+
 it('keeps Back to People available after an observed person fails to load', async () => {
   const client = createAPIClient(async () => Response.json({ error: 'internal_error', message: 'Could not load this person.' }, { status: 500 }));
   const controller = new RelationshipsController(client, () => 'UTC');
