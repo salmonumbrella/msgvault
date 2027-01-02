@@ -18,6 +18,9 @@ func TestInstructionsPointer(t *testing.T) {
 		assertions.Contains(initialized.Instructions, "https://msgvault.io/docs/guides/agent-quickstart.md (msgvault quickstart --mcp)")
 		if delegated {
 			assertions.Contains(initialized.Instructions, "the user controls sending")
+			assertions.NotContains(initialized.Instructions, "people-review")
+		} else {
+			assertions.Contains(initialized.Instructions, "Before catching the user up on a person or reviewing their week, read the people-review guide.")
 		}
 	}
 }

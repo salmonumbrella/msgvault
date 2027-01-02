@@ -38,11 +38,6 @@ func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 			if name == "without lookup" {
 				assertions.NotContains(toolsByName(t, rawListTools(t, opts, false)), ToolFindContactCandidates)
 			}
-			if opts.DelegatedOnly {
-				assertions.NotContains(instructions, "people-review")
-			} else {
-				assertions.Contains(instructions, "Before catching the user up on a person or reviewing their week, read the people-review guide.")
-			}
 
 			listed, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "msgvault_skills", Arguments: map[string]any{}})
 			requirements.NoError(err)
