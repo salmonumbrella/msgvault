@@ -2035,7 +2035,7 @@ func TestImportPicksUpHistoryBackfilledAfterChatCompleted(t *testing.T) {
 
 func TestImportTailProbePastArchivedPage(t *testing.T) {
 	t.Parallel()
-	for _, recent := range []int{19, 20} {
+	for _, recent := range []int{0, 19, 20} {
 		t.Run(strconv.Itoa(recent), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := beepertest.New(t)
@@ -2056,12 +2056,23 @@ func TestImportTailProbePastArchivedPage(t *testing.T) {
 				_, err := imp.Import(t.Context(), opts)
 				require.NoError(t, err)
 
+				if recent == 0 {
+					// Desktop drops message 41 and repeats 42–44 under a
+					// synthetic cursor until older history arrives.
+					chat.Msgs = chat.Msgs[1:]
+					for range 6 {
+						time.Sleep(25 * time.Hour)
+						_, err = imp.Import(t.Context(), opts)
+						require.NoError(t, err)
+					}
+				}
+
 				// Reconciliation saves the recent messages without moving Oldest.
 				f.PrependMsgs(chat.ID, older...)
 				sum, err := imp.Import(t.Context(), opts)
 				require.NoError(t, err)
 				require.EqualValues(t, recent, sum.MessagesAdded)
-				require.Equal(t, "41", latestBeeperState(t, imp).Chats[chat.ID].Oldest)
+				assert.Equal(t, "41", latestBeeperState(t, imp).Chats[chat.ID].Oldest)
 
 				time.Sleep(25 * time.Hour)
 				sum, err = imp.Import(t.Context(), opts)
@@ -2091,7 +2102,8 @@ func TestImportTailProbePastArchivedPage(t *testing.T) {
 						before++
 					}
 				}
-				assert.Equal(t, 1, before)
+				// The second request confirms the oldest IDs repeat.
+				assert.Equal(t, 2, before)
 			})
 		})
 	}
@@ -2117,7 +2129,9 @@ func TestImportTailProbeResumesArchivedPages(t *testing.T) {
 	sum, err := imp.Import(t.Context(), opts)
 	require.NoError(t, err)
 	assert.Zero(t, sum.ChatsReopened)
-	require.Equal(t, "1", latestBeeperState(t, imp).Chats[chat.ID].Oldest)
+	cs := latestBeeperState(t, imp).Chats[chat.ID]
+	assert.Equal(t, "2", cs.Oldest)
+	require.Equal(t, "1", cs.TailProbeCursor)
 
 	f.ResetRequests()
 	sum, err = imp.Import(t.Context(), opts)

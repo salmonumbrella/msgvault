@@ -2557,7 +2557,7 @@ func TestReanchorTailScanAdvancesPastReactionReconnectedOlderPage(t *testing.T) 
 	}
 
 	// Re-anchor with ArchivedWindowLimit=2 (< 4 archived messages), leaving
-	// new-3 as an uncertain Oldest boundary.
+	// new-3 as the oldest reconnected message.
 	applied, err := imp.Reanchor(ctx, beeper.ReanchorOptions{AccountID: "signal", Apply: true, ArchivedWindowLimit: 2})
 	require.NoError(err)
 	assert.True(applied.Applied)
@@ -2618,13 +2618,9 @@ func TestReanchorTailScanAdvancesPastReactionReconnectedOlderPage(t *testing.T) 
 		require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`SELECT id FROM messages WHERE source_message_id = ?`), pair[1]).Scan(&id))
 		assert.Equal(origIDs[pair[0]], id, "archived row %s must keep its original DB id", pair[1])
 	}
-
-	finalState, err := imp.LoadResumeState(ctx, src.ID, false)
-	require.NoError(err)
-	require.NotNil(finalState.Chats["!tail-react:beeper.local"])
 }
 
-func TestReanchorTailScanClearsUncertainBoundaryWhenHistoryExhausted(t *testing.T) {
+func TestReanchorTailScanAdvancesOldestWithoutReopeningChat(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)

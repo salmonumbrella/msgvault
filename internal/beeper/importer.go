@@ -1700,7 +1700,9 @@ func (imp *Importer) recordReanchorRequired(ctx context.Context, opts ImportOpti
 //
 // Reconciliation can save entire pages before Oldest. Walk past those pages,
 // but stop if Beeper repeats the oldest messages under a synthetic cursor.
-// A genuine "before" page excludes the message at the requested sort key.
+// Only a following page with fresh IDs or no items confirms an archived
+// page's cursor. On resume the recent ID window starts empty, so the first
+// page cannot confirm the saved probe cursor.
 //
 // A failed probe leaves the scan due for immediate retry. Context cancellation
 // aborts the run; provider page failures are counted as fetch errors so callers
@@ -1720,6 +1722,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 	}
 	recent := newRecentIDWindow(recentIDWindowPages)
 	advancedArchived := false
+	previousArchived := false
 	for range maxTailProbePages {
 		page, err := imp.listMessagesPage(ctx, cc.opts, cc.chatID, cursor, "before")
 		if errors.Is(err, errBeeperBudgetExpired) {
@@ -1733,18 +1736,12 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 			clearProbeCursor()
 			return false, false, imp.recordChatFetchError(ctx, cc, sum, err)
 		}
-		if len(page.Items) == 0 {
-			clearProbeCursor()
-			return false, true, nil
-		}
 		ids := make([]string, 0, len(page.Items))
 		pageIDs := make([]string, 0, len(page.Items))
 		candidates := make([]*wire.Message, 0, len(page.Items))
-		includesCursor := false
 		newItems := 0
 		for i := range page.Items {
 			m := &page.Items[i]
-			includesCursor = includesCursor || m.SortKey == cursor
 			pageIDs = append(pageIDs, m.ID)
 			if recent.contains(m.ID) {
 				continue
@@ -1755,13 +1752,16 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 				candidates = append(candidates, m)
 			}
 		}
+		if previousArchived && (newItems > 0 || len(page.Items) == 0) {
+			cc.cs.Oldest = cursor
+		}
 		if newItems == 0 {
 			clearProbeCursor()
 			return false, true, nil
 		}
 		recent.add(pageIDs)
 
-		familiar := false
+		previousArchived = false
 		if len(ids) > 0 {
 			archived, err := imp.store.ArchivedSourceMessageIDs(ctx, cc.sourceID, ids)
 			if err != nil {
@@ -1773,7 +1773,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 				return false, false, ctxErr
 			}
 			cc.rememberParents(page.Items)
-			familiar = len(archived) > 0
+			previousArchived = len(archived) > 0
 			for _, m := range candidates {
 				if _, ok := archived[m.ID]; ok {
 					continue
@@ -1793,29 +1793,6 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 				}
 			}
 		}
-		if familiar {
-			if includesCursor {
-				clearProbeCursor()
-				return false, true, nil
-			}
-			if !page.HasMore || page.OldestCursor == "" || page.OldestCursor == cursor {
-				if page.OldestCursor != "" {
-					cc.cs.Oldest = page.OldestCursor
-				}
-				clearProbeCursor()
-				return false, true, nil
-			}
-			cc.cs.Oldest = page.OldestCursor
-			cursor = page.OldestCursor
-			clearProbeCursor()
-			advancedArchived = true
-			if cc.opts.stopRequested() {
-				sum.Stopped = true
-				return false, false, nil
-			}
-			continue
-		}
-
 		if !page.HasMore || page.OldestCursor == "" || page.OldestCursor == cursor {
 			clearProbeCursor()
 			return false, true, nil
