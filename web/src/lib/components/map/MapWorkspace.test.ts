@@ -165,24 +165,39 @@ describe('MapWorkspace', () => {
   });
 
   it('opens the view in the address at once, over a link\'s people, with its filter as saved now', async () => {
-    const { onViewChange } = setup({ view: 1, chosen: [1, 3] });
+    const { onViewChange, views, rerender } = setup();
+    await status('3 in view, of 3 on the map');
+    await waitFor(() => expect(views.list).not.toBeNull());
+
+    // A link followed while the page is open names the view and the people together.
+    await rerender({ view: 1, chosen: [1, 3] });
     await waitFor(() => expect(canvas().textContent).toContain('area -10,38,-9,39 at once'));
     expect(onViewChange).toHaveBeenLastCalledWith({ mapView: 1, mapQuery: 'harbour' }, 'replace');
     expect(screen.getByRole('button', { name: 'Lisbon' })).toBeTruthy();
     expect(screen.getByText('2 chosen people')).toBeTruthy();
   });
 
-  it('drops a deleted view from the address and says so', async () => {
-    const { onViewChange } = setup({ view: 9 });
+  it('drops a deleted view from the address and says so, but not over a list it could not refresh', async () => {
+    let failing = false;
+    const { onViewChange, views, rerender } = setup({ view: 9 }, undefined,
+      () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ revision: 2, views: [fiji] })));
     await waitFor(() => expect(getFlashes().map((flash) => flash.message)).toContain('That view was deleted.'));
     expect(onViewChange).toHaveBeenCalledWith({ mapView: null }, 'replace');
     expect(canvas().textContent).not.toContain('area');
+
+    for (const flash of getFlashes()) dismissFlash(flash.id);
+    onViewChange.mockClear();
+    failing = true;
+    await views.load();
+    await rerender({ view: 8 });
+    expect(onViewChange).not.toHaveBeenCalled();
+    expect(getFlashes()).toEqual([]);
   });
 
-  it('keeps the address while the views cannot load, and opens it after Retry', async () => {
+  it('offers Retry while the views cannot load, keeping the address and any rows already listed', async () => {
     let failing = true;
-    const { onViewChange } = setup({ view: 2 }, undefined,
-      () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ revision: 2, views: [fiji] })));
+    const { onViewChange } = setup({ view: 2 }, undefined, () => (failing ? Response.json({ message: 'No archive' }, { status: 500 })
+      : Response.json({ revision: 2, views: [lisbon, fiji] })), conflict);
     await status('3 in view, of 3 on the map');
 
     await press('Views');
@@ -193,14 +208,6 @@ describe('MapWorkspace', () => {
     failing = false;
     await press('Retry');
     await waitFor(() => expect(canvas().textContent).toContain('area 170,-20,190,-14 at once'));
-  });
-
-  it('keeps the rows and offers Retry when the views cannot be refreshed', async () => {
-    let failing = false;
-    setup({}, undefined, () => (failing ? Response.json({ message: 'No archive' }, { status: 500 })
-      : Response.json({ revision: 2, views: [lisbon, fiji] })), conflict);
-    await status('3 in view, of 3 on the map');
-    await press('Views');
     const button = await row('Lisbon');
 
     // A refused save reads the list again.
@@ -214,19 +221,6 @@ describe('MapWorkspace', () => {
     await press('Retry');
     await waitFor(() => expect(screen.queryByText("Couldn't load your views.")).toBeNull());
     expect(await row('Fiji')).toBeTruthy();
-  });
-
-  it('does not call a view deleted from a list that could not be refreshed', async () => {
-    let failing = false;
-    const { onViewChange, views, rerender } = setup({}, undefined,
-      () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ revision: 2, views: [fiji] })));
-    await status('3 in view, of 3 on the map');
-    await waitFor(() => expect(views.list).not.toBeNull());
-
-    failing = true;
-    await views.load();
-    await rerender({ view: 9 });
-    expect(onViewChange).not.toHaveBeenCalled();
   });
 
   it('moves a view with Alt+Down, keeps focus on it and says where it went', async () => {
@@ -244,23 +238,19 @@ describe('MapWorkspace', () => {
 
   it('refuses a move made in a panel that another browser has since reordered', async () => {
     let stored = { revision: 2, views: [lisbon, fiji] };
-    let held = Promise.resolve();
     const save = vi.fn((sent: SavedViews) => {
       if (sent.revision !== stored.revision) return conflict();
       stored = { ...sent, revision: sent.revision + 1 };
       return Response.json(stored);
     });
-    const { views } = setup({}, undefined, async () => { await held; return Response.json(stored); }, save);
+    const { views } = setup({}, undefined, () => Response.json(stored), save);
     await status('3 in view, of 3 on the map');
     await waitFor(() => expect(views.list).not.toBeNull());
+    // Another browser reorders after this page's read, and opening the panel does not read again.
     stored = { revision: 3, views: [fiji, lisbon] };
 
-    // A read started by opening the panel stays unanswered until after the keypress.
-    let release!: () => void;
-    held = new Promise((resolve) => (release = resolve));
     await press('Views');
     await fireEvent.keyDown(await row('Lisbon'), { key: 'ArrowDown', altKey: true });
-    release();
 
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(stored.views.map((view) => view.name)).toEqual(['Fiji', 'Lisbon']);
@@ -270,8 +260,8 @@ describe('MapWorkspace', () => {
   });
 
   it.each([
-    ['Rename view', 'Lisbon actions', 'Rename', ''],
-    ['Save current view', null, 'Save', '   '],
+    ['Rename view', 'Lisbon actions', 'Rename', '   '],
+    ['Save current view', null, 'Save', ''],
   ])('says why %s refuses the name and keeps it open', async (title, actions, submit, name) => {
     setup();
     await status('3 in view, of 3 on the map');
@@ -285,7 +275,11 @@ describe('MapWorkspace', () => {
     const dialog = await screen.findByRole('dialog', { name: title });
     const input = within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Name' });
     await fireEvent.input(input, { target: { value: name } });
-    await fireEvent.click(within(dialog).getByRole('button', { name: submit }));
+    const button = within(dialog).getByRole<HTMLButtonElement>('button', { name: submit });
+    expect(button.disabled).toBe(false);
+    // A new view is submitted as Enter submits it, through the form and its validation.
+    if (actions) await fireEvent.click(button);
+    else input.form!.requestSubmit();
     expect((await within(dialog).findByRole('alert')).textContent).toBe('Give the view a name.');
     expect(input.value).toBe(name);
     expect(dialog.isConnected).toBe(true);

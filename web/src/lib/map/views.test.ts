@@ -22,11 +22,13 @@ async function setup(...responses: Response[]) {
   return { views, writes };
 }
 
-it('writes once on a conflict, shows the new list, and saves on the second try', async () => {
+it('writes once on a conflict, shows the new list, and then saves only a view that is unchanged', async () => {
   const renamed = { ...fiji, name: 'Islands' };
   const { views, writes } = await setup(conflict(), list(3, changed, fiji), list(4, changed, renamed));
   expect(await views.rename(fiji, renamed.name)).toBe(stale);
   expect(views.list).toEqual([changed, fiji]);
+  expect(await views.rename(lisbon, 'City')).toBe(stale);
+  expect(await views.remove(lisbon)).toBe(stale);
   expect(await writes()).toHaveLength(1);
 
   expect(await views.rename(fiji, renamed.name)).toBeNull();
@@ -36,31 +38,33 @@ it('writes once on a conflict, shows the new list, and saves on the second try',
   ]);
 });
 
-it('still refuses a view changed elsewhere on the second try', async () => {
-  const { views, writes } = await setup(conflict(), list(3, changed, fiji));
-  expect(await views.rename(lisbon, 'City')).toBe(stale);
-  expect(await views.rename(lisbon, 'City')).toBe(stale);
-  expect(await views.remove(lisbon)).toBe(stale);
-  expect(await writes()).toHaveLength(1);
-});
-
-it('moves a view while its own delete is still being saved', async () => {
-  const { views, writes } = await setup(list(3, lisbon, fiji, porto), list(4, fiji, porto), list(5, porto, fiji));
+it('moves a view while another\'s delete is being saved, then puts that one back ahead of its follower', async () => {
+  const { views, writes } = await setup(list(3, lisbon, fiji, porto), list(4, fiji, porto), list(5, porto, fiji),
+    list(6, porto, lisbon, fiji));
   await views.save('Porto', porto);
   expect(await Promise.all([views.remove(lisbon), views.move(porto, fiji)])).toEqual([null, null]);
   expect((await writes()).at(-1)).toEqual({ revision: 4, views: [porto, fiji] });
   expect(await views.move(lisbon, fiji)).toBe(stale);
   expect(await writes()).toHaveLength(3);
+
+  expect(await views.restore(lisbon)).toBeNull();
+  expect((await writes()).at(-1)).toEqual({ revision: 5, views: [porto, lisbon, fiji] });
 });
 
-it('puts a view back ahead of the one that followed it, wherever a move took that', async () => {
-  const { views } = await setup(list(3, lisbon, fiji, porto), list(4, fiji, porto), list(5, porto, fiji),
-    list(6, porto, lisbon, fiji));
-  await views.save('Porto', porto);
-  await views.remove(lisbon);
-  await views.move(porto, fiji);
-  expect(await views.restore(lisbon)).toBeNull();
-  expect(views.list).toEqual([porto, lisbon, fiji]);
+it.each([
+  ['Lisbon', lisbon, porto],
+  ['Porto', porto, lisbon]
+])('puts two neighbours back in their places, deleted and undone %s first', async (_, first, second) => {
+  const all = [lisbon, porto, fiji];
+  const without = all.filter((view) => view !== first);
+  const { views, writes } = await setup(list(3, ...all), list(4, ...without), list(5, fiji),
+    list(6, first, fiji), list(7, ...all));
+  await views.load();
+  expect(await views.remove(first)).toBeNull();
+  expect(await views.remove(second)).toBeNull();
+  expect(await views.restore(first)).toBeNull();
+  expect(await views.restore(second)).toBeNull();
+  expect((await writes()).map((write) => write.views)).toEqual([without, [fiji], [first, fiji], all]);
 });
 
 it('keeps the chosen copy through reload and rename so a stale update is refused', async () => {
@@ -86,7 +90,9 @@ it('serializes delete and Undo with the same ID and position, keeping the chosen
 it('remembers the server-assigned ID and normalized filter on save and update', async () => {
   const saved = { ...lisbon, id: 3, name: 'City' };
   const updated = { ...saved, query: 'family' };
-  const { views, writes } = await setup(list(3, lisbon, fiji, saved), list(4, lisbon, fiji, updated));
+  const again = { ...updated, query: 'friends' };
+  const { views, writes } = await setup(list(3, lisbon, fiji, saved), list(4, lisbon, fiji, updated),
+    list(5, lisbon, fiji, again));
   expect(await views.save('City', lisbon)).toBeNull();
   expect(views.last).toEqual(saved);
   expect(await views.update(saved, { ...saved, query: ' family ' })).toBeNull();
@@ -95,6 +101,12 @@ it('remembers the server-assigned ID and normalized filter on save and update', 
     { revision: 2, views: [lisbon, fiji, { ...saved, id: 0 }] },
     { revision: 3, views: [lisbon, fiji, { ...updated, query: ' family ' }] }
   ]);
+
+  // Another view chosen while an update is being saved stays chosen.
+  const updating = views.update(updated, again);
+  views.choose(fiji);
+  expect(await updating).toBeNull();
+  expect(views.last).toEqual(fiji);
 });
 
 it('reports validation and network failures and recovers on Retry', async () => {

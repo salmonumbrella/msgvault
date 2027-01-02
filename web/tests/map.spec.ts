@@ -40,11 +40,6 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.route('**/api/v1/map/views', async (route) => {
     if (route.request().method() === 'PUT') {
       const { revision, views } = route.request().postDataJSON() as typeof saved;
-      // Refused as the store refuses it.
-      if (views.some((view) => !String(view.name).trim())) {
-        await route.fulfill({ status: 400, json: { error: 'invalid_map_views', message: 'Give the view a name.' } });
-        return;
-      }
       saved = { revision: revision + 1, views: views.map((view) => ({ ...view, id: view.id || revision + 1 })) };
     }
     await route.fulfill({ json: saved });
@@ -294,13 +289,22 @@ for (const screen of ['desktop', 'phone'] as const) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`${theme} map, list and card have no axe violations`, async ({ page }) => {
+  test(`${theme} map, list, card, saved views and their dialog have no axe violations`, async ({ page }) => {
+    saved = { revision: 3, views: named(3) };
     await openMap(page);
     await setKitTheme(page, theme);
     await page.getByRole('button', { name: 'People in view' }).click();
     await page.getByRole('button', { name: 'Fit all' }).first().click();
     await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
     await expect(card(page)).toContainText('Eli Fictive');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+    await chooseView(page, 'Place 2');
+    await page.locator('.map-views-button').click();
+    await expect(views(page).getByRole('button', { name: 'Place 2', exact: true })).toHaveAttribute('aria-current', 'true');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await views(page).getByRole('button', { name: 'Save current view…' }).click();
+    await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 }
@@ -345,12 +349,18 @@ async function expectUncovered(locator: Locator): Promise<void> {
   })).toBe(true);
 }
 
-test('saves a view, goes back to it at once under reduced motion, and reopens it after a reload', async ({ page }) => {
+test('saves a view, goes back to it, and reopens it after a reload', async ({ page }) => {
   await openMap(page);
   const filter = page.getByRole('searchbox', { name: 'Filter people' });
   await filter.fill('lisbon');
   await expect(status(page)).toHaveText('3 in view, of 3 on the map');
   const home = await camera(page);
+  await page.locator('.map-views-button').click();
+  await views(page).getByRole('button', { name: 'Save current view…' }).click();
+  await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Save current view' })).toBeHidden();
+  await expect(page.locator('.map-views-button')).toBeFocused();
   await saveView(page, 'Home');
   expect(saved.views).toMatchObject([{ name: 'Home', query: 'lisbon' }]);
 
@@ -360,7 +370,6 @@ test('saves a view, goes back to it at once under reduced motion, and reopens it
   await expect(page.locator('.map-views-button')).toHaveText('Views');
 
   await chooseView(page, 'Home');
-  // Read without waiting: with reduced motion the map does not fly there.
   expect((await camera(page))[2]).toBeCloseTo(home[2]!, 5);
   await expect(filter).toHaveValue('lisbon');
   await expect(page.locator('.map-views-button')).toHaveText('Home');
@@ -371,18 +380,6 @@ test('saves a view, goes back to it at once under reduced motion, and reopens it
   await expect(page.locator('.map-views-button')).toHaveText('Home');
   await expect.poll(() => savedZoom(page)).toBeCloseTo(home[2]!, 5);
   await expect(filter).toHaveValue('lisbon');
-});
-
-test('says why Enter on a blank name is refused, and closes back to Views', async ({ page }) => {
-  await openMap(page);
-  await page.locator('.map-views-button').click();
-  await views(page).getByRole('button', { name: 'Save current view…' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Save current view' });
-  await dialog.getByRole('textbox', { name: 'Name' }).press('Enter');
-  await expect(dialog.getByRole('alert')).toHaveText('Give the view a name.');
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
-  await expect(page.locator('.map-views-button')).toBeFocused();
 });
 
 test('keeps the chosen view when the page is left on the way there', async ({ page }) => {
@@ -462,18 +459,3 @@ test.describe('on a touch phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });
-
-for (const theme of ['light', 'dark'] as const) {
-  test(`${theme} saved views and their dialog have no axe violations`, async ({ page }) => {
-    saved = { revision: 3, views: named(3) };
-    await openMap(page);
-    await setKitTheme(page, theme);
-    await chooseView(page, 'Place 2');
-    await page.locator('.map-views-button').click();
-    await expect(views(page).getByRole('button', { name: 'Place 2', exact: true })).toHaveAttribute('aria-current', 'true');
-    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-    await views(page).getByRole('button', { name: 'Save current view…' }).click();
-    await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused();
-    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-  });
-}
