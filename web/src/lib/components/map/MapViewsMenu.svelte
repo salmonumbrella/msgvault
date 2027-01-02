@@ -32,8 +32,8 @@
   let dialog = $state.raw<{ rename: MapView } | { save: ViewLocation } | null>(null);
   let announcement = $state('');
   let dragged = $state.raw<MapView | null>(null);
-  /** The gap the dragged view would drop into: 0 is above the first row. */
-  let dropAt = $state<number | null>(null);
+  /** The row under the dragged view, whose place it would take. */
+  let overID = $state<number | null>(null);
   let moving = false;
 
   const list = $derived(views.list);
@@ -95,15 +95,15 @@
     return refusal;
   }
 
-  async function move(view: MapView, to: number): Promise<void> {
-    // A second move before the first is saved would look like another browser's change.
-    if (moving || !list || to < 0 || to >= list.length) return;
+  async function move(view: MapView, target: MapView | undefined): Promise<void> {
+    // A second move before the first is saved would pick its place from the old order.
+    if (moving || !target || target.id === view.id) return;
     moving = true;
     const focused = document.activeElement as HTMLElement | null;
-    const refusal = await views.move(view, to);
+    const refusal = await views.move(view, target);
     moving = false;
     if (refusal) notify(refusal);
-    else announcement = `${view.name}, ${to + 1} of ${views.list?.length}`;
+    else announcement = `${view.name}, ${views.list!.findIndex((item) => item.id === view.id) + 1} of ${views.list!.length}`;
     await tick();
     // Moving a row in the page drops its focus.
     if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
@@ -113,7 +113,7 @@
     if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
     event.stopPropagation();
-    void move(view, index + (event.key === 'ArrowUp' ? -1 : 1));
+    void move(view, list?.[index + (event.key === 'ArrowUp' ? -1 : 1)]);
   }
 
   function startDrag(event: DragEvent, view: MapView): void {
@@ -126,27 +126,23 @@
     event.dataTransfer.setDragImage(row, 12, row.clientHeight / 2);
   }
 
-  function dragOver(event: DragEvent, index: number): void {
+  function dragOver(event: DragEvent, target: MapView): void {
     if (!dragged) return;
     event.preventDefault();
-    const { top, height } = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    dropAt = index + (event.clientY < top + height / 2 ? 0 : 1);
+    overID = target.id;
   }
 
-  function drop(event: DragEvent): void {
+  function drop(event: DragEvent, target: MapView): void {
     const view = dragged;
-    const gap = dropAt;
     endDrag();
-    if (!view || gap === null || !list) return;
+    if (!view) return;
     event.preventDefault();
-    const from = list.findIndex((item) => item.id === view.id);
-    const to = gap > from ? gap - 1 : gap;
-    if (from >= 0 && to !== from) void move(view, to);
+    void move(view, target);
   }
 
   function endDrag(): void {
     dragged = null;
-    dropAt = null;
+    overID = null;
   }
 </script>
 
@@ -168,13 +164,12 @@
       {/if}
       {#if list?.length}
         <ul class="views__list" ondragleave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dropAt = null;
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) overID = null;
         }}>
           {#each list as view, index (view.id)}
             <li class="view" data-map-view-id={view.id}
-              class:view--drop-before={dropAt === index}
-              class:view--drop-after={dropAt === list.length && index === list.length - 1}
-              ondragover={(event) => dragOver(event, index)} ondrop={drop}>
+              class:view--drop={overID === view.id && dragged?.id !== view.id}
+              ondragover={(event) => dragOver(event, view)} ondrop={(event) => drop(event, view)}>
               <!-- Firefox won't drag a button, so the grip is the part that drags. Alt+arrows move a view by keyboard. -->
               <span class="view__grip" draggable="true" aria-hidden="true"
                 ondragstart={(event) => startDrag(event, view)} ondragend={endDrag}>
@@ -198,11 +193,11 @@
                   </MenuTrigger>
                   <MenuContent ariaLabel={`${view.name} actions`}>
                     <MenuItem onselect={() => void openDialog(close, { rename: view })}>Rename…</MenuItem>
-                    <MenuItem disabled={index === 0} keyshortcuts="Alt+ArrowUp" onselect={() => void move(view, index - 1)}>
+                    <MenuItem disabled={index === 0} keyshortcuts="Alt+ArrowUp" onselect={() => void move(view, list[index - 1])}>
                       Move up
                       {#snippet trailing()}<span class="view__keys">Alt+↑</span>{/snippet}
                     </MenuItem>
-                    <MenuItem disabled={index === list.length - 1} keyshortcuts="Alt+ArrowDown" onselect={() => void move(view, index + 1)}>
+                    <MenuItem disabled={index === list.length - 1} keyshortcuts="Alt+ArrowDown" onselect={() => void move(view, list[index + 1])}>
                       Move down
                       {#snippet trailing()}<span class="view__keys">Alt+↓</span>{/snippet}
                     </MenuItem>
@@ -292,7 +287,6 @@
   }
 
   .view {
-    position: relative;
     display: flex;
     min-height: var(--control-h);
     align-items: center;
@@ -303,24 +297,10 @@
     background: var(--bg-surface-hover);
   }
 
-  /* Where the dragged view will land. */
-  .view--drop-before::before,
-  .view--drop-after::after {
-    position: absolute;
-    right: 0;
-    left: 0;
-    height: 2px;
-    background: var(--accent-blue);
-    content: '';
-    pointer-events: none;
-  }
-
-  .view--drop-before::before {
-    top: 0;
-  }
-
-  .view--drop-after::after {
-    bottom: 0;
+  /* Whose place the dragged view will take. */
+  .view--drop {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
   }
 
   .view__grip,

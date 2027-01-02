@@ -5,7 +5,7 @@ import type { MapView, MapViews as ViewsDocument } from '../api/generated/models
 type Edit = (views: MapView[]) => MapView[] | string;
 export type ViewLocation = Pick<MapView, 'west' | 'south' | 'east' | 'north' | 'query'>;
 
-const orderChanged = 'The order changed in another browser. Check it, then try again.';
+const viewsChanged = 'Your views have changed. Open Views to check them, then try again.';
 const saveFailed = "Couldn't save your views. Try again.";
 
 function matches(a: MapView, b: MapView) {
@@ -18,6 +18,8 @@ export class MapViews {
   failed = $state(false);
   last = $state.raw<MapView | null>(null);
   #revision = 0;
+  /** The IDs seen, in order, so a deleted view keeps a place to go back to. */
+  #order: number[] = [];
   #client: APIClient;
   #pending = Promise.resolve();
 
@@ -33,6 +35,15 @@ export class MapViews {
   }
 
   #apply(data: ViewsDocument) {
+    const order = data.views.map(view => view.id);
+    // A missing ID goes back before the one that followed it, which working from the end has placed.
+    for (let index = this.#order.length - 1; index >= 0; index--) {
+      const id = this.#order[index]!;
+      if (order.includes(id)) continue;
+      const next = order.indexOf(this.#order[index + 1]!);
+      order.splice(next < 0 ? order.length : next, 0, id);
+    }
+    this.#order = order;
     this.#revision = data.revision;
     this.list = data.views;
     this.failed = false;
@@ -48,50 +59,44 @@ export class MapViews {
   }
 
   /** Return a user-facing refusal, or null after saving. */
-  change(edit: Edit, options: { move?: boolean; saved?: (views: MapView[]) => void } = {}): Promise<string | null> {
-    const revision = this.#revision;
+  change(edit: Edit, saved?: (views: MapView[]) => void): Promise<string | null> {
     const result = this.#pending.then(async () => {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (!this.list) return saveFailed;
-        if (options.move && (attempt || revision !== this.#revision)) return orderChanged;
-        const views = edit(this.list.map(view => ({ ...view })));
-        if (typeof views === 'string') return views;
-        const { data, response, error } = await saveMapViews({ revision: this.#revision, views }, this.#client);
-        if (data) {
-          this.#apply(data);
-          options.saved?.(data.views);
-          return null;
-        }
-        if (response.status !== 409) {
-          return error?.error === 'invalid_map_views' && error.message ? error.message : saveFailed;
-        }
-        await this.#reload();
+      if (!this.list) return saveFailed;
+      const views = edit(this.list.map(view => ({ ...view })));
+      if (typeof views === 'string') return views;
+      const { data, response, error } = await saveMapViews({ revision: this.#revision, views }, this.#client);
+      if (data) {
+        this.#apply(data);
+        saved?.(data.views);
+        return null;
       }
-      return 'Saved views changed in another browser. Check them, then try again.';
+      if (response.status === 409) {
+        await this.#reload();
+        return viewsChanged;
+      }
+      return error?.error === 'invalid_map_views' && error.message ? error.message : saveFailed;
     }).catch(() => saveFailed);
     this.#pending = result.then(() => {});
     return result;
   }
 
   save(name: string, location: ViewLocation) {
-    return this.change(views => [...views, { ...location, id: 0, name }], {
-      saved: views => this.choose(views[views.length - 1])
-    });
+    return this.change(views => [...views, { ...location, id: 0, name }],
+      views => this.choose(views[views.length - 1]!));
   }
 
   #replace(view: MapView, replacement: MapView | null, saved: (views: MapView[]) => void, updating = false) {
     return this.change(views => {
       const index = views.findIndex(item => matches(item, view));
       if (index < 0) {
-        const action = updating
-          ? "If it's still listed, choose it to see the new version before you update it."
-          : 'Check your views, then try again.';
-        return `“${view.name}” was changed or deleted in another browser. ${action}`;
+        return updating
+          ? `“${view.name}” was changed or deleted in another browser. If it's still listed, choose it to see the new version before you update it.`
+          : viewsChanged;
       }
       if (replacement) views[index] = replacement;
       else views.splice(index, 1);
       return views;
-    }, { saved });
+    }, saved);
   }
 
   update(view: MapView, location: ViewLocation) {
@@ -109,28 +114,27 @@ export class MapViews {
 
   /** `removed` runs in the same tick as the list changes. */
   remove(view: MapView, removed?: () => void) {
-    return this.#replace(view, null, () => {
-      if (this.last?.id === view.id) this.last = null;
-      removed?.();
-    });
+    return this.#replace(view, null, () => removed?.());
   }
 
-  /** Puts a view back before the first of `following` still listed, else at the end. */
-  restore(view: MapView, following: number[]) {
+  /** Puts a view back before the first listed view that came after it, else at the end. */
+  restore(view: MapView) {
     return this.change(views => {
-      const next = following.map(id => views.findIndex(item => item.id === id)).find(index => index >= 0);
-      views.splice(next ?? views.length, 0, view);
+      const later = new Set(this.#order.slice(this.#order.indexOf(view.id) + 1));
+      const next = views.findIndex(item => later.has(item.id));
+      views.splice(next < 0 ? views.length : next, 0, view);
       return views;
     });
   }
 
-  move(view: MapView, index: number) {
+  /** Gives `view` the place of `target`. */
+  move(view: MapView, target: MapView) {
     return this.change(views => {
-      const from = views.findIndex(item => matches(item, view));
-      if (from < 0) return orderChanged;
-      views.splice(from, 1);
-      views.splice(index, 0, view);
+      const from = views.findIndex(item => item.id === view.id);
+      const to = views.findIndex(item => item.id === target.id);
+      if (from < 0 || to < 0) return viewsChanged;
+      views.splice(to, 0, ...views.splice(from, 1));
       return views;
-    }, { move: true });
+    });
   }
 }

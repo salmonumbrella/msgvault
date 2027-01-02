@@ -298,14 +298,14 @@
   function mapFilter(mapQuery: string): Partial<ExploreURLState> {
     return mapQuery.trim() === exploreState.current.mapQuery.trim() ? { mapQuery } : { mapQuery, mapView: null };
   }
-  function offerMapViewUndo(view: MapView, following: number[]): void {
-    const end: () => void = stageUndo(`Deleted “${view.name}”`, () => { end(); return restoreMapView(view, following); }, () => end(), 10_000);
+  function offerMapViewUndo(view: MapView): void {
+    const end: () => void = stageUndo(`Deleted “${view.name}”`, () => { end(); return restoreMapView(view); }, () => end(), 10_000);
   }
-  async function restoreMapView(view: MapView, following: number[]): Promise<void> {
-    const refusal = await mapViews.restore(view, following);
+  async function restoreMapView(view: MapView): Promise<void> {
+    const refusal = await mapViews.restore(view);
     if (refusal) {
       // Undo holds the only copy left, so it is offered again.
-      offerMapViewUndo(view, following);
+      offerMapViewUndo(view);
       return void showFlash(refusal, { tone: 'danger', durationMs: 8000 });
     }
     await tick();

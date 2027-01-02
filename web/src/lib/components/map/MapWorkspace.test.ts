@@ -28,6 +28,10 @@ function setup(props: Props = {}, respond = () => Response.json({ people }), res
     if (!new URL(request.url).pathname.endsWith('/map/views')) return respond();
     if (request.method !== 'PUT') return respondViews();
     const saved = await request.json();
+    // Refused as the store refuses it.
+    if (saved.views.some((view: { name: string }) => !view.name.trim())) {
+      return Response.json({ error: 'invalid_map_views', message: 'Give the view a name.' }, { status: 400 });
+    }
     return Response.json({ ...saved, revision: saved.revision + 1 });
   });
   const views = new MapViews(client);
@@ -226,6 +230,28 @@ describe('MapWorkspace', () => {
     expect(await screen.findByText('Lisbon, 2 of 2')).toBeTruthy();
     expect(views.list!.map((view) => view.name)).toEqual(['Fiji', 'Lisbon']);
     await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it.each([
+    ['Rename view', 'Lisbon actions', 'Rename', ''],
+    ['Save current view', null, 'Save', '   '],
+  ])('says why %s refuses the name and keeps it open', async (title, actions, submit, name) => {
+    setup();
+    await status('3 in view, of 3 on the map');
+    await press('Views');
+    await row('Lisbon');
+    if (actions) {
+      await press(actions);
+      await fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename…' }));
+    } else await press('Save current view…');
+
+    const dialog = await screen.findByRole('dialog', { name: title });
+    const input = within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Name' });
+    await fireEvent.input(input, { target: { value: name } });
+    await fireEvent.click(within(dialog).getByRole('button', { name: submit }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Give the view a name.');
+    expect(input.value).toBe(name);
+    expect(dialog.isConnected).toBe(true);
   });
 
   it('says how to place a person when no one is on the map', async () => {

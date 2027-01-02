@@ -704,12 +704,14 @@ the same list in the same order.
   you last chose or saved.
 - **Rename or delete it:** use the **…** menu beside its name. After you delete a
   view, you have 10 seconds to choose **Undo**.
-- **Reorder views:** drag the handle beside a name, press `Alt+Up` or `Alt+Down` on
-  the name, or use **Move up** and **Move down** in the **…** menu.
+- **Reorder views:** drag the handle beside a name onto the view whose place it
+  should take, press `Alt+Up` or `Alt+Down` on the name, or use **Move up** and
+  **Move down** in the **…** menu.
 
 You can keep up to 100 views. Each needs its own name of up to 60 characters, and a
-filter can have up to 200. If another browser changed or deleted the same view
-first, msgvault refuses your change and says so.
+filter can have up to 200. If your views changed somewhere else first, such as in
+another browser, msgvault doesn't save your change. It reads the new list and asks
+you to try again.
 
 A view doesn't keep the people a link limits the map to. Choosing a view moves the
 map but still shows only those people.

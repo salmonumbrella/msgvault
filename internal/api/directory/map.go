@@ -3,6 +3,8 @@ package directory
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"slices"
@@ -89,7 +91,12 @@ func (s *Handler) handleMapViews(w http.ResponseWriter, r *http.Request) {
 	var views store.MapViews
 	var err error
 	if r.Method == http.MethodPut {
-		if !apiwire.DecodeEntityRequest(w, r, &views, "map views") {
+		fields, ok := apiwire.DecodeEntityRequestFields(w, r, &views, "map views")
+		if !ok {
+			return
+		}
+		if field := missingMapViewField(fields["views"]); field != "" {
+			apiwire.WriteError(w, http.StatusBadRequest, "invalid_map_views", "Every view needs a value for "+field+".")
 			return
 		}
 		views, err = st.SaveMapViewsContext(r.Context(), views)
@@ -108,6 +115,23 @@ func (s *Handler) handleMapViews(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		apiwire.WriteJSON(w, http.StatusOK, views)
 	}
+}
+
+// missingMapViewField names a field that a view leaves out or sends as null. Decoding
+// alone would read it as an empty filter, a map edge at zero or a new view.
+func missingMapViewField(list jsontext.Value) string {
+	var views []map[string]jsontext.Value
+	if err := json.Unmarshal(list, &views); err != nil {
+		return "" // There is no list, which the store refuses.
+	}
+	for _, view := range views {
+		for _, field := range []string{"id", "name", "query", "west", "south", "east", "north"} {
+			if value, ok := view[field]; !ok || apiwire.IsJSONNull(value) {
+				return field
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Handler) handleMapPlaces(w http.ResponseWriter, r *http.Request) {

@@ -40,6 +40,11 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.route('**/api/v1/map/views', async (route) => {
     if (route.request().method() === 'PUT') {
       const { revision, views } = route.request().postDataJSON() as typeof saved;
+      // Refused as the store refuses it.
+      if (views.some((view) => !String(view.name).trim())) {
+        await route.fulfill({ status: 400, json: { error: 'invalid_map_views', message: 'Give the view a name.' } });
+        return;
+      }
       saved = { revision: revision + 1, views: views.map((view) => ({ ...view, id: view.id || revision + 1 })) };
     }
     await route.fulfill({ json: saved });
@@ -368,6 +373,18 @@ test('saves a view, goes back to it at once under reduced motion, and reopens it
   await expect(filter).toHaveValue('lisbon');
 });
 
+test('says why Enter on a blank name is refused, and closes back to Views', async ({ page }) => {
+  await openMap(page);
+  await page.locator('.map-views-button').click();
+  await views(page).getByRole('button', { name: 'Save current view…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Save current view' });
+  await dialog.getByRole('textbox', { name: 'Name' }).press('Enter');
+  await expect(dialog.getByRole('alert')).toHaveText('Give the view a name.');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('.map-views-button')).toBeFocused();
+});
+
 test('keeps the chosen view when the page is left on the way there', async ({ page }) => {
   // With motion, the map takes a while to get there.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -402,7 +419,7 @@ test('keeps a view across the date line', async ({ page }) => {
   expect(zoom).toBeCloseTo(4, 5);
 });
 
-test('drags a view up a long list and opens the last one\'s menu outside the list', async ({ page }) => {
+test('drags a view up and down a long list and opens the last one\'s menu outside the list', async ({ page }) => {
   saved = { revision: 40, views: named(40) };
   await openMap(page);
   await page.locator('.map-views-button').click();
@@ -410,6 +427,10 @@ test('drags a view up a long list and opens the last one\'s menu outside the lis
   await rows.nth(2).locator('[draggable]').dragTo(rows.nth(0), { targetPosition: { x: 60, y: 4 } });
   await expect(rows.first()).toContainText('Place 3');
   expect(saved.views.slice(0, 3).map((view) => view.name)).toEqual(['Place 3', 'Place 1', 'Place 2']);
+  // Dropped on a row, a view takes that row's place, wherever on the row the drop is.
+  await rows.nth(0).locator('[draggable]').dragTo(rows.nth(2), { targetPosition: { x: 60, y: 4 } });
+  await expect(rows.nth(2)).toContainText('Place 3');
+  expect(saved.views.slice(0, 3).map((view) => view.name)).toEqual(['Place 1', 'Place 2', 'Place 3']);
 
   await expectUncovered(views(page).getByRole('button', { name: 'Save current view…' }));
   await views(page).getByRole('button', { name: 'Place 40 actions' }).click();

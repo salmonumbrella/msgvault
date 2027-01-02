@@ -1360,7 +1360,8 @@ views in display order:
 To add, edit, reorder, or delete views, change the list you read and send all of it
 back with `PUT`, including its `revision`. The response is the saved list with the
 next revision. An archive with no saved views returns revision `0` and an empty
-list.
+list. Every view you send needs all seven fields shown above. A field that is
+missing or `null` returns `400` / `invalid_map_views` with a message naming it.
 
 | Field | Rule |
 | --- | --- |

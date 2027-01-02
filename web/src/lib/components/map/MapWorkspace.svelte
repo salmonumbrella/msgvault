@@ -30,8 +30,8 @@
     /** Commits words still being typed, before the filter is read. */
     beforeRead: () => void;
     onViewChange: (patch: { mapView: number | null; mapQuery?: string }, history: 'push' | 'replace') => void;
-    /** A view was deleted; `following` are the IDs after it, which Undo puts it back before. */
-    onViewDeleted: (view: MapView, following: number[]) => void;
+    /** A view was deleted, so Undo can be offered. */
+    onViewDeleted: (view: MapView) => void;
   }
 
   let { client, query, chosen, onOpenPerson, onShowEveryone, views, view, beforeRead, onViewChange, onViewDeleted }: Props = $props();
@@ -179,15 +179,13 @@
   }
 
   async function deleteView(target: MapView): Promise<void> {
-    const ids = views.list?.map((item) => item.id) ?? [];
-    const following = ids.slice(ids.indexOf(target.id) + 1);
     beforeRead();
     // Off the address as the list changes, before it can say the view was deleted elsewhere.
     const refusal = await views.remove(target, () => {
       if (view === target.id) onViewChange({ mapView: null }, 'replace');
     });
     if (refusal) showFlash(refusal, { tone: 'danger', durationMs: 8000 });
-    else onViewDeleted(target, following);
+    else onViewDeleted(target);
   }
 
   $effect(() => {

@@ -188,18 +188,19 @@ describe('AppShell on Map', () => {
     done();
   });
 
-  it('puts two deleted views back in their order, the first deleted first', async () => {
+  it.each([['Lisbon', 'Porto'], ['Porto', 'Lisbon']])('puts %s and %s back in their order, deleted and undone in that order', async (first, second) => {
     const porto = { ...lisbon, id: 3, name: 'Porto' };
     const { done } = await openLisbon(porto, fiji);
-    await deleteView('Lisbon');
-    await waitFor(() => expect(names()).toEqual(['Porto', 'Fiji']));
-    await deleteView('Porto');
+    const all = ['Lisbon', 'Porto', 'Fiji'];
+    await deleteView(first);
+    await waitFor(() => expect(names()).toEqual(all.filter((name) => name !== first)));
+    await deleteView(second);
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(2));
 
     await fireEvent.click(screen.getAllByRole('button', { name: 'Undo' })[0]!);
-    await waitFor(() => expect(names()).toEqual(['Lisbon', 'Fiji']));
+    await waitFor(() => expect(names()).toEqual(all.filter((name) => name !== second)));
     await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(names()).toEqual(['Lisbon', 'Porto', 'Fiji']));
+    await waitFor(() => expect(names()).toEqual(all));
     done();
   });
 

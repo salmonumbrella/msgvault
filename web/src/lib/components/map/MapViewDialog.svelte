@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { appShortcuts, Button, Modal, TextInput } from '@kenn-io/kit-ui';
+  import { TextInput } from '@kenn-io/kit-ui';
   import { onMount, untrack } from 'svelte';
+  import Dialog from '../common/Dialog.svelte';
 
   interface Props {
     title: string;
@@ -21,15 +22,13 @@
 
   // Not TextInput's autofocus: it focuses before Modal's focus trap records the
   // element to restore on close, so closing would drop focus to the body.
-  // The dialog's own scope keeps Escape and the shell shortcuts away from the page behind it.
   onMount(() => {
     nameInput?.select();
     nameInput?.focus();
-    return appShortcuts.pushScope('map-view-dialog');
   });
 
   async function save(): Promise<void> {
-    if (!name.trim() || saving) return;
+    if (saving) return;
     saving = true;
     error = '';
     const refusal = await onSave(name);
@@ -37,13 +36,10 @@
     if (refusal) error = refusal;
     else onclose();
   }
-
-  function requestClose(): void {
-    if (!saving) onclose();
-  }
 </script>
 
-<Modal {title} onclose={requestClose} closeOnOverlayClick={!saving}>
+<Dialog {title} width="small" {onclose} primaryLabel={submitLabel} onprimary={() => void save()} busy={saving}>
+  <!-- With one field and no submit button, Enter submits. -->
   <form
     aria-busy={saving}
     onsubmit={(event) => {
@@ -54,18 +50,13 @@
     <label>Name<TextInput ariaLabel="Name" bind:value={name} bind:inputEl={nameInput} autocomplete="off" block /></label>
     {#if note}<p class="note">{note}</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <div class="actions">
-      <Button surface="soft" label="Cancel" disabled={saving} onclick={requestClose} />
-      <Button type="submit" tone="info" surface="solid" label={submitLabel} disabled={saving || !name.trim()} />
-    </div>
   </form>
-</Modal>
+</Dialog>
 
 <style>
   form {
     display: grid;
-    gap: var(--space-4);
-    min-width: min(28rem, 80vw);
+    gap: var(--space-pane);
   }
   label {
     display: grid;
@@ -76,17 +67,11 @@
   p {
     margin: 0;
     font-size: var(--font-size-sm);
-    overflow-wrap: anywhere;
   }
   .note {
     color: var(--text-muted);
   }
   .error {
     color: var(--text-danger);
-  }
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-2);
   }
 </style>

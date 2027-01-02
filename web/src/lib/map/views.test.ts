@@ -5,6 +5,8 @@ import { fiji, lisbon } from '../components/map/people.test-support';
 import { MapViews } from './views.svelte';
 
 const changed = { ...lisbon, query: 'family' };
+const porto = { ...lisbon, id: 3, name: 'Porto' };
+const stale = 'Your views have changed. Open Views to check them, then try again.';
 const list = (revision: number, ...views: MapView[]) => Response.json({ revision, views });
 const conflict = () => Response.json({ error: 'map_views_changed' }, { status: 409 });
 
@@ -15,41 +17,50 @@ async function setup(...responses: Response[]) {
   await views.load();
   const writes = () => Promise.all(fetch.mock.calls.flatMap(([input]) => {
     const request = input as Request;
-    return request.method === 'PUT' ? [request.json()] : [];
+    return request.method === 'PUT' ? [request.clone().json()] : [];
   }));
   return { views, writes };
 }
 
-it('reapplies a rename to the latest list without losing another edit', async () => {
+it('writes once on a conflict, shows the new list, and saves on the second try', async () => {
   const renamed = { ...fiji, name: 'Islands' };
   const { views, writes } = await setup(conflict(), list(3, changed, fiji), list(4, changed, renamed));
+  expect(await views.rename(fiji, renamed.name)).toBe(stale);
+  expect(views.list).toEqual([changed, fiji]);
+  expect(await writes()).toHaveLength(1);
+
   expect(await views.rename(fiji, renamed.name)).toBeNull();
   expect(await writes()).toEqual([
     { revision: 2, views: [lisbon, renamed] },
     { revision: 3, views: [changed, renamed] }
   ]);
-  expect(views.list).toEqual([changed, renamed]);
 });
 
-it('refuses a rename or delete when the view changed', async () => {
+it('still refuses a view changed elsewhere on the second try', async () => {
   const { views, writes } = await setup(conflict(), list(3, changed, fiji));
-  expect(await views.rename(lisbon, 'City')).toContain('Check your views, then try again.');
-  expect(await views.remove(lisbon)).toContain('changed or deleted in another browser');
+  expect(await views.rename(lisbon, 'City')).toBe(stale);
+  expect(await views.rename(lisbon, 'City')).toBe(stale);
+  expect(await views.remove(lisbon)).toBe(stale);
   expect(await writes()).toHaveLength(1);
 });
 
-it('shows the new order without retrying a move', async () => {
-  const { views, writes } = await setup(conflict(), list(3, fiji, lisbon));
-  expect(await views.move(fiji, 0)).toContain('The order changed');
-  expect(await writes()).toEqual([{ revision: 2, views: [fiji, lisbon] }]);
-  expect(views.list).toEqual([fiji, lisbon]);
+it('moves a view while its own delete is still being saved', async () => {
+  const { views, writes } = await setup(list(3, lisbon, fiji, porto), list(4, fiji, porto), list(5, porto, fiji));
+  await views.save('Porto', porto);
+  expect(await Promise.all([views.remove(lisbon), views.move(porto, fiji)])).toEqual([null, null]);
+  expect((await writes()).at(-1)).toEqual({ revision: 4, views: [porto, fiji] });
+  expect(await views.move(lisbon, fiji)).toBe(stale);
+  expect(await writes()).toHaveLength(3);
 });
 
-it('stops after one retry and shows the latest list if both writes conflict', async () => {
-  const { views, writes } = await setup(conflict(), list(3, changed, fiji), conflict(), list(4, changed));
-  expect(await views.rename(fiji, 'Islands')).toContain('changed in another browser');
-  expect(await writes()).toHaveLength(2);
-  expect(views.list).toEqual([changed]);
+it('puts a view back ahead of the one that followed it, wherever a move took that', async () => {
+  const { views } = await setup(list(3, lisbon, fiji, porto), list(4, fiji, porto), list(5, porto, fiji),
+    list(6, porto, lisbon, fiji));
+  await views.save('Porto', porto);
+  await views.remove(lisbon);
+  await views.move(porto, fiji);
+  expect(await views.restore(lisbon)).toBeNull();
+  expect(views.list).toEqual([porto, lisbon, fiji]);
 });
 
 it('keeps the chosen copy through reload and rename so a stale update is refused', async () => {
@@ -64,12 +75,12 @@ it('keeps the chosen copy through reload and rename so a stale update is refused
   expect(await writes()).toHaveLength(1);
 });
 
-it('serializes delete and Undo with the same ID and position', async () => {
+it('serializes delete and Undo with the same ID and position, keeping the chosen view', async () => {
   const { views, writes } = await setup(list(3, fiji), list(4, lisbon, fiji));
   views.choose(lisbon);
-  expect(await Promise.all([views.remove(lisbon), views.restore(lisbon, [fiji.id])])).toEqual([null, null]);
+  expect(await Promise.all([views.remove(lisbon), views.restore(lisbon)])).toEqual([null, null]);
   expect(await writes()).toEqual([{ revision: 2, views: [fiji] }, { revision: 3, views: [lisbon, fiji] }]);
-  expect(views.last).toBeNull();
+  expect(views.last).toEqual(lisbon);
 });
 
 it('remembers the server-assigned ID and normalized filter on save and update', async () => {
