@@ -1466,6 +1466,95 @@ func TestPublishedParticipantContactComparedWithSavedEmail(t *testing.T) {
 	}
 }
 
+func singleContactCard(version, field string) []byte {
+	return []byte("BEGIN:VCARD\r\nVERSION:" + version + "\r\nUID:person\r\nFN:Dana Example\r\nN:Example;Dana;;;\r\n" + field + "\r\nEND:VCARD\r\n")
+}
+
+func TestImportedContactEditKeepsPhoneType(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	body := singleContactCard("4.0", "TEL;TYPE=cell:+12025551111")
+	_, service, st, id := syncedImportFixture(t, body)
+	profile, err := st.GetPersonProfileContext(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, profile.ContactPoints, 1)
+	env := profile.ContactPoints[0].Envelope
+	_, err = st.ApplyPersonProfilePatchContext(ctx, id, profile.Person.Revision, store.PersonProfilePatch{
+		ContactPoints: &store.PersonContactPointPatch{
+			Supersede: []int64{env.ID},
+			Add: []store.PersonContactPointInput{{
+				AddressKind: store.ContactAddressPhone, OriginalValue: "+12025559999",
+				Envelope: store.ValueEnvelopeInput{
+					Source: store.ProvenanceUser, Ordinal: &env.Ordinal,
+					TypeTokens: env.TypeTokens, TypeLabel: env.TypeLabel, Pref: env.Pref,
+				},
+			}},
+		},
+	})
+	require.NoError(t, err)
+	preview, err := service.PreviewPublication(ctx, id)
+	require.NoError(t, err)
+	assert.Contains(t, preview.VCard, "TEL;TYPE=cell:+12025559999\r\n")
+	assert.NotContains(t, preview.VCard, "+12025551111")
+}
+
+func TestImportedContactParameters(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		version, params string
+		tokens          []string
+		pref            *int
+	}{
+		{"4.0", "TYPE=voice,work;PREF=02", []string{"voice", "work"}, new(2)},
+		{"4.0", "TYPE=voice;TYPE=work", []string{"voice", "work"}, nil},
+		{"3.0", "TYPE=pref", []string{}, new(1)},
+	} {
+		t.Run(tc.params, func(t *testing.T) {
+			body := singleContactCard(tc.version, "TEL;"+tc.params+":+12025551111")
+			fixture, service, st, id := syncedImportFixture(t, body)
+			points, err := st.ListPersonContactPointsContext(t.Context(), id, true)
+			require.NoError(t, err)
+			require.Len(t, points, 1)
+			assert.Equal(t, tc.tokens, points[0].Envelope.TypeTokens)
+			assert.Equal(t, tc.pref, points[0].Envelope.Pref)
+			preview, err := service.PreviewPublication(t.Context(), id)
+			require.NoError(t, err)
+			want, err := SemanticHash(body)
+			require.NoError(t, err)
+			got, err := SemanticHash([]byte(preview.VCard))
+			require.NoError(t, err)
+			assert.Equal(t, want, got, preview.VCard)
+			require.NoError(t, service.PublishPerson(t.Context(), id))
+			assert.Zero(t, fixture.puts)
+		})
+	}
+}
+
+func TestImportedContactMalformedParameters(t *testing.T) {
+	t.Parallel()
+	body := singleContactCard("4.0", "TEL;TYPE=home,bad^nvalue;PREF=101:+12025551111")
+	_, _, st, id := syncedImportFixture(t, body)
+	points, err := st.ListPersonContactPointsContext(t.Context(), id, true)
+	require.NoError(t, err)
+	require.Len(t, points, 1)
+	assert.Equal(t, []string{"home"}, points[0].Envelope.TypeTokens)
+	assert.Nil(t, points[0].Envelope.Pref)
+}
+
+func TestImportedContactRemoteLabelChange(t *testing.T) {
+	t.Parallel()
+	body := singleContactCard("4.0", "EMAIL;TYPE=home:dana@example.test")
+	fixture, service, st, id := publishedImportFixture(t, body)
+	fixture.setRemote(bytes.Replace(body, []byte("TYPE=home"), []byte("TYPE=work;PREF=1"), 1), `"remote-2"`)
+	_, err := service.Sync(t.Context(), SyncOptions{Full: true})
+	require.NoError(t, err)
+	points, err := st.ListPersonContactPointsContext(t.Context(), id, true)
+	require.NoError(t, err)
+	require.Len(t, points, 1)
+	assert.Equal(t, []string{"work"}, points[0].Envelope.TypeTokens)
+	assert.Equal(t, new(1), points[0].Envelope.Pref)
+}
+
 func TestPublishUneditedImportKeepsPhoneLines(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

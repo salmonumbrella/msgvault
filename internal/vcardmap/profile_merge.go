@@ -387,7 +387,14 @@ func withoutUsedPropID(property vcard.Property, used map[string]struct{}) vcard.
 
 func (p *projectedProperty) withCarriedParameters(property, original vcard.Property) vcard.Property {
 	for _, name := range p.CarriedParameters {
-		if len(property.ParametersNamed(name)) > 0 {
+		// A bound imported contact still owns its original spelling. The
+		// editable row loses TYPE grouping and leading zeros in PREF, both
+		// of which affect the card's semantic hash.
+		if p.Owner.Table == ownerContactPoint.table && (name == "TYPE" || name == "PREF") {
+			property.Parameters = slices.DeleteFunc(property.Parameters, func(param vcard.Parameter) bool {
+				return strings.EqualFold(param.Name, name)
+			})
+		} else if len(property.ParametersNamed(name)) > 0 {
 			continue
 		}
 		property.Parameters = append(property.Parameters, original.ParametersNamed(name)...)

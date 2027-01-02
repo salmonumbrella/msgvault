@@ -282,6 +282,28 @@ func PropertyValue(version Version, property Property) (string, error) {
 	return UnescapeText(property.RawValue)
 }
 
+// ContactPointParameters extracts editable labels and preference without
+// rejecting a readable phone number or email for a malformed parameter.
+func ContactPointParameters(property Property) (tokens []string, pref *int) {
+	rank := Preference(property)
+	for _, parameter := range property.ParametersNamed("TYPE") {
+		for _, value := range parameter.Values {
+			token := strings.TrimSpace(value.Decoded)
+			if strings.EqualFold(token, "pref") {
+				if rank == 0 {
+					rank = 1
+				}
+			} else if validToken(token) {
+				tokens = append(tokens, token)
+			}
+		}
+	}
+	if rank != 0 {
+		pref = &rank
+	}
+	return tokens, pref
+}
+
 // ContactPointValue decodes contact values and retains complete telephone URIs.
 func ContactPointValue(version Version, property Property) (value, uri string, err error) {
 	value, err = PropertyValue(version, property)

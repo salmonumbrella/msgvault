@@ -134,12 +134,18 @@
     void tick().then(() => formElement?.querySelector<HTMLElement>('input, select')?.focus());
   });
 
-  const ordinal = initialCurrent?.envelope.ordinal ?? 0;
   const supersede = initialCurrent ? [initialCurrent.envelope.id] : [];
-  const envelope = (): GeneratedValueEnvelopeInput => ({
-    source: 'user',
-    ...(initialCurrent && sameDiscriminator() ? { ordinal } : {}),
-  });
+  function envelope(): GeneratedValueEnvelopeInput {
+    if (!initialCurrent || !sameDiscriminator()) return { source: 'user' };
+    const saved = initialCurrent.envelope;
+    return {
+      source: 'user',
+      ordinal: saved.ordinal,
+      ...(initialSection === 'contact_points' || initialSection === 'addresses'
+        ? keep(saved, ['type_tokens', 'type_label', 'pref'])
+        : {}),
+    };
+  }
 
   function dateParts(value: string): GeneratedPartialDate | undefined {
     const yearBearing = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(value);
@@ -288,8 +294,8 @@
                 address_kind: addressKind,
                 ...(street
                   ? { original_value: street, street_address: street }
-                  : initialCurrent?.original_value.trim()
-                    ? { original_value: initialCurrent.original_value }
+                  : !currentAddress?.street_address?.trim() && currentAddress?.original_value.trim()
+                    ? { original_value: currentAddress.original_value }
                     : {}),
                 ...(locality.trim() ? { locality: locality.trim() } : {}),
                 ...(region.trim() ? { region: region.trim() } : {}),

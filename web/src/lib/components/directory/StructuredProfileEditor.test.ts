@@ -59,6 +59,7 @@ const savedAddress = postalAddress('12 Maple Ave, Apt 4', {
   envelope: envelope(23, { source: 'carddav_import' }),
 });
 const matchingStreet = '12 Maple Avenue, Unit 4';
+const labels = { type_tokens: ['work', 'X-office'], type_label: 'Office', pref: 2 };
 
 describe('StructuredProfileEditor', () => {
   it('supersedes a contact point with generated user provenance and no fabricated actor', async () => {
@@ -70,7 +71,7 @@ describe('StructuredProfileEditor', () => {
       identity_key: 'old-email-key', normalized_value: 'old@example.test',
       normalization: 'email',
       normalization_version: 1,
-      envelope: { id: 11, ordinal: 2, source: 'archive_observation', created_at: when, updated_at: when, vcard: {} },
+      envelope: envelope(11, { ordinal: 2, source: 'archive_observation', ...labels }),
     } satisfies PersonContactPoint;
     render(StructuredProfileEditor, { controller, section: 'contact_points', current });
 
@@ -84,7 +85,7 @@ describe('StructuredProfileEditor', () => {
           {
             address_kind: 'email',
             original_value: 'alice@example.test',
-            envelope: { source: 'user', ordinal: 2 },
+            envelope: { source: 'user', ordinal: 2, ...labels },
           },
         ],
         supersede: [11],
@@ -109,7 +110,7 @@ describe('StructuredProfileEditor', () => {
       normalization_version: 1,
       service_slug: 'signal',
       uri: 'tel:+15550100',
-      envelope: { id: 12, ordinal: 2, source: 'carddav_import', created_at: when, updated_at: when, vcard: {} },
+      envelope: envelope(12, { ordinal: 2, source: 'carddav_import', ...labels }),
     } satisfies PersonContactPoint;
     render(StructuredProfileEditor, { controller, section: 'contact_points', current });
 
@@ -118,7 +119,7 @@ describe('StructuredProfileEditor', () => {
 
     await waitFor(() => expect(requests).toHaveLength(1));
     const body = (await requests[0]!.clone().json()) as { contact_points: { add: Array<Record<string, unknown>> } };
-    expect(body.contact_points.add[0]).toMatchObject({ original_value: number });
+    expect(body.contact_points.add[0]).toMatchObject({ original_value: number, envelope: { source: 'user', ordinal: 2, ...labels } });
     expect(body.contact_points.add[0]!.uri).toBe(uri);
   });
 
@@ -328,6 +329,48 @@ describe('StructuredProfileEditor', () => {
     });
   });
 
+  it('asks for an address component when the only street is cleared', async () => {
+    const { controller, requests } = requestHarness();
+    render(StructuredProfileEditor, { controller, section: 'addresses', current: postalAddress() });
+    await fireEvent.input(screen.getByLabelText('Street address'), { target: { value: '' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    expect(requests).toHaveLength(0);
+    expect((await screen.findByRole('alert')).textContent).toContain('Enter at least one address component.');
+  });
+
+  it('keeps the city without resending the cleared street as original text', async () => {
+    const { controller, requests } = requestHarness();
+    const current = postalAddress('12 Maple Street', { locality: 'Exampleville' });
+    render(StructuredProfileEditor, { controller, section: 'addresses', current });
+    await fireEvent.input(screen.getByLabelText('Street address'), { target: { value: '' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await expect(requests[0]!.clone().json()).resolves.toEqual({
+      addresses: {
+        add: [{ address_kind: 'postal', locality: 'Exampleville', envelope: { source: 'user', ordinal: 0 } }],
+        supersede: [11],
+      },
+    });
+  });
+
+  it('keeps an unsplit address when adding a city', async () => {
+    const { controller, requests } = requestHarness();
+    const current = postalAddress('12 Maple Street', { street_address: undefined, envelope: envelope(11, labels) });
+    render(StructuredProfileEditor, { controller, section: 'addresses', current });
+    await fireEvent.input(screen.getByLabelText('Locality'), { target: { value: 'Exampleville' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await expect(requests[0]!.clone().json()).resolves.toEqual({
+      addresses: {
+        add: [{
+          address_kind: 'postal', original_value: '12 Maple Street', locality: 'Exampleville',
+          envelope: { source: 'user', ordinal: 0, ...labels },
+        }],
+        supersede: [11],
+      },
+    });
+  });
+
   it('edits an address represented by free text and geo without inventing a street', async () => {
     const { controller, requests } = requestHarness();
     const current = {
@@ -482,7 +525,7 @@ describe('StructuredProfileEditor', () => {
         timezone: 'Etc/UTC',
         country_code: 'TS',
         place_uri: 'https://example.test/place',
-        envelope: { id: 23, ordinal: 5, source: 'vcard_import', created_at: when, updated_at: when, vcard: {} },
+        envelope: envelope(23, { ordinal: 5, source: 'vcard_import', ...labels }),
       },
       expected: {
         addresses: {
@@ -504,7 +547,7 @@ describe('StructuredProfileEditor', () => {
               timezone: 'Etc/UTC',
               country_code: 'TS',
               place_uri: 'https://example.test/place',
-              envelope: { source: 'user', ordinal: 5 },
+              envelope: { source: 'user', ordinal: 5, ...labels },
             },
           ],
           supersede: [23],
