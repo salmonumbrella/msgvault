@@ -4256,9 +4256,10 @@ func (s *Server) handleDeepSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	const bodyScope = "body"
+	const aggregateScope = "aggregate"
 	scope := r.URL.Query().Get("scope")
-	if scope != "" && scope != bodyScope {
-		apiwire.WriteError(w, http.StatusBadRequest, "invalid_scope", "Invalid search scope. Must be 'body' or omitted")
+	if scope != "" && scope != bodyScope && scope != aggregateScope {
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_scope", "Invalid search scope. Must be 'body', 'aggregate' or omitted")
 		return
 	}
 
@@ -4277,7 +4278,19 @@ func (s *Server) handleDeepSearch(w http.ResponseWriter, r *http.Request) {
 			"Body-scoped search requires at least one free-text term")
 		return
 	}
-	if filter.SourceIDs != nil {
+	if scope == aggregateScope {
+		params := r.URL.Query()
+		view, ok := queryapi.ParseViewType(params.Get("view_type"))
+		if !ok {
+			apiwire.WriteError(w, http.StatusBadRequest, "invalid_view_type", "aggregate search requires a valid view_type")
+			return
+		}
+		if !params.Has("aggregate_key") {
+			apiwire.WriteError(w, http.StatusBadRequest, "missing_aggregate_key", "aggregate search requires aggregate_key")
+			return
+		}
+		filter.SearchRow = &query.SearchRow{View: view, Key: params.Get("aggregate_key")}
+	} else if filter.SourceIDs != nil {
 		apiwire.WriteError(w, http.StatusBadRequest, "unsupported_filter",
 			"Deep search does not support source_ids filters")
 		return

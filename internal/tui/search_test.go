@@ -14,10 +14,85 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
+	"go.kenn.io/msgvault/internal/testutil/dbtest"
 	"go.kenn.io/msgvault/internal/tui/actions"
 	"go.kenn.io/msgvault/internal/tui/tuitest"
 	"go.kenn.io/msgvault/internal/vector"
 )
+
+func TestOpenedSearchRowBodyMatches(t *testing.T) {
+	tdb := dbtest.NewTestDB(t, "../store/schema.sql")
+	tdb.SeedStandardDataSet()
+	_, err := tdb.DB.ExecContext(t.Context(), "UPDATE message_bodies SET body_text = 'zebra' WHERE message_id IN (1, 2)")
+	require.NoError(t, err)
+	tdb.EnableFTS()
+	engine := query.NewSQLiteEngine(tdb.DB)
+	rows, err := engine.SubAggregate(t.Context(), query.MessageFilter{}, query.ViewSenders, query.AggregateOptions{SearchQuery: "zebra"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.EqualValues(t, 2, rows[0].Count)
+	m := NewBuilder().WithRows(rows...).WithViewType(query.ViewSenders).
+		WithAccounts(query.AccountInfo{ID: 1, SourceType: "gmail", Identifier: "test@gmail.com"}).Build()
+	m.engine = engine
+	m.actions = actions.NewController(engine, t.TempDir(), nil)
+	m.searchQuery = "zebra"
+	m, cmd := applyAggregateKeyWithCmd(t, m, keyEnter())
+	for _, msg := range tuitest.RunBatch(t, cmd) {
+		m = sendMsg(t, m, msg)
+	}
+	require.NoError(t, m.err)
+	require.Len(t, m.messages, 2)
+	stage := func(list Model, k rune) {
+		t.Helper()
+		if k == 'd' {
+			list, _ = sendKey(t, list, key('S'))
+		}
+		list, cmd := sendKey(t, list, key(k))
+		if cmd != nil {
+			list = finishDeletionResolution(t, list, cmd)
+		}
+		require.NotNil(t, list.pendingManifest, list.modalResult)
+		assert.ElementsMatch(t, []string{"msg1", "msg2"}, list.pendingManifest.GmailIDs)
+	}
+	stage(m, 'D')
+	for _, k := range []tea.KeyPressMsg{key('g'), key('/'), keyEsc(), keyEsc()} {
+		m, _ = sendKey(t, m, k)
+	}
+	assertLevel(t, m, levelMessageList)
+	stage(m, 'D')
+	stage(m, 'd')
+
+	m, _ = sendKey(t, m, key('g'))
+	m, _ = sendKey(t, m, key('a'))
+	assertLevel(t, m, levelMessageList)
+	assert.Equal(t, actions.SearchModeFast, m.searchMode)
+}
+
+func TestOpenedSearchRowRecipientName(t *testing.T) {
+	tdb := dbtest.NewTestDB(t, "../store/schema.sql")
+	tdb.SeedStandardDataSet()
+	_, err := tdb.DB.ExecContext(t.Context(), "UPDATE message_recipients SET display_name = 'Caz' WHERE participant_id = 3")
+	require.NoError(t, err)
+	tdb.EnableFTS()
+	engine := query.NewSQLiteEngine(tdb.DB)
+	// Message 1 went to both Bob and Carol.
+	filter := query.MessageFilter{Recipient: "bob@company.org"}
+	rows, err := engine.SubAggregate(t.Context(), filter, query.ViewRecipientNames, query.AggregateOptions{SearchQuery: "Caz"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "Caz", rows[0].Key)
+	m := NewBuilder().WithRows(rows...).WithLevel(levelDrillDown).WithViewType(query.ViewRecipientNames).Build()
+	m.engine = engine
+	m.drillFilter = filter
+	m.searchQuery = "Caz"
+	m, cmd := applyAggregateKeyWithCmd(t, m, keyEnter())
+	for _, msg := range tuitest.RunBatch(t, cmd) {
+		m = sendMsg(t, m, msg)
+	}
+	require.NoError(t, m.err)
+	require.Len(t, m.messages, 1)
+	assert.Equal(t, int64(1), m.messages[0].ID)
+}
 
 type recordingSemanticSearcher struct {
 	request  query.SemanticMessageSearchRequest
@@ -1690,9 +1765,8 @@ func TestEscKeepsInheritedSearch(t *testing.T) {
 				assert.Fail("the group's search must not be dropped")
 				return nil, nil
 			}
-			engine.SearchFastWithStatsFunc = func(
-				_ context.Context, q *search.Query, _ string, _ query.MessageFilter,
-				_ query.ViewType, _, _ int,
+			engine.SearchDeepWithStatsFunc = func(
+				_ context.Context, q *search.Query, _ query.MessageFilter, _, _ int,
 			) (*query.SearchFastResult, error) {
 				gotTerms = q.TextTerms
 				return &query.SearchFastResult{}, nil

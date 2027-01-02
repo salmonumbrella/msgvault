@@ -37398,9 +37398,19 @@ paths:
           required: true
           schema:
             type: string
-        - description: "Exact search scope: body; omit for composite full-text search"
+        - description: "Search scope: body or aggregate; omit for composite full-text search"
           in: query
           name: scope
+          schema:
+            type: string
+        - description: Aggregate view; required for scope=aggregate
+          in: query
+          name: view_type
+          schema:
+            type: string
+        - description: Displayed row key; required for scope=aggregate, may be empty
+          in: query
+          name: aggregate_key
           schema:
             type: string
         - description: JSON list of account scopes that intersect, for structured clients
@@ -37470,7 +37480,7 @@ paths:
           schema:
             format: int64
             type: integer
-        - description: Source IDs; repeat or comma-separate values; not supported by deep search
+        - description: Source IDs; repeat or comma-separate values; requires scope=aggregate
           in: query
           name: source_ids
           schema:

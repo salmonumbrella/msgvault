@@ -9167,6 +9167,27 @@ func TestHandleFilteredMessagesUsesSourceIDsAndEchoesThem(t *testing.T) {
 	assertions.Equal([]any{float64(7), float64(8)}, response["applied_source_ids"])
 }
 
+func TestHandleDeepSearchAggregate(t *testing.T) {
+	t.Parallel()
+	var captured query.MessageFilter
+	engine := &querytest.MockEngine{
+		SearchDeepWithStatsFunc: func(_ context.Context, _ *search.Query, filter query.MessageFilter, _, _ int) (*query.SearchFastResult, error) {
+			captured = filter
+			return &query.SearchFastResult{}, nil
+		},
+	}
+	srv := newTestServerWithEngine(t, engine)
+	const path = "/api/v1/search/deep?q=needle&scope=aggregate&source_ids=7,8"
+	for _, params := range []string{"&aggregate_key=x", "&view_type=bad&aggregate_key=x", "&view_type=labels"} {
+		w := doGet(t.Context(), srv, path+params)
+		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	}
+	w := doGet(t.Context(), srv, path+"&view_type=labels&aggregate_key=")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, &query.SearchRow{View: query.ViewLabels}, captured.SearchRow)
+	assert.Equal(t, []int64{7, 8}, captured.SourceIDs)
+}
+
 func TestHandleDeepSearchRejectsSourceIDs(t *testing.T) {
 	t.Parallel()
 	called := false

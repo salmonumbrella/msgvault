@@ -503,7 +503,6 @@ type Model struct {
 	textRequestID          uint64 // Latest Text navigation/data request
 
 	// Search state
-	searchMode        actions.SearchMode // Fast metadata, deep FTS, or semantic hybrid
 	semanticSearch    query.SemanticMessageSearcher
 	searchInput       textinput.Model // Text input for search query
 	searchTotalCount  int64           // Total matching messages (for pagination display)
@@ -636,7 +635,6 @@ func New(engine query.Engine, opts Options) Model {
 		styles:        styles,
 		markdownCache: render.NewMarkdownCache(false, render.NoColorRequested()),
 		searchInput:   ti,
-		searchMode:    actions.SearchModeFast,
 	}
 }
 
@@ -1050,6 +1048,8 @@ func (m Model) loadSearchWithOffset(queryStr string, offset int, appendResults b
 	case actions.SearchModeFast:
 	case actions.SearchModeDeep:
 		modeLabel = "deep"
+	case actions.SearchModeGroup:
+		modeLabel = "group"
 	case actions.SearchModeSemantic:
 		modeLabel = "semantic"
 	}
@@ -1103,7 +1103,10 @@ func (m Model) loadSearchWithOffset(queryStr string, offset int, appendResults b
 					}
 				}
 				err = fastErr
-			case actions.SearchModeDeep:
+			case actions.SearchModeDeep, actions.SearchModeGroup:
+				if m.searchMode == actions.SearchModeGroup {
+					searchFilter.SearchRow = &query.SearchRow{View: m.viewType, Key: m.filterKey}
+				}
 				// Deep search returns results and header metrics from one complete
 				// view filter so names, conversations, and empty buckets stay scoped.
 				result, deepErr := m.engine.SearchDeepWithStats(ctx, q, searchFilter, limit, offset)
@@ -2611,6 +2614,10 @@ func (m Model) deletionContext(allMatches bool) actions.DeletionContext {
 		// resolution and the manifest audit record for uppercase D.
 		dctx.AggregateSelection = nil
 		dctx.MessageSelection = nil
+		if m.searchMode == actions.SearchModeGroup {
+			dctx.AggregateViewType = m.viewType
+			dctx.AggregateMatchKey = &m.filterKey
+		}
 	}
 	return dctx
 }

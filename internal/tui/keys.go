@@ -171,6 +171,13 @@ func (m *Model) invalidateInlineSearchRequests() {
 }
 
 func (m Model) currentSearchFilter() query.MessageFilter {
+	if m.searchMode == actions.SearchModeGroup {
+		// The row predicate supplies this dimension separately. A parent
+		// recipient address and a child name may match different recipients.
+		m.drillFilter = m.drillFilter.Clone()
+		m.setDrillFilterForView("")
+		delete(m.drillFilter.EmptyValueTargets, m.viewType)
+	}
 	filter := m.drillFilter
 	m.sourceScope.apply(&filter)
 	filter.WithAttachmentsOnly = m.filters.attachmentsOnly
@@ -448,6 +455,9 @@ func (m Model) handleAggregateKeys(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 		// If there's an active search query, show search results instead of all messages
 		if m.searchQuery != "" {
+			if m.searchMode == actions.SearchModeGroup {
+				m.searchMode = actions.SearchModeFast
+			}
 			m.syncSearchScope()
 			m.loadRequestID++ // Invalidate stale loadMessages responses
 			m.searchRequestID++
@@ -1703,6 +1713,7 @@ func (m Model) enterDrillDown(row query.AggregateRow) (tea.Model, tea.Cmd) {
 	// Preserve search query through drill-down so the message list
 	// shows only messages matching both the drill filter and the search.
 	if m.searchQuery != "" {
+		m.searchMode = actions.SearchModeGroup
 		m.syncSearchScope()
 		m.loadRequestID++ // Invalidate stale loadMessages responses
 		m.searchRequestID++

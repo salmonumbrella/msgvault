@@ -1681,13 +1681,21 @@ func TestEngineSearchDeepForwardsCompleteViewFilter(t *testing.T) {
 		assertions.Equal("/api/v1/search/deep", r.URL.Path)
 		assertions.Equal("size", r.URL.Query().Get("sort"))
 		assertions.Equal("asc", r.URL.Query().Get("direction"))
-		assertions.Equal("needle", r.URL.Query().Get("q"))
 		assertions.Equal("Alice", r.URL.Query().Get("sender_name"))
 		assertions.Equal("Bob", r.URL.Query().Get("recipient_name"))
 		assertions.Equal("example.com", r.URL.Query().Get("domain"))
 		assertions.Equal("<dev@example.test>", r.URL.Query().Get("list_id"))
 		assertions.Equal("labels", r.URL.Query().Get("empty_targets"))
-		assertions.Equal("7", r.URL.Query().Get("source_id"))
+		if r.URL.Query().Get("q") == "zebra" {
+			assertions.Equal([]string{"7", "8"}, r.URL.Query()["source_ids"])
+			assertions.False(r.URL.Query().Has("source_id"))
+			assertions.Equal("aggregate", r.URL.Query().Get("scope"))
+			assertions.Equal("senders", r.URL.Query().Get("view_type"))
+			assertions.Equal("ann@example.com", r.URL.Query().Get("aggregate_key"))
+		} else {
+			assertions.Equal("needle", r.URL.Query().Get("q"))
+			assertions.Equal("7", r.URL.Query().Get("source_id"))
+		}
 		writeJSONResponse(t, w, map[string]any{
 			"query": "needle", "messages": []map[string]any{}, "count": 0,
 			"total_count": 2,
@@ -1701,7 +1709,7 @@ func TestEngineSearchDeepForwardsCompleteViewFilter(t *testing.T) {
 	})
 	engine := NewEngineAdapter(store)
 
-	result, err := engine.SearchDeepWithStats(t.Context(), search.Parse("needle"), query.MessageFilter{
+	filter := query.MessageFilter{
 		Sorting:           query.MessageSorting{Field: query.MessageSortBySize, Direction: query.SortAsc},
 		SenderName:        "Alice",
 		RecipientName:     "Bob",
@@ -1709,11 +1717,19 @@ func TestEngineSearchDeepForwardsCompleteViewFilter(t *testing.T) {
 		ListID:            "<dev@example.test>",
 		SourceID:          &sourceID,
 		EmptyValueTargets: map[query.ViewType]bool{query.ViewLabels: true},
-	}, 10, 0)
+	}
+	result, err := engine.SearchDeepWithStats(t.Context(), search.Parse("needle"), filter, 10, 0)
 	requirements.NoError(err)
 	requirements.NotNil(result.Stats)
 	assertions.Equal(int64(2), result.TotalCount)
 	assertions.Equal(int64(300), result.Stats.TotalSize)
+
+	filter.SourceID = nil
+	filter.SourceIDs = []int64{7, 8}
+	filter.SearchRow = &query.SearchRow{View: query.ViewSenders, Key: "ann@example.com"}
+	result, err = engine.SearchDeepWithStats(t.Context(), search.Parse("zebra"), filter, 10, 0)
+	requirements.NoError(err)
+	assertions.Equal(int64(2), result.TotalCount)
 }
 
 func TestEngineSearchForwardsMessageTypeOnlyTerms(t *testing.T) {

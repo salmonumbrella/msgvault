@@ -1502,8 +1502,14 @@ type DeepSearchQuery struct {
 	// Q Search query; full text accepts standalone pipe-separated OR alternatives
 	Q string `json:"q" validate:"required"`
 
-	// Scope Exact search scope: body; omit for composite full-text search
+	// Scope Search scope: body or aggregate; omit for composite full-text search
 	Scope *string `json:"scope,omitempty"`
+
+	// ViewType Aggregate view; required for scope=aggregate
+	ViewType *string `json:"view_type,omitempty"`
+
+	// AggregateKey Displayed row key; required for scope=aggregate, may be empty
+	AggregateKey *string `json:"aggregate_key,omitempty"`
 
 	// AccountScopes JSON list of account scopes that intersect, for structured clients
 	AccountScopes *string `json:"account_scopes,omitempty"`
@@ -1544,7 +1550,7 @@ type DeepSearchQuery struct {
 	// SourceID Source ID
 	SourceID *int64 `json:"source_id,omitempty"`
 
-	// SourceIds Source IDs; repeat or comma-separate values; not supported by deep search
+	// SourceIds Source IDs; repeat or comma-separate values; requires scope=aggregate
 	SourceIds []int64 `json:"source_ids,omitempty"`
 
 	// AttachmentsOnly Only include messages with attachments

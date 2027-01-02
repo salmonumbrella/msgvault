@@ -259,9 +259,16 @@ const (
 	MessageSortBySubject
 )
 
+// SearchRow identifies one counted row of a grouped search.
+type SearchRow struct {
+	View ViewType
+	Key  string
+}
+
 // MessageFilter specifies which messages to retrieve.
 type MessageFilter struct {
-	includeCold bool // set only by lexical builders from search.Query
+	includeCold bool       // set only by lexical builders from search.Query
+	SearchRow   *SearchRow // Only SearchDeepWithStats applies the aggregate row predicate.
 
 	AccountScopes []search.AccountScope // picker account selections; intersect with source filters
 

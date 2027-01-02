@@ -615,7 +615,7 @@ func (m Model) messageListView() string {
 	if m.inlineSearchActive {
 		modeTag, shortTag := "[Fast]", "[Fast]"
 		switch m.searchMode {
-		case actions.SearchModeFast:
+		case actions.SearchModeFast, actions.SearchModeGroup:
 		case actions.SearchModeDeep:
 			modeTag, shortTag = "[Deep]", "[Deep]"
 		case actions.SearchModeSemantic:
@@ -634,7 +634,7 @@ func (m Model) messageListView() string {
 			infoContent += fmt.Sprintf(" (%d+ results, PgDn for more)", len(m.messages))
 		}
 		switch m.searchMode {
-		case actions.SearchModeFast:
+		case actions.SearchModeFast, actions.SearchModeGroup:
 		case actions.SearchModeDeep:
 			infoContent += " [Deep]"
 		case actions.SearchModeSemantic:

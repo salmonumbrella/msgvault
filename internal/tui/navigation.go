@@ -39,6 +39,7 @@ type viewState struct {
 	drillViewType    query.ViewType      // ViewType that created the drill filter
 	contextStats     *query.TotalStats   // Contextual stats for header display
 	searchQuery      string              // Active search query (for aggregate filtering)
+	searchMode       actions.SearchMode
 	searchFilter     query.MessageFilter // Context filter applied to search
 
 	// Pre-search snapshot: cached message list state before search began,

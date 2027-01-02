@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/testutil/dbtest"
 )
 
@@ -1041,6 +1042,12 @@ func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 			},
 		},
 		{
+			name:    "recipient address matched by display name",
+			query:   "White",
+			wantKey: "carol@example.com",
+			view:    ViewRecipients,
+		},
+		{
 			name:    "recipient name",
 			query:   "RecipientNameOnlyNeedle",
 			wantKey: "RecipientNameOnlyNeedle",
@@ -1058,7 +1065,9 @@ func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 
 			env := newTestEnv(t)
 			env.EnableFTS()
-			tt.setup(env)
+			if tt.setup != nil {
+				tt.setup(env)
+			}
 			filter := MessageFilter{MessageType: MessageTypeEmail}
 
 			rows, err := env.Engine.SubAggregate(env.Ctx, filter, tt.view,
@@ -1076,6 +1085,15 @@ func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 			})
 			require.NoError(err)
 			assert.Equal(int64(1), stats.MessageCount)
+
+			filter.SearchRow = &SearchRow{View: tt.view, Key: rows[0].Key}
+			result, err := env.Engine.SearchDeepWithStats(env.Ctx, search.ParseOR(tt.query), filter, 10, 0)
+			require.NoError(err)
+			require.Len(result.Messages, 1)
+			assert.Equal(int64(1), result.Messages[0].ID)
+			assert.Equal(rows[0].Count, result.TotalCount)
+			require.NotNil(result.Stats)
+			assert.Equal(rows[0].Count, result.Stats.MessageCount)
 		})
 	}
 }
