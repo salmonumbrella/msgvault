@@ -64,7 +64,7 @@ func (a Archive) mailDir(
 
 	resultErr := ctx.Err()
 	if resultErr == nil && summary.HardErrors {
-		resultErr = fmt.Errorf("import completed with %d errors", summary.Errors)
+		resultErr = importCountError(summary.Errors)
 	}
 	return errors.Join(resultErr, a.RefreshCache(ctx))
 }

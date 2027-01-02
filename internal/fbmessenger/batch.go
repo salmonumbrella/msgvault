@@ -2,7 +2,9 @@ package fbmessenger
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 
 	"go.kenn.io/msgvault/internal/store"
@@ -128,7 +130,7 @@ func prepareAttachments(ctx context.Context, attachments []Attachment, attachmen
 		} else {
 			if attachmentsDir != "" && att.AbsPath != "" {
 				info, err := os.Lstat(att.AbsPath)
-				p.storeFailed = err == nil && info.Mode().IsRegular()
+				p.storeFailed = !errors.Is(err, fs.ErrNotExist) && (err != nil || info.Mode().IsRegular())
 			}
 			if contentHash == "" {
 				p.existingHash = hashAttachmentSource(att)

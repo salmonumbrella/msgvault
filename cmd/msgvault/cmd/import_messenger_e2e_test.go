@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -128,6 +130,32 @@ func TestImportMessengerResumesAfterPanic(t *testing.T) {
 	require.NoError(err, stderr)
 	require.Contains(stdout, "Resumed from checkpoint.")
 	require.Equal(1, f.count(t, "sync_runs WHERE status = 'completed'"))
+}
+
+func TestImportMessengerDeniedMediaFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix directory permissions and a non-root user")
+	}
+	for _, tc := range []struct{ name, file, body string }{
+		{"E2EE", "chat.json", `{"participants":["A","B"],"messages":[
+			{"senderName":"A","timestamp":1600000000000,"media":[{"uri":"./media/photo.jpg"}]}]}`},
+		{"JSON", "messages/inbox/chat_123/message_1.json", `{"participants":[{"name":"A"},{"name":"B"}],"messages":[
+			{"sender_name":"A","timestamp_ms":1600000000000,"photos":[{"uri":"media/photo.jpg"}]}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.WriteFile(t, root, tc.file, []byte(tc.body))
+			testutil.WriteFile(t, root, "media/photo.jpg", []byte("photo"))
+			dir := filepath.Join(root, "media")
+			require.NoError(t, os.Chmod(dir, 0))
+			t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+
+			f := newDaemonImportFixture(t)
+			out := f.expectOneImportError(t, newImportMessengerCmd(forwardImport), "--me=test.user@facebook.messenger", root)
+			assert.Contains(t, out, "Errors:         1")
+			assert.Equal(t, 1, f.count(t, "messages"))
+		})
+	}
 }
 
 func TestImportMessengerCorruptThread(t *testing.T) {

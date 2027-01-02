@@ -2,7 +2,9 @@ package fbmessenger
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -418,7 +420,7 @@ func resolveAttachmentURI(absRoot, uri string, dirs ...string) string {
 		if firstInside == "" {
 			firstInside = absFull
 		}
-		if _, err := os.Stat(absFull); err == nil {
+		if _, err := os.Stat(absFull); !errors.Is(err, fs.ErrNotExist) {
 			return absFull
 		}
 	}
