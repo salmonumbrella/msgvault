@@ -5584,7 +5584,7 @@ Read and organize a person's live Kata tasks. Configure
 Use a short ref such as `ab12`, a qualified ref such as `msgvault#ab12`, or a
 task UID. `link` requires a task in the configured project. If a linked task
 moves to another project, you can still `edit` or `unlink` it using its new
-qualified ref, its old ref, or its UID.
+qualified ref, its old ref, or its UID, if you run Kata v0.21.0 or later.
 
 ```bash
 msgvault person agenda list <person-id> [--json]

@@ -94,7 +94,7 @@ func (resolve Routes) RegisterPersonAgendaRoutes(api huma.API) {
 	AddPersonIDParameter(&unlink)
 	unlink.Parameters = append(unlink.Parameters, &huma.Param{Name: "ref", In: apiwire.PathKey, Required: true, Description: "Kata issue ref or canonical UID", Schema: &huma.Schema{Type: huma.TypeString}})
 	unlink.Responses = apiwire.JSONResponsesFor[PersonAgendaMutationResponse](api)
-	apiwire.AddErrorResponses(api, unlink.Responses, http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity, http.StatusServiceUnavailable)
+	apiwire.AddErrorResponses(api, unlink.Responses, http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound, http.StatusConflict, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, unlink, resolve.bind((*Handler).handleUnlinkPersonAgendaItem))
 }
 
@@ -252,7 +252,7 @@ func writePersonAgendaError(w http.ResponseWriter, err error) {
 	case errors.Is(err, taskclient.ErrWrongProject):
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "wrong_project", "The configured task project is unavailable")
 	case errors.Is(err, taskclient.ErrOutsideProject):
-		apiwire.WriteError(w, http.StatusUnprocessableEntity, "kata_issue_outside_project", "This task is outside the configured Kata project")
+		apiwire.WriteError(w, http.StatusUnprocessableEntity, "kata_issue_outside_project", "msgvault links only tasks in the configured Kata project")
 	case errors.Is(err, taskclient.ErrResponseTooLarge):
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "task_response_too_large", "Kata's response exceeds the agenda size limit; view these tasks in Kata")
 	default:

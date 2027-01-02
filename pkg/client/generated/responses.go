@@ -3105,8 +3105,6 @@ type UnlinkPersonAgendaItemErrorResponseJSON404 = ErrorResponse
 
 type UnlinkPersonAgendaItemErrorResponseJSON409 = ErrorResponse
 
-type UnlinkPersonAgendaItemErrorResponseJSON422 = ErrorResponse
-
 type UnlinkPersonAgendaItemErrorResponseJSON503 = ErrorResponse
 
 type UnlinkPersonAgendaItemErrorResponseJSONDefault = ErrorResponse
@@ -7387,7 +7385,6 @@ type UnlinkPersonAgendaItemResp struct {
 	JSON401      *UnlinkPersonAgendaItemErrorResponseJSON
 	JSON404      *UnlinkPersonAgendaItemErrorResponseJSON404
 	JSON409      *UnlinkPersonAgendaItemErrorResponseJSON409
-	JSON422      *UnlinkPersonAgendaItemErrorResponseJSON422
 	JSON503      *UnlinkPersonAgendaItemErrorResponseJSON503
 	JSONDefault  *UnlinkPersonAgendaItemErrorResponseJSONDefault
 }

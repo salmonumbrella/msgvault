@@ -197,7 +197,7 @@ func TestPersonAgendaOpenAPIContract(t *testing.T) {
 	require.NotNil(unlink)
 	assert.Equal("updatePersonAgendaItem", unlink.Patch.OperationID)
 	assert.Equal("unlinkPersonAgendaItem", unlink.Delete.OperationID)
-	for _, status := range []string{"400", "401", "404", "409", "422"} {
+	for _, status := range []string{"400", "401", "404", "409"} {
 		assert.Contains(unlink.Patch.Responses, status)
 		assert.Contains(unlink.Delete.Responses, status)
 	}
