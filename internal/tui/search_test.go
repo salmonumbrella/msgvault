@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -35,13 +36,22 @@ func TestOpenedSearchRowBodyMatches(t *testing.T) {
 		WithAccounts(query.AccountInfo{ID: 1, SourceType: "gmail", Identifier: "test@gmail.com"}).Build()
 	m.engine = engine
 	m.actions = actions.NewController(engine, t.TempDir(), nil)
-	m.searchQuery = "zebra"
-	m, cmd := applyAggregateKeyWithCmd(t, m, keyEnter())
-	for _, msg := range tuitest.RunBatch(t, cmd) {
-		m = sendMsg(t, m, msg)
+	deliver := func(list Model, cmd tea.Cmd) Model {
+		t.Helper()
+		for _, msg := range tuitest.RunBatch(t, cmd) {
+			list = sendMsg(t, list, msg)
+		}
+		require.NoError(t, list.err)
+		return list
 	}
-	require.NoError(t, m.err)
-	require.Len(t, m.messages, 2)
+	press := func(list Model, k tea.KeyPressMsg) Model {
+		t.Helper()
+		list, cmd := sendKey(t, list, k)
+		if cmd != nil {
+			list = deliver(list, cmd)
+		}
+		return list
+	}
 	stage := func(list Model, k rune) {
 		t.Helper()
 		if k == 'd' {
@@ -52,9 +62,58 @@ func TestOpenedSearchRowBodyMatches(t *testing.T) {
 			list = finishDeletionResolution(t, list, cmd)
 		}
 		require.NotNil(t, list.pendingManifest, list.modalResult)
-		assert.ElementsMatch(t, []string{"msg1", "msg2"}, list.pendingManifest.GmailIDs)
+		var ids []string
+		for _, msg := range list.messages {
+			ids = append(ids, msg.SourceMessageID)
+		}
+		assert.ElementsMatch(t, ids, list.pendingManifest.GmailIDs)
+		if k == 'D' {
+			assert.Equal(t, []string{"alice@example.com"}, list.pendingManifest.Filters.Senders)
+			var provenance actions.AllMatchesManifestProvenance
+			require.NoError(t, json.Unmarshal(list.pendingManifest.RawFilter, &provenance))
+			assert.Equal(t, "alice@example.com", provenance.MatchFilter.Sender)
+		}
 	}
+	for _, term := range []string{"subject:", "   "} {
+		empty := searchFor(t, m, term)
+		empty = deliver(empty, empty.loadData())
+		require.NotEmpty(t, empty.rows)
+		require.Equal(t, "alice@example.com", empty.rows[0].Key)
+		empty = press(empty, keyEnter())
+		require.Len(t, empty.messages, 3)
+		stage(empty, 'D')
+	}
+
+	m.searchQuery = "zebra"
+	m, cmd := sendKey(t, m, keyEnter())
+	for _, k := range []tea.KeyPressMsg{key('g'), keyTab(), key('t'), key('l')} {
+		child := press(m, k)
+		child = deliver(child, cmd)
+		assert.Equal(t, levelDrillDown, child.level, k.String())
+	}
+	m = deliver(m, cmd)
+	require.Len(t, m.messages, 2)
+	require.ElementsMatch(t, []string{"msg1", "msg2"}, []string{m.messages[0].SourceMessageID, m.messages[1].SourceMessageID})
 	stage(m, 'D')
+
+	cleared := m
+	for _, k := range []tea.KeyPressMsg{key('f'), keyDown(), key(' '), keyEnter(), keyEsc()} {
+		cleared = press(cleared, k)
+	}
+	require.Empty(t, cleared.searchQuery)
+	require.Len(t, cleared.messages, 3)
+	stage(cleared, 'D')
+	sub := press(press(cleared, key('t')), keyEnter())
+	require.NotEmpty(t, sub.messages)
+	stage(sub, 'D')
+
+	// The local search's saved row belongs to the parent list only.
+	local := searchFor(t, m, "Hello")
+	local = deliver(local, local.loadSearch(local.searchQuery))
+	child := press(local, key('g'))
+	all := press(child, key('a'))
+	assertLevel(t, press(all, keyEsc()), levelDrillDown)
+
 	for _, k := range []tea.KeyPressMsg{key('g'), key('/'), keyEsc(), keyEsc()} {
 		m, _ = sendKey(t, m, k)
 	}

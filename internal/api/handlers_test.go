@@ -9178,9 +9178,13 @@ func TestHandleDeepSearchAggregate(t *testing.T) {
 	}
 	srv := newTestServerWithEngine(t, engine)
 	const path = "/api/v1/search/deep?q=needle&scope=aggregate&source_ids=7,8"
+	srv.ftsIndexComplete.Store(true)
 	for _, params := range []string{"&aggregate_key=x", "&view_type=bad&aggregate_key=x", "&view_type=labels"} {
 		w := doGet(t.Context(), srv, path+params)
 		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		deletion := doGet(t.Context(), srv, "/api/v1/messages/gmail-ids?q=needle&search_mode=aggregate"+params)
+		assert.Equal(t, http.StatusBadRequest, deletion.Code, deletion.Body.String())
+		assert.JSONEq(t, w.Body.String(), deletion.Body.String())
 	}
 	w := doGet(t.Context(), srv, path+"&view_type=labels&aggregate_key=")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())

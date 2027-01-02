@@ -2059,7 +2059,8 @@ func (e *SQLiteEngine) aggregateSearchIDs(
 		conditions = append(conditions, exactLabelCondition(e.dialect, "l.name"))
 		args = append(args, key)
 	case ViewLists:
-		conditions, args = appendExactListIDCondition(e.dialect, conditions, args, "m.list_id", key)
+		conditions = append(conditions, exactLabelCondition(e.dialect, "m.list_id"))
+		args = append(args, key)
 	default:
 		conditions = append(conditions, fmt.Sprintf("COALESCE(%s, '') = ?", dim.keyExpr))
 		args = append(args, key)

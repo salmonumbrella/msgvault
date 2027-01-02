@@ -209,6 +209,11 @@ func (c *Controller) StageForDeletionContext(
 	manifest := deletion.NewManifestForSource(description, gmailIDs, source)
 	manifest.CreatedBy = "tui"
 
+	// An opened search row resolves its key separately. Record the complete
+	// drill filter in both the visible criteria and the raw provenance.
+	if dctx.AllMatches && dctx.SearchMode == SearchModeGroup && dctx.DrillFilter != nil {
+		dctx.MatchFilter = *dctx.DrillFilter
+	}
 	c.applyManifestFilters(manifest, dctx)
 	if dctx.AllMatches {
 		searchMode := ""

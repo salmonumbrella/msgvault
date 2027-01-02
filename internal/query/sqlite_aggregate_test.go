@@ -1011,6 +1011,20 @@ func TestSubAggregate_WithSearchQuery(t *testing.T) {
 	assert.Equal(t, "Work", rows[0].Key)
 }
 
+func TestAggregateSearchEmptyListKey(t *testing.T) {
+	env := newTestEnv(t)
+	_, err := env.DB.ExecContext(t.Context(), "UPDATE messages SET list_id=CASE id WHEN 1 THEN 'first.example' WHEN 2 THEN 'second.example' END")
+	require.NoError(t, err)
+	env.EnableFTS()
+	filter := MessageFilter{SearchRow: &SearchRow{View: ViewLists}}
+	result, err := env.Engine.SearchDeepWithStats(t.Context(), search.ParseOR("Hello"), filter, 10, 0)
+	require.NoError(t, err)
+	assert.Zero(t, result.TotalCount)
+	targets, err := env.Engine.GetDeletionTargetsByAggregateSearch(t.Context(), "Hello", MessageFilter{}, ViewLists, "")
+	require.NoError(t, err)
+	assert.Empty(t, targets)
+}
+
 func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

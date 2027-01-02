@@ -1686,13 +1686,18 @@ func TestEngineSearchDeepForwardsCompleteViewFilter(t *testing.T) {
 		assertions.Equal("example.com", r.URL.Query().Get("domain"))
 		assertions.Equal("<dev@example.test>", r.URL.Query().Get("list_id"))
 		assertions.Equal("labels", r.URL.Query().Get("empty_targets"))
-		if r.URL.Query().Get("q") == "zebra" {
+		switch r.URL.Query().Get("q") {
+		case "legacy":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_scope","message":"Invalid search scope"}`))
+			return
+		case "message_type:email", "zebra":
 			assertions.Equal([]string{"7", "8"}, r.URL.Query()["source_ids"])
 			assertions.False(r.URL.Query().Has("source_id"))
 			assertions.Equal("aggregate", r.URL.Query().Get("scope"))
 			assertions.Equal("senders", r.URL.Query().Get("view_type"))
 			assertions.Equal("ann@example.com", r.URL.Query().Get("aggregate_key"))
-		} else {
+		default:
 			assertions.Equal("needle", r.URL.Query().Get("q"))
 			assertions.Equal("7", r.URL.Query().Get("source_id"))
 		}
@@ -1728,6 +1733,12 @@ func TestEngineSearchDeepForwardsCompleteViewFilter(t *testing.T) {
 	filter.SourceIDs = []int64{7, 8}
 	filter.SearchRow = &query.SearchRow{View: query.ViewSenders, Key: "ann@example.com"}
 	result, err = engine.SearchDeepWithStats(t.Context(), search.Parse("zebra"), filter, 10, 0)
+	requirements.NoError(err)
+	assertions.Equal(int64(2), result.TotalCount)
+	_, err = engine.SearchDeepWithStats(t.Context(), search.Parse("legacy"), filter, 10, 0)
+	requirements.ErrorContains(err, "upgrade the daemon and retry")
+	filter.MessageType = "email"
+	result, err = engine.SearchDeepWithStats(t.Context(), search.ParseOR("subject:"), filter, 10, 0)
 	requirements.NoError(err)
 	assertions.Equal(int64(2), result.TotalCount)
 }
