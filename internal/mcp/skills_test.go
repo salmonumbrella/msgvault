@@ -80,7 +80,7 @@ func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 func TestPeopleGuideTools(t *testing.T) {
 	tools := toolsByName(t, rawListTools(t, allMCPToolOptions(), false))
 	// Each name=value example follows the tool it belongs to. Skip narrative
-	// field names and response values, as in the quickstart validator.
+	// field names and response values, as in internal/agentguide/gen/validation.go.
 	var tool string
 	for _, match := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(peopleGuide, -1) {
 		key, value, argument := strings.Cut(match[1], "=")
@@ -90,7 +90,7 @@ func TestPeopleGuideTools(t *testing.T) {
 				"commitments", "owed_by", "owed_to", "today", "truncated", "commitments_truncated", "due_on_or_before",
 				"after_id", "next_after_id", "has_more", "cursor", "next_cursor", "offset", "display_name", "address", "+12025550123",
 				"effective_date", "overdue", "due_on", "cadence_coverage", "scheduled", "unknown",
-				"stale", "coverage_incomplete", "replies", "behind_sources", "identifiers", "id":
+				"stale", "coverage_incomplete", "replies", "behind_sources", "identifiers", "id", "reminders_truncated":
 				continue
 			}
 			require.Contains(t, tools, key)

@@ -23,7 +23,7 @@ Before you choose from a list or conclude anything from it, read every page, or 
 3. Call `list_person_activity_days` with the `person_id`, `to` set to today and `limit=5`. One page is enough. Open the three newest days with `timeline`, using `with=person:<person_id>` and `date=<local_date>`.
 4. Call `list_open_loops` with the `person_id` and `limit=200`. In `items`, `reply_owed` waits on the user and `awaiting_reply` on the other person. In `commitments`, `owed_by` is a promise the user made and `owed_to` is one made to them.
 5. Call `list_person_reminders` with the `person_id` and `limit=100`.
-6. If `get_person_agenda` is listed, call it too. If it isn't, leave it out without comment.
+6. If `get_person_agenda` is listed, call it too and add any tasks it returns. If it isn't listed or the call fails, leave tasks out without comment.
 
 Answer in this order:
 
@@ -59,6 +59,6 @@ A missing tool or failed call never means "nothing due" or "nothing open". Name 
 | `list_person_activity_days` | `timeline` with `with=person:<person_id>` and `days=31` | Anything older than 31 days |
 | `timeline` | The dates from `list_person_activity_days` | What happened on those days |
 | `list_open_loops` | Weekly review: the replies in `get_pulse`, at most ten | Promises and any other replies; in a catch-up, all replies |
-| `list_person_reminders` | Weekly review: the reminders in `get_pulse` | Reminders due after today; in a catch-up, all reminders |
+| `list_person_reminders` | Weekly review: the reminders in `get_pulse`, at most 20 | Reminders due after today, and if `reminders_truncated` is true, others due by today; in a catch-up, all reminders |
 | `get_pulse` | The other weekly review steps, with the current date as `today` | Birthdays and other dates |
 | `list_directory_people` | The overdue people in `get_pulse`, at most ten. For an email or phone number, `search_people` | Others overdue, who is due this week, and addresses only on a saved contact card |

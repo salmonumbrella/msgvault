@@ -1324,8 +1324,9 @@ On unreleased `main`, ask an assistant connected as the owner:
   the assistant should ask which one you mean. If it finds only a similar name,
   such as Adam, it should ask whether that is the person.
 - “Run my weekly people review.” You get who to reach out to first, the replies
-  you owe, and the follow-ups due in the next seven days. Promises you made are
-  included if [reading promises](open-loops.md#promises) is on.
+  you owe, and the follow-ups due in the next seven days. Only promises
+  dated in that window or earlier are included, and only if [reading
+  promises](open-loops.md#promises) is on.
 
 For both, the assistant reads the `people-review` guide from `msgvault_skills`.
 The guide tells it which tools to call and to name anything it couldn't check.
