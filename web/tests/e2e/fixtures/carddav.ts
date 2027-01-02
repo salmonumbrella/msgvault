@@ -419,6 +419,7 @@ function booksFor(phase: 'original' | 'refreshed' | 'committed'): Book[] {
   return [
     {
       id: 5,
+      connection: 'default',
       name: phase === 'refreshed' ? 'Synthetic contacts (refreshed)' : 'Synthetic contacts',
       url: CARD_DAV_FORBIDDEN_MARKERS[0],
       subscribed: true,
@@ -429,6 +430,7 @@ function booksFor(phase: 'original' | 'refreshed' | 'committed'): Book[] {
     },
     {
       id: 6,
+      connection: 'default',
       name: 'Synthetic publishing',
       url: `${CARD_DAV_FORBIDDEN_MARKERS[0]}publishing/`,
       subscribed: secondIsTarget,
@@ -457,6 +459,7 @@ function conflictListItem(): Conflict {
 function conflictDetail(id: number, status: 'unresolved' | 'resolved'): ConflictDetail {
   return {
     id,
+    review_revision: 3,
     address_book: { id: 5, name: 'Synthetic contacts' },
     status,
     base: { state: 'unavailable', emails: [], phones: [] },

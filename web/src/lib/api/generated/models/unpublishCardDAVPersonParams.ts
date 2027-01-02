@@ -4,7 +4,7 @@
 
 export type UnpublishCardDAVPersonParams = {
   /**
-   * Require the current write target and any existing publication to match this book or return carddav_publication_changed. For an unpublished person, record an exclusion from automatic publication.
+   * Require the current write target and any existing publication to match this book or return carddav_publication_changed. On DELETE for an unpublished person, record an exclusion from automatic publication.
    * @minimum 1
    */
   expected_address_book_id?: number;

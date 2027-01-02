@@ -989,6 +989,7 @@ export * from "./provenanceRolesItem";
 export * from "./providerCredentialResponse";
 export * from "./providerCredentialWriteRequest";
 export * from "./providerUsage";
+export * from "./publishCardDAVPersonParams";
 export * from "./publishCardDAVPersonPathParameters";
 export * from "./putOrganizationProfilePathParameters";
 export * from "./putPersonBriefEnrollmentRequest";

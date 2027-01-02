@@ -542,6 +542,11 @@ choose **More actions → Publish to address book**, and turn on
 **Publish person to CardDAV**. A contact UID tracks that published person
 across syncs, and later profile changes reconcile to the write target. Turning
 publication off removes the remote card while keeping the local profile.
+If the address book for publishing changed in another window,
+msgvault shows the current book and asks you to choose again. The same applies
+when you change address-book roles in Settings. Check the refreshed roles
+before making your edit again.
+
 Deleting a published card in the address book does the same: the next sync
 unpublishes the person, keeps their profile, and does not recreate the card.
 To restore the card, publish the person again.
@@ -760,15 +765,24 @@ unresolved, and an unresolved conflict prevents conflicting publication work
 from proceeding.
 
 The conflict detail includes `review_revision`, which advances whenever a sync
-or retry replaces what the conflict compares. An API client can send it as
+or retry replaces what the conflict compares. The web app checks this number
+when you confirm a choice. If the comparison changed, review the new versions
+and choose again. In a script, pass the number from `carddav conflicts show`
+to `carddav conflicts resolve` with `--expected-review-revision`.
+
+An API client can send it as
 `expected_review_revision` with
 `POST /api/v1/carddav/conflicts/{id}/resolve`. If the conflict changed since
 the client read it, the daemon makes no change and returns
 `409 carddav_conflict_stale`. This needs API schema 5.59.0 or newer.
 
-`DELETE /api/v1/carddav/publications/{person_id}` likewise accepts
-`expected_address_book_id`. For a person who hasn't been published yet, naming
-the current write target records an exclusion from automatic publication.
+Both `POST` and `DELETE` on `/api/v1/carddav/publications/{person_id}` accept
+the query parameter `expected_address_book_id`. Pass the book ID shown by
+`GET` on the same path. With API schema 9.1.0 or newer, `POST` publishes only
+if that book is still the write target and any existing publication is there.
+
+For a person who hasn't been published yet, `DELETE` with the current write
+target records an exclusion from automatic publication.
 For a published person, the daemon deletes the remote contact only if the
 named book holds the publication and is still the write target.
 If the book doesn't match or isn't the write target, the daemon returns

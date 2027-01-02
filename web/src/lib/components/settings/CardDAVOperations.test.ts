@@ -120,7 +120,7 @@ describe('CardDAVOperations', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Apply roles for Personal' }));
     await waitFor(() => expect(requests.some((request) => request.method === 'PATCH')).toBe(true));
     const patch = requests.find((request) => request.method === 'PATCH')!;
-    await expect(patch.clone().json()).resolves.toEqual({ subscribed: true, lookup_source: false, write_target: true });
+    await expect(patch.clone().json()).resolves.toMatchObject({ subscribed: true, lookup_source: false, write_target: true });
     controller.destroy();
   });
 

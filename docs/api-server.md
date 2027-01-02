@@ -262,7 +262,13 @@ citation's `sender_authenticated` is true only when the source sets the sender.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **9.0.0**.
+it is separate from the binary release version. The current schema is **9.1.0**.
+
+Schema 9.1.0 adds the optional query parameter `expected_address_book_id` to
+`POST /api/v1/carddav/publications/{person_id}`. If the publishing book
+changed, the server returns `409 carddav_publication_changed`. Read the
+[publication state](usage/people-carddav.md#resolve-competing-edits) again
+before retrying.
 
 Schema 9.0.0 moves managed drafts from `POST /api/v1/cli/run` to
 `POST /api/v1/cli/draft`. Send a `DraftRequest` with an operation and its

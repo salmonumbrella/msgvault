@@ -44,6 +44,56 @@ function book(id: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
+// Holds the roles as the daemon does and refuses a change whose `expected` no longer matches.
+function rolesServer(books: ReturnType<typeof book>[]) {
+  const patches: unknown[] = [];
+  let failSave = false;
+  const target = () => books.find((candidate) => candidate.write_target)?.id ?? 0;
+  const publishOn = (id: number) => {
+    for (const candidate of books) candidate.write_target = candidate.id === id;
+    books.find((candidate) => candidate.id === id)!.subscribed = true;
+  };
+  const fetch: typeof globalThis.fetch = async (input) => {
+    const request = requestOf(input);
+    const path = new URL(request.url).pathname;
+    if (path.endsWith('/status')) return Response.json(idleStatus);
+    if (path.endsWith('/runs')) return Response.json({ runs: [] });
+    if (request.method === 'GET') return Response.json({ books });
+    const current = books.find((candidate) => path.endsWith(`/${candidate.id}`))!;
+    const body = await request.json();
+    patches.push(body);
+    const { expected, ...roles } = body;
+    if (
+      expected.subscribed !== current.subscribed ||
+      expected.lookup_source !== current.lookup_source ||
+      expected.write_target_book_id !== target()
+    ) {
+      return Response.json({ error: 'carddav_roles_changed' }, { status: 409 });
+    }
+    Object.assign(current, roles);
+    if (roles.write_target) publishOn(current.id);
+    if (!failSave) return Response.json(current);
+    failSave = false;
+    return Response.json({ error: 'internal' }, { status: 500 });
+  };
+  return { books, patches, publishOn, fetch, failNextSave: () => { failSave = true; } };
+}
+
+function shownRoles(controller: CardDAVController, id: number): CardDAVBookRoles {
+  return controller.rolesFor(controller.books.find((candidate) => candidate.id === id)!);
+}
+
+// A click on a box and on Apply, as CardDAVOperations makes them.
+function editBook(controller: CardDAVController, id: number, change: Partial<CardDAVBookRoles>) {
+  const next = { ...shownRoles(controller, id), ...change };
+  if (change.subscribed === false) next.write_target = false;
+  controller.setBookDraft(id, next);
+}
+
+function applyBook(controller: CardDAVController, id: number) {
+  return controller.setBookRoles(id, shownRoles(controller, id));
+}
+
 function deferredResponse() {
   let resolve!: (response: Response) => void;
   const promise = new Promise<Response>((settle) => { resolve = settle; });
@@ -669,7 +719,10 @@ describe('CardDAVController', () => {
 
     const patch = requests.find((request) => request.method === 'PATCH')!;
     expect(new URL(patch.url).pathname).toBe('/api/v1/carddav/books/1');
-    await expect(patch.clone().json()).resolves.toEqual({ subscribed: true, lookup_source: true, write_target: true });
+    await expect(patch.clone().json()).resolves.toEqual({
+      subscribed: true, lookup_source: true, write_target: true,
+      expected: { subscribed: false, lookup_source: false, write_target_book_id: 0 }
+    });
     expect(booksRead).toBe(2);
     expect(controller.books.find((candidate) => candidate.id === 1)?.write_target).toBe(true);
     expect(controller.bookDraft(1)).toBeUndefined();
@@ -703,6 +756,91 @@ describe('CardDAVController', () => {
     expect(controller.canSetBookRoles).toBe(true);
     await controller.setBookRoles(1, { subscribed: true, lookup_source: false, write_target: false });
     expect(patches).toBe(1);
+    controller.destroy();
+  });
+
+  it('keeps other books\' unapplied edits under the current publishing book after a refusal and a save', async () => {
+    const server = rolesServer([
+      book(1, { subscribed: true, lookup_source: true, write_target: true }),
+      book(2, { subscribed: true }),
+      book(3)
+    ]);
+    const controller = new CardDAVController(createAPIClient(server.fetch));
+    await controller.load();
+    editBook(controller, 1, { lookup_source: false });
+    editBook(controller, 2, { lookup_source: true });
+    editBook(controller, 3, { lookup_source: true });
+
+    server.publishOn(2);
+    await applyBook(controller, 1);
+
+    expect(server.patches).toEqual([{
+      subscribed: true, lookup_source: false, write_target: true,
+      expected: { subscribed: true, lookup_source: true, write_target_book_id: 1 }
+    }]);
+    expect(controller.bookError).toMatch(/changed.*choose again/i);
+    expect(controller.bookDraft(1)).toBeUndefined();
+    expect(controller.rolesFor(controller.books[0])).toEqual({ subscribed: true, lookup_source: true, write_target: false });
+
+    expect(controller.bookDraft(2)).toEqual({ subscribed: true, lookup_source: true, write_target: true });
+    await applyBook(controller, 2);
+    expect(server.patches.at(-1)).toEqual({
+      subscribed: true, lookup_source: true, write_target: true,
+      expected: { subscribed: true, lookup_source: false, write_target_book_id: 2 }
+    });
+    expect(controller.bookStatus).toMatch(/saved/i);
+
+    await applyBook(controller, 3);
+    expect(server.patches.at(-1)).toEqual({
+      subscribed: false, lookup_source: true, write_target: false,
+      expected: { subscribed: false, lookup_source: false, write_target_book_id: 2 }
+    });
+    expect(controller.bookError).toBeNull();
+    expect(controller.books[2].lookup_source).toBe(true);
+    controller.destroy();
+  });
+
+  it('prunes a committed edit on reload after a save answered with 500', async () => {
+    const server = rolesServer([book(1), book(2)]);
+    const controller = new CardDAVController(createAPIClient(server.fetch));
+    await controller.load();
+    editBook(controller, 1, { lookup_source: true });
+    server.failNextSave();
+
+    await applyBook(controller, 1);
+
+    expect(controller.bookError).toMatch(/may have changed/i);
+    expect(controller.books[0].lookup_source).toBe(true);
+    expect(controller.bookDraft(1)).toBeUndefined();
+
+    // The committed edit is gone, so it cannot come back over a later change.
+    server.books[0].lookup_source = false;
+    await controller.retryBooks();
+    expect(controller.rolesFor(controller.books[0]).lookup_source).toBe(false);
+    controller.destroy();
+  });
+
+  it('drops an edit when its box is turned back to the book\'s own value', async () => {
+    const server = rolesServer([book(1, { subscribed: true, write_target: true }), book(2, { subscribed: true })]);
+    const controller = new CardDAVController(createAPIClient(server.fetch));
+    await controller.load();
+
+    editBook(controller, 2, { lookup_source: true });
+    editBook(controller, 2, { lookup_source: false });
+    expect(controller.bookDraft(2)).toBeUndefined();
+
+    // Publishing needs sync, so an unticked sync box cannot cover a publishing book.
+    editBook(controller, 2, { subscribed: false });
+    server.publishOn(2);
+    await controller.retryBooks();
+    expect(controller.rolesFor(controller.books[1])).toEqual({ subscribed: true, lookup_source: false, write_target: true });
+    expect(controller.bookDraft(2)).toBeUndefined();
+
+    // The hidden edit is dropped, so it cannot return once publishing moves away.
+    server.publishOn(1);
+    await controller.retryBooks();
+    expect(shownRoles(controller, 2).subscribed).toBe(true);
+    expect(controller.bookDraft(2)).toBeUndefined();
     controller.destroy();
   });
 
@@ -852,19 +990,27 @@ it('scopes manual sync to the selected connection and resets binding conflicts',
   controller.destroy();
 });
 
-it('scopes selected status, books, history and sync requests to their connection', async () => {
+it('shows only selected books but checks the write target across connections', async () => {
   const requests: Request[] = [];
   const client = createAPIClient(async (input) => {
     const request = requestOf(input);
     requests.push(request);
     const url = new URL(request.url);
+    if (request.method === 'PATCH') return Response.json(book(1));
     if (request.method === 'POST') return Response.json({ books: 0, created: 0, updated: 0, removed: 0 });
     if (url.pathname.endsWith('/status')) return Response.json(idleStatus);
-    if (url.pathname.endsWith('/books')) return Response.json({ books: [] });
+    if (url.pathname.endsWith('/books')) return Response.json({ books: [
+      book(1, { connection: 'work' }),
+      book(2, { connection: 'home', subscribed: true, write_target: true })
+    ] });
     return Response.json({ runs: [] });
   });
   const controller = new CardDAVController(client, undefined, 'work');
   await controller.load();
+  expect(controller.books.map(({ id }) => id)).toEqual([1]);
+  await controller.setBookRoles(1, { subscribed: true, lookup_source: true, write_target: false });
+  const patch = requests.find((r) => r.method === 'PATCH')!;
+  expect((await patch.json()).expected.write_target_book_id).toBe(2);
   await controller.sync();
   expect(
     await requests
@@ -874,7 +1020,7 @@ it('scopes selected status, books, history and sync requests to their connection
   ).toEqual({ full: false, connection: 'work' });
   expect(
     requests
-      .filter((r) => r.method === 'GET')
+      .filter((r) => r.method === 'GET' && !new URL(r.url).pathname.endsWith('/books'))
       .every((r) => new URL(r.url).searchParams.get('connection') === 'work')
   ).toBe(true);
   controller.destroy();

@@ -41,7 +41,7 @@ type CardDAVOperations interface {
 	ListBooks(ctx context.Context) ([]carddavrecord.AddressBook, error)
 	SetBookRoles(ctx context.Context, bookID int64, roles carddav.BookRoles) error
 	PublicationView(ctx context.Context, personID int64) (*carddav.PublicationView, error)
-	PublishPerson(ctx context.Context, personID int64) error
+	PublishPersonToBook(ctx context.Context, personID, expectedBookID int64) error
 	PreviewPublication(ctx context.Context, personID int64) (*carddav.PublicationPreview, error)
 	PublishReviewedPerson(ctx context.Context, personID int64, approvalToken string) error
 	UnpublishPersonFromBook(ctx context.Context, personID, expectedBookID int64) error
@@ -1134,10 +1134,10 @@ func registerCardDAVRoutes(api huma.API) {
 	registerCardDAVJSONRoute[CardDAVBooksResponse](api, "listCardDAVBooks", http.MethodGet, "/carddav/books", "List CardDAV address books", withServer((*Server).handleCardDAVBooks), http.StatusInternalServerError, http.StatusServiceUnavailable)
 	registerCardDAVIDJSONRouteWithRequest[CardDAVBookRolesRequest, CardDAVBookResponse](api, "updateCardDAVBookRoles", http.MethodPatch, "/carddav/books/{id}", "id", "Update CardDAV address book roles", withServer((*Server).handleCardDAVBookRoles), http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusServiceUnavailable)
 	registerCardDAVIDJSONRoute[CardDAVPublicationResponse](api, "getCardDAVPublication", http.MethodGet, "/carddav/publications/{person_id}", "person_id", "Get CardDAV publication state", withServer((*Server).handleCardDAVPublication), http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable)
-	registerCardDAVIDJSONRoute[CardDAVPublicationResponse](api, "publishCardDAVPerson", http.MethodPost, "/carddav/publications/{person_id}", "person_id", "Publish a person to CardDAV", withServer((*Server).handleCardDAVPublish), http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable)
+	registerCardDAVIDJSONRoute[CardDAVPublicationResponse](api, "publishCardDAVPerson", http.MethodPost, "/carddav/publications/{person_id}", "person_id", "Publish a person to CardDAV", withServer((*Server).handleCardDAVPublicationChange), http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable)
 	registerCardDAVIDJSONRoute[CardDAVPublicationPreviewResponse](api, "previewCardDAVPublication", http.MethodGet, "/carddav/publications/{person_id}/preview", "person_id", "Preview the exact vCard and approval token for a person's publication", withServer((*Server).handleCardDAVPublicationPreview), http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable)
 	registerCardDAVIDJSONRouteWithRequest[CardDAVPublicationApprovalRequest, CardDAVPublicationResponse](api, "approveCardDAVPublication", http.MethodPost, "/carddav/publications/{person_id}/approve", "person_id", "Approve a publication preview; conflicts require explicit resolution", withServer((*Server).handleCardDAVPublicationApprove), http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable)
-	registerCardDAVIDJSONRoute[CardDAVPublicationResponse](api, "unpublishCardDAVPerson", http.MethodDelete, "/carddav/publications/{person_id}", "person_id", "Unpublish a person from CardDAV", withServer((*Server).handleCardDAVUnpublish), http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable)
+	registerCardDAVIDJSONRoute[CardDAVPublicationResponse](api, "unpublishCardDAVPerson", http.MethodDelete, "/carddav/publications/{person_id}", "person_id", "Unpublish a person from CardDAV", withServer((*Server).handleCardDAVPublicationChange), http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable)
 	registerCardDAVJSONRoute[CardDAVConflictsResponse](api, "listCardDAVConflicts", http.MethodGet, "/carddav/conflicts", "List unresolved CardDAV conflicts", withServer((*Server).handleCardDAVConflicts), http.StatusInternalServerError, http.StatusServiceUnavailable)
 	registerCardDAVIDJSONRoute[CardDAVConflictDetailResponse](api, "getCardDAVConflict", http.MethodGet, "/carddav/conflicts/{id}", "id", "Inspect a CardDAV conflict", withServer((*Server).handleCardDAVConflict), http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable)
 	registerCardDAVIDJSONRouteWithRequest[CardDAVResolveRequest, CardDAVConflictResolutionResponse](api, "resolveCardDAVConflict", http.MethodPost, "/carddav/conflicts/{id}/resolve", "id", "Resolve a CardDAV conflict", withServer((*Server).handleCardDAVResolve), http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable)
@@ -1276,10 +1276,10 @@ func cardDAVIDOperation(operationID, method, path, parameter, summary string) hu
 
 func registerCardDAVIDJSONRoute[Resp any](api huma.API, operationID, method, path, parameter, summary string, handler http.HandlerFunc, errorStatuses ...int) {
 	op := cardDAVIDOperation(operationID, method, path, parameter, summary)
-	if operationID == "unpublishCardDAVPerson" {
+	if operationID == "publishCardDAVPerson" || operationID == "unpublishCardDAVPerson" {
 		minimum := float64(1)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "expected_address_book_id", In: apiwire.QueryParamLocation,
-			Description: "Require the current write target and any existing publication to match this book or return carddav_publication_changed. For an unpublished person, record an exclusion from automatic publication.",
+			Description: "Require the current write target and any existing publication to match this book or return carddav_publication_changed. On DELETE for an unpublished person, record an exclusion from automatic publication.",
 			Schema:      &huma.Schema{Type: huma.TypeInteger, Format: apiwire.FormatInt64, Minimum: &minimum}})
 	}
 	op.Responses = apiwire.JSONResponsesFor[Resp](api)
@@ -1727,12 +1727,14 @@ func (s *Server) mutatePublication(w http.ResponseWriter, r *http.Request, mutat
 	}
 	apiwire.WriteJSON(w, 200, publicationResponse(p))
 }
-func (s *Server) handleCardDAVPublish(w http.ResponseWriter, r *http.Request) {
-	s.mutatePublication(w, r, func(svc CardDAVOperations, id int64) error { return svc.PublishPerson(r.Context(), id) })
-}
-func (s *Server) handleCardDAVUnpublish(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleCardDAVPublicationChange(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "Invalid query parameters")
+		return
+	}
 	var expected int64
-	if query := r.URL.Query(); query.Has("expected_address_book_id") {
+	if query.Has("expected_address_book_id") {
 		value, err := strconv.ParseInt(query.Get("expected_address_book_id"), 10, 64)
 		if err != nil || value <= 0 {
 			apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "expected_address_book_id must be positive")
@@ -1741,7 +1743,16 @@ func (s *Server) handleCardDAVUnpublish(w http.ResponseWriter, r *http.Request) 
 		expected = value
 	}
 	s.mutatePublication(w, r, func(svc CardDAVOperations, id int64) error {
-		return svc.UnpublishPersonFromBook(r.Context(), id, expected)
+		var err error
+		if r.Method == http.MethodDelete {
+			err = svc.UnpublishPersonFromBook(r.Context(), id, expected)
+		} else {
+			err = svc.PublishPersonToBook(r.Context(), id, expected)
+		}
+		if expected != 0 && errors.Is(err, carddavrecord.ErrNoWriteTarget) {
+			return carddavrecord.ErrPublicationChanged
+		}
+		return err
 	})
 }
 func (s *Server) handleCardDAVPublicationApprove(w http.ResponseWriter, r *http.Request) {

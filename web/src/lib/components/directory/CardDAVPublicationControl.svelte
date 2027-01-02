@@ -106,12 +106,15 @@
       {#if controller.error}
         <div class="notice notice--error" role="alert">
           <span>{controller.error}</span>
-          <Button
-            size="sm"
-            label={controller.stateUnknown ? 'Retry CardDAV publication state' : 'Retry CardDAV publication'}
-            disabled={controller.loading}
-            onclick={() => void controller.retryState().then((outcome) => outcome && settle(outcome))}
-          />
+          <!-- An error beside an announcement is a refused change whose state was already reloaded. -->
+          {#if !controller.announcement}
+            <Button
+              size="sm"
+              label={controller.stateUnknown ? 'Retry CardDAV publication state' : 'Retry CardDAV publication'}
+              disabled={controller.loading}
+              onclick={() => void controller.retryState().then((outcome) => outcome && settle(outcome))}
+            />
+          {/if}
         </div>
       {/if}
 

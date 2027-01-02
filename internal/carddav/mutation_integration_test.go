@@ -1185,6 +1185,27 @@ func addProjectedEmail(t *testing.T, st *store.Store, personID int64) {
 	require.NoError(t, err)
 }
 
+func TestChangedTargetDuringBackoff(t *testing.T) {
+	t.Parallel()
+	t.Run("publish", func(t *testing.T) {
+		service, st, personID, book := seededMutationService(t, &mutationFixture{})
+		setRetryGate(t, st, time.Now().Add(time.Hour))
+		require.ErrorIs(t, service.PublishPersonToBook(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
+		_, err := carddavrepo.New(st.Core()).GetPublication(t.Context(), personID)
+		require.ErrorIs(t, err, carddavrecord.ErrPublicationNotFound)
+		require.ErrorIs(t, service.PublishPersonToBook(t.Context(), personID, book.ID), carddavrecord.ErrRetryAfter)
+
+		setRetryGate(t, st, time.Now().Add(-time.Minute))
+		require.NoError(t, service.PublishPersonToBook(t.Context(), personID, book.ID))
+	})
+	t.Run("unpublish", func(t *testing.T) {
+		service, st, personID, book := seededMutationService(t, &mutationFixture{})
+		require.NoError(t, service.PublishPerson(t.Context(), personID))
+		setRetryGate(t, st, time.Now().Add(time.Hour))
+		require.ErrorIs(t, service.UnpublishPersonFromBook(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
+	})
+}
+
 func TestUnpublishFromApprovedBookRefusesRepublishedPerson(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
@@ -1211,6 +1232,16 @@ func TestUnpublishFromApprovedBookRefusesRepublishedPerson(t *testing.T) {
 	// unpublishes, moves the write target to Work, and publishes there.
 	require.NoError(service.UnpublishPerson(t.Context(), personID))
 	require.NoError(st.SetCardDAVBookRolesContext(t.Context(), books[1].ID, store.CardDAVBookRoles{IsWriteTarget: true, IsSubscribed: true, IsLookupSource: true}, nil))
+
+	// Resume a publish that checked Personal before the switch to Work.
+	err = service.publishCurrentUnlocked(t.Context(), Mutation{
+		PersonID: personID, Desired: true, explicitPublish: true, ExpectedAddressBookID: approved.ID,
+	}, "")
+	require.ErrorIs(err, carddavrecord.ErrPublicationChanged)
+	fixture.mu.Lock()
+	assert.Equal(1, fixture.puts)
+	fixture.mu.Unlock()
+
 	require.NoError(service.PublishPerson(t.Context(), personID))
 	fixture.mu.Lock()
 	deletes := fixture.deletes

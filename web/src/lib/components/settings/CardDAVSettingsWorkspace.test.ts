@@ -227,7 +227,7 @@ it('restores an orphaned connection with its retained name and account details',
     .map(request => new URL(request.url))
     .filter(url => url.searchParams.get('connection') === 'work')
     .map(url => url.pathname).sort()
-  ).toEqual(['/api/v1/carddav/books', '/api/v1/carddav/runs', '/api/v1/carddav/status']));
+  ).toEqual(['/api/v1/carddav/runs', '/api/v1/carddav/status']));
   const save = requests.find(request => request.method === 'PUT')!;
   await expect(save.clone().json()).resolves.toEqual({
     connection: 'work', base_url: 'https://work.example.test/', username: 'work@example.com',

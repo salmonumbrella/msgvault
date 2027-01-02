@@ -271,6 +271,7 @@ func newCardDAVCmd() *cobra.Command {
 	conflicts.AddCommand(&cobra.Command{Use: cmdUseList, Short: "List unresolved CardDAV conflicts", Args: cobra.NoArgs, RunE: runCardDAVConflicts})
 	conflicts.AddCommand(&cobra.Command{Use: "show <conflict-id>", Short: "Show safe base, local, and remote summaries for a CardDAV conflict", Args: cobra.ExactArgs(1), RunE: runCardDAVConflictShow})
 	resolve := &cobra.Command{Use: "resolve <conflict-id> <keep_local|keep_remote>", Short: "Resolve one CardDAV conflict", Args: cobra.ExactArgs(2), RunE: runCardDAVResolve}
+	resolve.Flags().Int64("expected-review-revision", 0, "Require the review_revision from conflicts show to still match")
 	conflicts.AddCommand(resolve)
 	root.AddCommand(newCardDAVParticipantBindingsCmd(), books, conflicts, newAuthorizeGoogleCardDAVCmd(), newAuthorizeMicrosoftCardDAVCmd(), &cobra.Command{Use: "connections", Short: "List saved CardDAV connections", Args: cobra.NoArgs, RunE: runCardDAVConnections})
 	return root
@@ -349,12 +350,19 @@ func runCardDAVResolve(cmd *cobra.Command, args []string) error {
 	if err = choice.Validate(); err != nil {
 		return usageErr(cmd, err)
 	}
+	body := generated.ResolveCardDAVConflictBody{Choice: choice}
+	if cmd.Flags().Changed("expected-review-revision") {
+		revision, err := cmd.Flags().GetInt64("expected-review-revision")
+		if err != nil {
+			return usageErr(cmd, err)
+		}
+		body.ExpectedReviewRevision = &revision
+	}
 	client, _, err := OpenHTTPStore(cmd.Context())
 	if err != nil {
 		return err
 	}
 	defer func() { _ = client.Close() }()
-	body := generated.ResolveCardDAVConflictBody{Choice: choice}
 	_, err = daemonclient.APIResponseWithStatuses(client, []int{http.StatusOK}, func(api *apiclient.Client) (*generated.ResolveCardDAVConflictResp, error) {
 		return api.ResolveCardDAVConflictWithResponse(cmd.Context(), &generated.ResolveCardDAVConflictRequestOptions{PathParams: &generated.ResolveCardDAVConflictPath{ID: id}, Body: &body})
 	})

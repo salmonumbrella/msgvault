@@ -435,6 +435,7 @@ import type {
   PreviewCardDAVPublicationPathParameters,
   ProviderCredentialResponse,
   ProviderCredentialWriteRequest,
+  PublishCardDAVPersonParams,
   PublishCardDAVPersonPathParameters,
   PutOrganizationProfilePathParameters,
   PutPersonBriefEnrollmentRequest,
@@ -1098,12 +1099,14 @@ export const getCardDAVPublication = (
  */
 export const publishCardDAVPerson = (
   { personId }: PublishCardDAVPersonPathParameters,
+  params?: PublishCardDAVPersonParams,
   options?: SecondParameter<typeof orvalFetch<CardDAVPublicationResponse>>,
 ) => {
   return orvalFetch<CardDAVPublicationResponse>(
     {
       url: `/api/v1/carddav/publications/${encodeURIComponent(String(personId))}`,
       method: "POST",
+      params,
     },
     options,
   );

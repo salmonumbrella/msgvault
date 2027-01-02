@@ -5254,7 +5254,7 @@ book; see the [CardDAV guide](/docs/usage/people-carddav/).
 | `carddav bind-participants [--dry-run] [--undo] [--json]` | Reconcile exact archived email/phone matches from retained subscribed cards; preview counts without writes, or undo only automatic memberships |
 | `carddav conflicts list` | List unresolved conflicts |
 | `carddav conflicts show <conflict-id>` | Compare bounded base, local, and remote summaries |
-| `carddav conflicts resolve <conflict-id> <keep_local\|keep_remote>` | Choose the local or remote side explicitly |
+| `carddav conflicts resolve <conflict-id> <keep_local\|keep_remote> [--expected-review-revision <number>]` | Choose the local or remote version. Pass `review_revision` from `conflicts show` to reject a choice if the comparison changed. |
 
 The default policy is `manual`. `all` publishes every eligible saved person on
 each sync, including their Private Notes; read

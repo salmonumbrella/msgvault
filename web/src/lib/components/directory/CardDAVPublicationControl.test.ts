@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import { requestOf } from '../../directory/entity-fixtures.test-support';
 import CardDAVPublicationControl from './CardDAVPublicationControl.svelte';
 
 const unsafe = {
@@ -130,6 +131,22 @@ describe('CardDAVPublicationControl', () => {
       expect(reads).toBe(2);
       unmount();
     }
+  });
+
+  it('asks to choose again, without a retry, when the address book changed', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async (input) => {
+      const request = requestOf(input);
+      if (request.method === 'POST') return Response.json({ error: 'carddav_publication_changed' }, { status: 409 });
+      return Response.json(state('unpublished'));
+    });
+    render(CardDAVPublicationControl, { client: createAPIClient(fetchFn), personID: 7 });
+
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Publish person to CardDAV' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'The publication address book changed. Review the current book and choose again.'
+    );
+    expect(screen.queryByRole('button', { name: /Retry CardDAV publication/ })).toBeNull();
   });
 
   it('announces a clean mutation once and preserves focus on its connected intent control', async () => {
