@@ -78,3 +78,12 @@ func TestCheckEmailEmptyBodyIgnoresQuotesOutsideReplies(t *testing.T) {
 		assert.Empty(t, r.Warnings, kind)
 	}
 }
+
+func TestCheckLostHeaders(t *testing.T) {
+	result := Check(Input{Channel: "email", Body: "updated", LostHeaders: []string{"Received", "X-Example"}})
+	assert.False(t, result.Blocking())
+	assert.Equal(t, []Warning{{
+		Code: "headers_not_kept", Severity: "warn",
+		Message: "This edit doesn't keep these headers: Received, X-Example.",
+	}}, result.Warnings)
+}

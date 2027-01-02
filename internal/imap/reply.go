@@ -31,8 +31,9 @@ var parentAddressParser = mail.AddressParser{
 
 // ReplyDraft is the composed RFC822 message and its parsed representation.
 type ReplyDraft struct {
-	Raw    []byte
-	Parsed *msgmime.Message
+	LostHeaders []string
+	Raw         []byte
+	Parsed      *msgmime.Message
 }
 
 // ReplyOptions selects the recipients for a reply.
@@ -577,7 +578,7 @@ func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	if err != nil {
 		return ReplyDraft{}, err
 	}
-	routing, err := parseDraftRouting(message.Header, currentRaw)
+	routing, err := parseDraftRouting(message.Header, currentRaw, false)
 	if err != nil {
 		return ReplyDraft{}, err
 	}
@@ -642,7 +643,7 @@ type draftRouting struct {
 	raw []byte
 }
 
-func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, error) {
+func parseDraftRouting(header mail.Header, currentRaw []byte, forward bool) (draftRouting, error) {
 	var routing draftRouting
 	if values := headerValues(header, "Sender"); len(values) > 0 {
 		if len(values) != 1 {
@@ -665,6 +666,7 @@ func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, err
 	if err != nil {
 		return draftRouting{}, fmt.Errorf("read draft headers: %w", err)
 	}
+	unfold := strings.NewReplacer("\r\n", " ", "\t", " ")
 	for _, name := range []string{"Sender", "Reply-To"} {
 		// The parsers can disagree about whitespace before the colon.
 		if fields.FieldsByKey(name).Len() != len(headerValues(header, name)) {
@@ -675,10 +677,31 @@ func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, err
 			return draftRouting{}, fmt.Errorf("read draft %s header: %w", name, err)
 		}
 		// The address parser discards comments without checking their bytes.
-		if !validHeaderValue(strings.NewReplacer("\r\n", " ", "\t", " ").Replace(string(field))) {
+		if !validHeaderValue(unfold.Replace(string(field))) {
 			return draftRouting{}, fmt.Errorf("invalid draft %s header", name)
 		}
 		routing.raw = append(routing.raw, field...)
+	}
+	for it := fields.Fields(); it.Next(); {
+		name := it.Key()
+		if dropsDraftHeader(name) {
+			continue
+		}
+		switch name {
+		case "From", "To", "Cc", "Bcc", "Sender", "Reply-To", "Subject", "Mime-Version", forwardMarkerHeader:
+			continue
+		case "In-Reply-To", "References":
+			if !forward {
+				continue // The plain text writer formats these headers.
+			}
+		}
+		field, err := it.Raw()
+		if err != nil {
+			return draftRouting{}, fmt.Errorf("read draft %s header: %w", name, err)
+		}
+		if validHeaderValue(unfold.Replace(string(field))) {
+			routing.raw = append(routing.raw, field...)
+		}
 	}
 	return routing, nil
 }

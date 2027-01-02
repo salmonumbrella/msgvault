@@ -1015,6 +1015,11 @@ options.
 - `--body` is required for edit. Pass `--body=` to set an empty plain-text body.
 - `--json` outputs one JSON result.
 
+`draft-edit` keeps the priority and read receipt settings in your draft.
+Run it with `--validate-only` first to see which headers the edit will drop.
+This leaves the draft unchanged. When you save the edit, the result lists
+the same header names.
+
 IMAP `draft-edit` copies the star and tags. If the server rejects the tagged
 draft, msgvault saves it without tags and lists each lost tag. Both
 `draft-edit` and `draft-recover` list missing stars (`\Flagged`) and tags in
