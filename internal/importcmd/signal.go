@@ -98,7 +98,8 @@ func (a Archive) Signal(ctx context.Context, opts SignalOptions) error {
 		return errors.Join(err, postErr, cacheErr)
 	}
 
-	a.printf("\nImport complete!\n")
+	a.printf("\n")
+	resultErr := a.chatImportResult(summary.Errors)
 	a.printf("  Duration:       %s\n", summary.Duration.Round(time.Second))
 	a.printf("  Chats:          %d imported, %d skipped\n", summary.ChatsProcessed, summary.ChatsSkipped)
 	a.printf("  Messages:       %d processed, %d new, %d already archived, %d skipped\n",
@@ -114,5 +115,5 @@ func (a Archive) Signal(ctx context.Context, opts SignalOptions) error {
 	if summary.Errors > 0 {
 		a.printf("  Errors:         %d\n", summary.Errors)
 	}
-	return a.RefreshCache(ctx)
+	return errors.Join(resultErr, a.RefreshCache(ctx))
 }

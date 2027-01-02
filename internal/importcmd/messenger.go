@@ -2,6 +2,7 @@ package importcmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -58,13 +59,13 @@ func (a Archive) Messenger(ctx context.Context, opts MessengerOptions) error {
 	if summary.WasResumed {
 		a.printf("Resumed from checkpoint.\n")
 	}
-	a.printf("Import complete!\n")
+	resultErr := a.chatImportResult(int64(summary.Errors))
 	a.printf("  Duration:       %s\n", summary.Duration.Round(time.Millisecond))
 	a.printf("  Threads:        %d processed, %d skipped\n", summary.ThreadsProcessed, summary.ThreadsSkipped)
 	a.printf("  Files skipped:  %d (unrecognized siblings)\n", summary.FilesSkipped)
 	a.printf("  Messages:       %d processed, %d added, %d skipped\n",
 		summary.MessagesProcessed, summary.MessagesAdded, summary.MessagesSkipped)
-	if summary.MessagesSkipped > 0 || summary.HardErrors {
+	if summary.Errors > 0 {
 		a.printf("  To retry failed threads and skipped messages, run the import again.\n")
 	}
 	if summary.UnreadDates > 0 {
@@ -87,5 +88,5 @@ func (a Archive) Messenger(ctx context.Context, opts MessengerOptions) error {
   Keep the account if --me is right or matched messages in an earlier import.
 `, opts.Me, fbmessenger.Slug(fbmessenger.StripDomain(opts.Me)))
 	}
-	return a.RefreshCache(ctx)
+	return errors.Join(resultErr, a.RefreshCache(ctx))
 }

@@ -53,7 +53,7 @@ func TestImportMessenger_FailuresSuggestRetry(t *testing.T) {
 	testutil.SkipIfPostgres(t, "uses SQLite triggers to inject failures")
 	for _, tc := range []struct{ name, trigger string }{
 		{"skipped message", `CREATE TRIGGER reject BEFORE INSERT ON message_bodies
-			WHEN NEW.message_id = (SELECT MIN(id) FROM messages)
+			WHEN NEW.body_text = 'Hello'
 			BEGIN SELECT RAISE(ABORT, 'synthetic body failure'); END`},
 		{"failed thread", `CREATE TRIGGER reject BEFORE INSERT ON conversations
 			BEGIN SELECT RAISE(ABORT, 'synthetic conversation failure'); END`},
@@ -63,16 +63,20 @@ func TestImportMessenger_FailuresSuggestRetry(t *testing.T) {
 			f := newDaemonImportFixture(t)
 			_, err := f.store.DB().ExecContext(t.Context(), tc.trigger)
 			require.NoError(err)
-			run := func() string {
-				out, stderr, err := f.run(t.Context(), "import-messenger", "--me=test.user@facebook.messenger", messengerJSONFixture)
-				require.NoError(err, stderr)
-				return out
-			}
+			args := []string{"import-messenger", "--me=test.user@facebook.messenger", messengerJSONFixture}
 			const hint = "To retry failed threads and skipped messages, run the import again."
-			require.Contains(run(), hint)
+			out, _, err := f.run(t.Context(), args...)
+			require.ErrorContains(err, "import completed with")
+			require.Contains(out, hint)
+			if tc.name == "skipped message" {
+				require.Contains(out, "Errors:         1")
+				require.Equal(3, f.count(t, "messages"))
+			}
 			_, err = f.store.DB().ExecContext(t.Context(), `DROP TRIGGER reject`)
 			require.NoError(err)
-			require.NotContains(run(), hint)
+			out, stderr, err := f.run(t.Context(), args...)
+			require.NoError(err, stderr)
+			require.NotContains(out, hint)
 		})
 	}
 }
@@ -103,7 +107,7 @@ func TestImportMessenger_UnreadDates(t *testing.T) {
 		testutil.WriteFile(t, root, "messages/inbox/alice_1/"+file, []byte(html))
 	}
 	out, stderr, err := f.run(t.Context(), "import-messenger", "--me=bob@facebook.messenger", root)
-	require.NoError(t, err, stderr)
+	require.ErrorContains(t, err, "import completed with 2 errors", stderr)
 	assert.Contains(t, out, `Unread dates:   2 messages skipped, for example "Jan 06, 2025 10:00:15 am"`)
 }
 
@@ -123,4 +127,15 @@ func TestImportMessengerResumesAfterPanic(t *testing.T) {
 	require.NoError(err, stderr)
 	require.Contains(stdout, "Resumed from checkpoint.")
 	require.Equal(1, f.count(t, "sync_runs WHERE status = 'completed'"))
+}
+
+func TestImportMessengerCorruptThread(t *testing.T) {
+	f := newDaemonImportFixture(t)
+	out, _, err := f.run(t.Context(), "import-messenger", "--me=test.user@facebook.messenger", "../../../internal/fbmessenger/testdata/corrupt")
+	require.ErrorContains(t, err, "import completed with 1 error")
+	assert.Equal(t, 1, ExitCode(err))
+	assert.Contains(t, out, "Threads:        2 processed, 1 skipped")
+	assert.Contains(t, out, "Errors:         1")
+	assert.Equal(t, 1, f.count(t, "messages"))
+	f.assertBuilds(t, 1)
 }

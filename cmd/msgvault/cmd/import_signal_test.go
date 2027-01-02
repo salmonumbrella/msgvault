@@ -48,3 +48,19 @@ func TestImportSignalRefreshesCacheAfterPartialFailure(t *testing.T) {
 	require.Positive(archived)
 	f.assertBuilds(t, archived)
 }
+
+func TestImportSignalReportsMessageFailure(t *testing.T) {
+	testutil.SkipIfPostgres(t, "uses a SQLite trigger to reject one message")
+	f := newDaemonImportFixture(t)
+	_, err := f.store.DB().ExecContext(t.Context(), `CREATE TRIGGER reject BEFORE INSERT ON messages
+		WHEN NEW.snippet = 'Replying' BEGIN SELECT RAISE(ABORT, 'message failure'); END`)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	signalfixture.Write(t, dir, signalfixture.Current, 0)
+	out, _, err := f.run(t.Context(), "import-signal", "--phone="+signalfixture.OwnPhone, dir)
+	require.ErrorContains(t, err, "import completed with 1 error")
+	assert.Equal(t, 1, ExitCode(err))
+	assert.Contains(t, out, "Errors:         1")
+	assert.Equal(t, 6, f.count(t, "messages"))
+	f.assertBuilds(t, 6)
+}

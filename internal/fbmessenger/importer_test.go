@@ -177,6 +177,7 @@ func TestImportDYI_UnnumberedSiblingSkipped(t *testing.T) {
 	summary := importFixture(t, st, tmp)
 	assert.False(summary.HardErrors, "HardErrors")
 	assert.Equal(int64(1), summary.MessagesAdded, "MessagesAdded")
+	assert.Zero(summary.Errors)
 	assert.GreaterOrEqual(summary.FilesSkipped, int64(1), "FilesSkipped (bad sibling)")
 	assert.Equal(int64(0), summary.MessagesSkipped, "MessagesSkipped (no message was rejected)")
 	assert.Equal(int64(0), summary.ThreadsSkipped, "ThreadsSkipped")
@@ -190,11 +191,21 @@ func TestImportDYI_UnnumberedSiblingSkipped(t *testing.T) {
 	assert.Equal(1, n, "conversation not imported")
 }
 
+func TestImportDYI_CorruptE2EEThread(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFile(t, root, "broken.json", []byte(`{"participants":["A","B"]}`))
+	testutil.WriteFile(t, root, "metadata.json", []byte(`{"setting":true}`))
+	summary := importFixture(t, testutil.NewTestStore(t), root)
+	assert.EqualValues(t, 1, summary.ThreadsSkipped)
+	assert.Equal(t, 1, summary.Errors)
+}
+
 func TestImportDYI_CorruptSkipped(t *testing.T) {
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
 	summary := importFixture(t, st, "testdata/corrupt")
 	assert.False(summary.HardErrors, "HardErrors")
+	assert.Equal(1, summary.Errors)
 	assert.GreaterOrEqual(summary.ThreadsSkipped, int64(1), "ThreadsSkipped (corrupt thread)")
 	assert.Equal(int64(0), summary.MessagesSkipped, "MessagesSkipped (only whole-thread skip)")
 	// Good sibling message must still be imported.
@@ -1229,6 +1240,7 @@ func TestImportDYI_ResumeFromCheckpoint(t *testing.T) {
 	after := snapshotRowCounts(t, st)
 
 	assert.Equal(3, second.UnreadDates)
+	assert.Equal(3, second.Errors)
 	assert.Equal("Jan 06, 2025 10:00:15 am", second.UnreadDateExample)
 	assert.True(second.WasResumed, "second run WasResumed")
 	assert.Equal(1, second.ThreadsProcessed, "second run ThreadsProcessed (only last thread)")
