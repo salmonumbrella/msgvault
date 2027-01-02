@@ -1194,6 +1194,86 @@ func TestImportResumeAfterLimit(t *testing.T) {
 	assert.Equal(parentID, linked.Int64)
 }
 
+func TestImportKeepsSenderAfterPhoneChange(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"full", "reaction"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			const boID = "@signal_bo:beeper.local"
+			f := beepertest.New(t)
+			chat := budgetTestChat("!phone:example.test", 2, time.Now().Add(-30*24*time.Hour))
+			chat.Type = "group"
+			ann, bo := chat.Participants[1], map[string]any{"id": boID, "fullName": "Bo"}
+			ann["phoneNumber"], bo["phoneNumber"] = "+12025550101", "+12025550102"
+			chat.Participants = append(chat.Participants, bo)
+			f.AddChat(chat)
+			imp, st, done := newTestImporter(t, f)
+			defer done()
+			_, err := imp.Import(ctx, ImportOptions{AccountID: chat.AccountID})
+			require.NoError(t, err)
+			annPID := participantForBeeperUser(t, st, chat.Msgs[0].SenderID)
+			boPID := participantForBeeperUser(t, st, boID)
+			require.NotEqual(t, annPID, boPID)
+			for _, m := range chat.Msgs {
+				require.Equal(t, annPID, archivedSender(t, st, m.ID).Int64)
+			}
+
+			ann["phoneNumber"] = bo["phoneNumber"]
+			delete(bo, "phoneNumber")
+			if mode == "reaction" {
+				chat.Msgs[0].Reactions = []map[string]any{
+					{"id": boID, "reactionKey": "👍", "participantID": boID, "emoji": true},
+				}
+				f.AppendMsg(chat.ID, beepertest.Message{
+					ID: "react", SortKey: 2, Timestamp: time.Now(), SenderID: boID,
+					Type: "REACTION", IsHidden: true, LinkedMessageID: chat.Msgs[0].ID,
+				})
+			}
+			sum, err := imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: mode == "full"})
+			require.NoError(t, err)
+			if mode == "reaction" {
+				require.EqualValues(t, 1, sum.ReactionsRefreshed)
+			}
+			for _, m := range chat.Msgs[:2] {
+				assert.Equal(t, annPID, archivedSender(t, st, m.ID).Int64, "%s belongs to Ann (Bo is %d)", m.ID, boPID)
+			}
+		})
+	}
+}
+
+func archivedSender(t *testing.T, st *store.Store, id string) sql.NullInt64 {
+	t.Helper()
+	var sender sql.NullInt64
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(
+		`SELECT sender_id FROM messages WHERE source_message_id = ?`), id).Scan(&sender))
+	return sender
+}
+
+func TestImportFillsUnknownSenderAndHonorsMerge(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := beepertest.New(t)
+	chat := budgetTestChat("!merge:example.test", 2, time.Now().Add(-30*24*time.Hour))
+	chat.Msgs[0].SenderID, chat.Msgs[0].SenderName = "", ""
+	f.AddChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	defer done()
+	_, err := imp.Import(ctx, ImportOptions{AccountID: chat.AccountID})
+	require.NoError(t, err)
+	require.False(t, archivedSender(t, st, chat.Msgs[0].ID).Valid)
+	ann := archivedSender(t, st, chat.Msgs[1].ID)
+	require.True(t, ann.Valid)
+	merged, err := st.EnsureParticipantByPhone(ctx, "+12025550103", "Ann", participantIdentifierType)
+	require.NoError(t, err)
+	require.NoError(t, st.MergeParticipantsContext(ctx, ann.Int64, merged))
+	chat.Msgs[0].SenderID, chat.Msgs[0].SenderName = chat.Msgs[1].SenderID, "Ann"
+	_, err = imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: true})
+	require.NoError(t, err)
+	for _, m := range chat.Msgs {
+		assert.Equal(t, merged, archivedSender(t, st, m.ID).Int64)
+	}
+}
+
 func TestImportReactionEventRefreshesTarget(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

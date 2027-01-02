@@ -2594,6 +2594,23 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *wire.
 	if err != nil {
 		return err
 	}
+	// A phone number can change hands while the Beeper sender stays the
+	// same. Read after resolution so any participant merge is reflected.
+	if existed && m.SenderID != "" {
+		archived, err := imp.store.StoredMessagesContext(ctx, cc.sourceID, rawArchiveFormat, []string{m.ID})
+		if err != nil {
+			return fmt.Errorf("look up archived Beeper sender: %w", err)
+		}
+		prior := archived[m.ID]
+		if prior.SenderID.Valid && prior.SenderID.Int64 != senderPID {
+			var saved struct {
+				SenderID string `json:"senderID"`
+			}
+			if json.Unmarshal(prior.Raw, &saved) == nil && saved.SenderID == m.SenderID {
+				senderPID = prior.SenderID.Int64
+			}
+		}
+	}
 	if senderPID != 0 {
 		msg.SenderID = sql.NullInt64{Int64: senderPID, Valid: true}
 	}
