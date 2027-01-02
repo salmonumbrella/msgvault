@@ -1,14 +1,19 @@
 package directory_test
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/directory"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -59,6 +64,31 @@ func TestMapRoutes(t *testing.T) {
 		{ID: missing, DisplayName: "Missing Example", Address: "Ontario", Reason: "no_town"},
 		{ID: unknown, DisplayName: "Unknown Example", Address: "Remote", Reason: "town_not_found"},
 	}, result.Unplaced)
+	const server = "https://geo.example/base"
+	require.NoError(t, st.SaveGeocodeAnswerContext(ctx, "Lisbon, PT", store.GeocodeAnswer{Server: server, Latitude: new(1.0), Longitude: new(2.0), LookedUpAt: time.Now()}))
+	require.NoError(t, st.SaveGeocodeAnswerContext(ctx, "Remote", store.GeocodeAnswer{Server: server, LookedUpAt: time.Now()}))
+	withGeocoder := func(endpoint string) directory.MapPeopleResponse {
+		t.Helper()
+		enabled := api.NewServer(&config.Config{Map: config.MapConfig{GeocoderURL: endpoint, GeocoderConsent: true}}, st, nil, slog.Default())
+		t.Cleanup(func() { require.NoError(t, enabled.Shutdown(context.WithoutCancel(ctx))) })
+		response := organizationRequest(t, enabled, http.MethodGet, "/api/v1/map/people", nil, "")
+		require.Equal(t, http.StatusOK, response.Code)
+		var on directory.MapPeopleResponse
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &on))
+		return on
+	}
+	pending := withGeocoder(server + "/other")
+	assert.Contains(t, pending.Unplaced, directory.UnplacedPerson{ID: unknown, DisplayName: "Unknown Example", Address: "Remote", Reason: "lookup_pending"})
+	assert.Equal(t, result.People, pending.People)
+	on := withGeocoder(server)
+	assert.Equal(t, "geo.example", on.GeocoderHost)
+	assert.Contains(t, on.People, directory.PlacedPerson{ID: town, DisplayName: "Town Example", Address: "Lisbon, PT", Latitude: 1, Longitude: 2, PinSource: "geocoder"})
+	assert.Contains(t, on.Unplaced, directory.UnplacedPerson{ID: unknown, DisplayName: "Unknown Example", Address: "Remote", Reason: "lookup_not_found"})
+	response := organizationRequest(t, srv, http.MethodGet, "/api/v1/map/people", nil, "")
+	assert.NotContains(t, response.Body.String(), "geocoder_host")
+	var off directory.MapPeopleResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &off))
+	assert.Equal(t, result, off)
 	var places directory.MapPlacesResponse
 	get("places?q=lisb", &places)
 	require.NotEmpty(t, places.Places)

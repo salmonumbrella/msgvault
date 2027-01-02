@@ -1282,9 +1282,14 @@ attributes, and media are always excluded (`excluded: ["sensitive_attributes", "
 
 On unreleased `main`, looks up a map location for each saved person with a
 current postal address. Each person appears once, at their preferred address
-or the first one on their profile if none is preferred. The lookup uses a
-built-in town list and makes no outside requests. The route is owner-only, so
-restricted agent tokens cannot use it.
+or the first one on their profile if none is preferred. The route is owner-only,
+so restricted agent tokens cannot use it.
+
+Calling this route makes no outside requests. By default, it finds towns in a
+built-in list. If you turn on [address lookups](configuration.md#map), the daemon
+separately sends addresses to the server you name, and this route uses the saved
+answers. It prefers coordinates saved with the address, then the server's point,
+then the town center.
 
 ```json
 {
@@ -1301,13 +1306,21 @@ restricted agent tokens cannot use it.
 | Field | Value | Meaning |
 | --- | --- | --- |
 | `pin_source` | `saved_point` | The coordinates come from the address's `geo_uri`. |
+| `pin_source` | `geocoder` | The coordinates come from the server in `geocoder_host`. |
 | `pin_source` | `town_center` | The coordinates are the center of the town in `matched_place`. |
 | `reason` | `no_town` | The address has no town or address text to read, such as one with only a region. |
 | `reason` | `town_not_found` | No single town could be matched. A one-line address needs its region or country at the end or in its own field. |
+| `reason` | `lookup_pending` | The server hasn't answered for this address yet, and no single town could be matched. |
+| `reason` | `lookup_not_found` | The server found no match, and no single town could be matched. msgvault asks again after seven days. |
+
+With address lookups on, the response also has `geocoder_host`, the server that
+receives the addresses, such as `"geocoder.example.com"`. The two `lookup_`
+reasons then replace `town_not_found`. With lookups off, `geocoder_host` is
+absent and saved answers are ignored.
 
 People without a current postal address appear in neither list. See
 [where saved people live](usage/people.md#see-where-saved-people-live) for which
-addresses count and the town data credit.
+addresses count and the map data credits.
 
 ---
 
@@ -1315,9 +1328,9 @@ addresses count and the town data credit.
 
 **Endpoint:** `GET /api/v1/map/places`
 
-On unreleased `main`, finds up to five towns in the same built-in list, without
-outside requests. The route is owner-only, so restricted agent tokens cannot use
-it. `q` is required: pass a town name or the start of one. To narrow the search,
+On unreleased `main`, finds up to five towns in the same built-in list. It never
+makes outside requests, even with address lookups on. The route is owner-only, so
+restricted agent tokens cannot use it. `q` is required: pass a town name or the start of one. To narrow the search,
 add a region, a country, or both after commas. For example,
 `GET /api/v1/map/places?q=king%20city%2C%20ontario` returns:
 

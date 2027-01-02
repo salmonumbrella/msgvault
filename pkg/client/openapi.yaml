@@ -8965,6 +8965,9 @@ components:
       type: object
     MapPeopleResponse:
       properties:
+        geocoder_host:
+          description: Server that receives saved postal addresses to look up; absent when address lookups are off
+          type: string
         people:
           items:
             $ref: "#/components/schemas/PlacedPerson"
@@ -16321,9 +16324,10 @@ components:
           description: Matched town, region, and country; present only when pin_source is town_center
           type: string
         pin_source:
-          description: saved_point uses coordinates saved with the address; town_center uses the center of the matched town
+          description: saved_point uses coordinates saved with the address; geocoder uses the point returned by the server in geocoder_host; town_center uses the center of the matched town
           enum:
             - saved_point
+            - geocoder
             - town_center
           type: string
       required:
@@ -19809,10 +19813,12 @@ components:
           format: int64
           type: integer
         reason:
-          description: no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field
+          description: "no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field. With address lookups on, two reasons replace town_not_found: lookup_pending means the server in geocoder_host has not answered for this address yet; lookup_not_found means it found no match"
           enum:
             - no_town
             - town_not_found
+            - lookup_pending
+            - lookup_not_found
           type: string
       required:
         - reason

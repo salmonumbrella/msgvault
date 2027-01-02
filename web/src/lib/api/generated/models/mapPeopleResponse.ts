@@ -5,6 +5,8 @@ import type { PlacedPerson } from "./placedPerson";
 import type { UnplacedPerson } from "./unplacedPerson";
 
 export interface MapPeopleResponse {
+  /** Server that receives saved postal addresses to look up; absent when address lookups are off */
+  geocoder_host?: string;
   people: PlacedPerson[];
   unplaced: UnplacedPerson[];
   [key: string]: unknown;
