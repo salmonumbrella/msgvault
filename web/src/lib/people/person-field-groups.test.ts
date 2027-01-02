@@ -34,9 +34,14 @@ describe('labelPatch', () => {
     expect(labelPatch('contact_points', record, 'home').contact_points?.add?.[0]?.envelope.type_tokens).toEqual([capability, 'home']);
   });
 
+  it('keeps the mobile token a custom label hides', () => {
+    const record = { ...phone, envelope: envelope(1, { type_label: 'Clinic', type_tokens: ['CELL'] }) };
+    expect(labelPatch('contact_points', record, 'work').contact_points?.add?.[0]?.envelope.type_tokens).toEqual(['work', 'CELL']);
+  });
+
   it.each([
-    [metadata.type_tokens, ['VOICE', 'cell', 'FAX']],
-    [['WORK', 'CELL'], ['cell']],
+    [metadata.type_tokens, ['cell', 'VOICE', 'WORK', 'FAX']],
+    [['WORK', 'CELL'], ['cell', 'WORK']],
   ])('replaces the custom label and keeps one mobile token for %j', (type_tokens, expected) => {
     const record = { ...phone, envelope: { ...phone.envelope, type_tokens } };
     expect(labelPatch('contact_points', record, 'mobile')).toEqual({

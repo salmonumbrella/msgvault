@@ -40,11 +40,12 @@ function replacement(section: Section, record: Field, envelope: ValueEnvelopeInp
 export function labelPatch(section: Section, record: Field, label: string): PersonProfilePatchRequest {
   const envelope = keptEnvelope(record);
   const tokens = envelope.type_tokens ?? [];
-  const index = tokens.findIndex(isLabel);
+  // A custom label hides every token, so the choice replaces none of them and goes first to show.
+  const index = envelope.type_label ? -1 : tokens.findIndex(isLabel);
   const token = label.toLowerCase() === 'mobile' ? 'cell' : label.toLowerCase();
   envelope.type_label = undefined;
   envelope.type_tokens = tokens.filter((value, i) => i !== index && value.toLowerCase() !== token);
-  envelope.type_tokens.splice(index < 0 ? tokens.length : index, 0, token);
+  envelope.type_tokens.splice(Math.max(index, 0), 0, token);
   return { [section]: { add: [replacement(section, record, envelope)], supersede: [record.envelope.id] } };
 }
 
