@@ -2557,7 +2557,7 @@ func TestReanchorTailScanAdvancesPastReactionReconnectedOlderPage(t *testing.T) 
 	}
 
 	// Re-anchor with ArchivedWindowLimit=2 (< 4 archived messages), leaving
-	// new-3 as an uncertain Oldest boundary.
+	// new-3 as the oldest reconnected message.
 	applied, err := imp.Reanchor(ctx, beeper.ReanchorOptions{AccountID: "signal", Apply: true, ArchivedWindowLimit: 2})
 	require.NoError(err)
 	assert.True(applied.Applied)
@@ -2568,7 +2568,6 @@ func TestReanchorTailScanAdvancesPastReactionReconnectedOlderPage(t *testing.T) 
 	require.NoError(err)
 	require.NotNil(state.Chats["!tail-react:beeper.local"])
 	assert.Equal("103", state.Chats["!tail-react:beeper.local"].Oldest)
-	assert.True(state.Chats["!tail-react:beeper.local"].OldestUncertain)
 
 	// Reaction events arrive for every message on the first older page (new-2
 	// and new-1), so incremental sync reconnects the entire first older page in
@@ -2619,14 +2618,9 @@ func TestReanchorTailScanAdvancesPastReactionReconnectedOlderPage(t *testing.T) 
 		require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`SELECT id FROM messages WHERE source_message_id = ?`), pair[1]).Scan(&id))
 		assert.Equal(origIDs[pair[0]], id, "archived row %s must keep its original DB id", pair[1])
 	}
-
-	finalState, err := imp.LoadResumeState(ctx, src.ID, false)
-	require.NoError(err)
-	require.NotNil(finalState.Chats["!tail-react:beeper.local"])
-	assert.False(finalState.Chats["!tail-react:beeper.local"].OldestUncertain, "completing backfill must clear OldestUncertain")
 }
 
-func TestReanchorTailScanClearsUncertainBoundaryWhenHistoryExhausted(t *testing.T) {
+func TestReanchorTailScanAdvancesOldestWithoutReopeningChat(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
@@ -2701,7 +2695,6 @@ func TestReanchorTailScanClearsUncertainBoundaryWhenHistoryExhausted(t *testing.
 	require.NoError(err)
 	require.NotNil(finalState.Chats["!tail-end:beeper.local"])
 	assert.Equal("101", finalState.Chats["!tail-end:beeper.local"].Oldest, "tail probe must advance Oldest to the true oldest message")
-	assert.False(finalState.Chats["!tail-end:beeper.local"].OldestUncertain, "reaching end of history must clear OldestUncertain")
 }
 
 func TestReanchorKeepHistoryEventOnlyChatResumesSyncAndDetectsLaterReinstall(t *testing.T) {

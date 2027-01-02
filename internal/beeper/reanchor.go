@@ -620,8 +620,7 @@ func (imp *Importer) planChatReanchor(
 		report.OverlapMatched = len(rekeys)
 		report.Anchor = candidateFromPair(archMsg, anchorMsg)
 		report.rekeys = rekeys
-		oldestUncertain := !allArchivedLoaded || int64(len(rekeys)) < conv.ArchivedMessageCount
-		report.chatState = anchoredChatState(anchorMsg, scan.messages, remappedLive, wasUnfinished, preservePendingReplies, oldestMatchedLive, oldestUncertain)
+		report.chatState = anchoredChatState(anchorMsg, scan.messages, remappedLive, wasUnfinished, preservePendingReplies, oldestMatchedLive)
 		report.probe = &AnchorProbe{
 			ChatID:    chatID,
 			MessageID: anchorMsg.ID,
@@ -792,8 +791,7 @@ func (imp *Importer) applyOperatorResolution(
 		report.OverlapMatched = len(rekeys)
 		report.Anchor = candidateFromPair(&archEv, liveMsg)
 		report.rekeys = rekeys
-		oldestUncertain := !allArchivedLoaded || int64(len(rekeys)) < conv.ArchivedMessageCount
-		report.chatState = anchoredChatState(liveMsg, scan.messages, remappedLive, preserveUnfinished, preservePendingReplies, oldestMatchedLive, oldestUncertain)
+		report.chatState = anchoredChatState(liveMsg, scan.messages, remappedLive, preserveUnfinished, preservePendingReplies, oldestMatchedLive)
 		report.probe = &AnchorProbe{
 			ChatID:    chatID,
 			MessageID: liveMsg.ID,
@@ -1294,7 +1292,6 @@ func anchoredChatState(
 	wasUnfinished bool,
 	preservePendingReplies bool,
 	oldestMatchedLive *wire.Message,
-	oldestUncertain bool,
 ) *ChatState {
 	reconcileAfter := anchor.Timestamp.UTC()
 	// If another unmatched live message shares the exact anchor timestamp,
@@ -1314,9 +1311,6 @@ func anchoredChatState(
 	}
 	if oldestMatchedLive != nil && oldestMatchedLive.SortKey != "" {
 		cs.Oldest = oldestMatchedLive.SortKey
-		if cs.Done && oldestUncertain {
-			cs.OldestUncertain = true
-		}
 	}
 	if preservePendingReplies {
 		seenChild := make(map[string]struct{})
@@ -1416,7 +1410,6 @@ func buildReanchorState(chats []ReanchorChatReport) (*SyncState, []store.BeeperM
 			cs.Newest = ""
 			cs.Oldest = ""
 			cs.TailProbeCursor = ""
-			cs.OldestUncertain = false
 			cs.UnverifiedBackfillCursor = ""
 		}
 	}
