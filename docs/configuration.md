@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -1404,9 +1404,10 @@ shows a detailed rectangle beside the plain outline.
 `pmtiles extract` tells Protomaps which area you chose. Viewing the map contacts
 nobody: your browser reads the files from msgvault.
 
-If `basemap.pmtiles` or `fonts/` is missing, the daemon refuses to start with
-`[map] basemap_dir must contain basemap.pmtiles and fonts/`. Avoid a drive you
-unplug. Without `sprites/`, only the icons are missing.
+If `basemap.pmtiles` or `fonts/` is missing, the daemon logs a warning when it
+starts and the page draws the outline. Once they are back, open **Map** again. A
+link that leads outside the folder counts as missing. Without `sprites/`, only
+the icons are missing.
 
 The map data is © OpenStreetMap contributors; see
 [OpenStreetMap's copyright page](https://www.openstreetmap.org/copyright).

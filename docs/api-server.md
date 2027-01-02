@@ -1310,6 +1310,7 @@ this route. It is owner-only, so restricted agent tokens cannot use it.
 | `reason` | `town_not_found` | No single town could be matched. A one-line address needs its region or country at the end or in its own field. |
 | `basemap` | `outline` | The Map page draws the built-in outline. |
 | `basemap` | `local` | The Map page draws the [local map files](#get-apiv1mapbasemap). |
+| `basemap` | `missing` | `basemap_dir` is set but lacks `basemap.pmtiles` or `fonts/`, so the Map page draws the outline. |
 
 People without a current postal address appear in neither list. See
 [where saved people live](usage/people.md#see-where-saved-people-live) for which
