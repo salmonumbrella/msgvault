@@ -159,7 +159,7 @@ func calendarEventType(metadata string) string {
 // Resolve confirmed addresses at read time so identity changes apply to archived events.
 func confirmedCalendarSelves(ctx context.Context, r SQLReader) (map[string]bool, error) {
 	scope, args := sourceScopeClause(ctx, "source_id")
-	rows, err := r.QueryContext(ctx, `SELECT address FROM account_identities WHERE address LIKE '_%@%'`+scope, args...)
+	rows, err := r.QueryContext(ctx, `SELECT address FROM account_identities WHERE address LIKE '_%@_%'`+scope, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read calendar identities: %w", err)
 	}

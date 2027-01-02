@@ -97,17 +97,18 @@ func TestICalendarSelfFollowsConfirmedIdentities(t *testing.T) {
 func TestICalendarSelfRespectsSourceScope(t *testing.T) {
 	st := newRFC822IDBackfillBackendStore(t)
 	source := icsSource(t, st)
-	raw := calendarDocument("REQUEST", "DTSTART:20270302T120000Z\r\nDURATION:PT1H\r\nATTENDEE:mailto:me@example.com\r\nATTENDEE:mailto:pat")
+	raw := calendarDocument("REQUEST", "DTSTART:20270302T120000Z\r\nDURATION:PT1H\r\nATTENDEE:mailto:me@example.com\r\nATTENDEE:mailto:pat\r\nATTENDEE:mailto:pat@")
 	_, err := importICalendarForTest(t, st, source, raw)
 	require.NoError(t, err)
 	mail, err := st.GetOrCreateSource("mbox", "mail")
 	require.NoError(t, err)
 	require.NoError(t, st.AddAccountIdentityContext(t.Context(), mail.ID, "me@example.com", "manual"))
 	require.NoError(t, st.AddAccountIdentityContext(t.Context(), mail.ID, "PAT", "manual"))
+	require.NoError(t, st.AddAccountIdentityContext(t.Context(), mail.ID, "PAT@", "manual"))
 
-	assert.Equal(t, map[string]bool{"me@example.com": true, "pat": false}, calendarSelfByEmail(t.Context(), t, st))
+	assert.Equal(t, map[string]bool{"me@example.com": true, "pat": false, "pat@": false}, calendarSelfByEmail(t.Context(), t, st))
 	scoped := sourcescope.WithSourceIDs(t.Context(), []int64{source})
-	assert.Equal(t, map[string]bool{"me@example.com": false, "pat": false}, calendarSelfByEmail(scoped, t, st))
+	assert.Equal(t, map[string]bool{"me@example.com": false, "pat": false, "pat@": false}, calendarSelfByEmail(scoped, t, st))
 }
 
 func TestICalendarUIDCommas(t *testing.T) {
