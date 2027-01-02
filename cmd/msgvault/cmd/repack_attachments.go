@@ -54,7 +54,8 @@ func writeRepackAttachmentsStats(out io.Writer, stats packstore.RepackStats, unu
 		clioutput.FormatSize(unused), packs, reason)
 	if !failed && stats.PacksDeferredOversized == 0 {
 		_, _ = fmt.Fprintln(out, "To erase it, on the archive host run 'msgvault daemon stop', 'msgvault attachment unpack', then 'msgvault attachment pack'. "+
-			"This needs free disk space for a loose copy of every packed attachment.")
+			"This needs free disk space for a loose copy of every packed attachment. "+
+			"Unpack stops and keeps every pack if it finds a damaged one.")
 	}
 }
 

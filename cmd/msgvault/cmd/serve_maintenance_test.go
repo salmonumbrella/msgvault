@@ -387,7 +387,8 @@ func checkRemovalRepack(t *testing.T, withThumbnail bool) {
 		assert.NotContains(t, out, "remains")
 	} else {
 		assert.Contains(t, out, size+" of attachment data no longer in use remains in 1 pack(s)")
-		assert.Contains(t, out, "'msgvault daemon stop', 'msgvault attachment unpack', then 'msgvault attachment pack'")
+		assert.Contains(t, out, "'msgvault daemon stop', 'msgvault attachment unpack', then 'msgvault attachment pack'. "+
+			"This needs free disk space for a loose copy of every packed attachment. Unpack stops and keeps every pack if it finds a damaged one.\n")
 		_, err = f.Maintenance.Unpack(ctx)
 		require.NoError(t, err)
 		_, err = f.Maintenance.Pack(ctx, 0)

@@ -4072,8 +4072,9 @@ msgvault attachment unpack
 msgvault attachment pack
 ```
 
-Repack skips a pack holding a file over 64 MiB that is still in use, and unpack
-refuses to run if any pack holds one.
+Unpack stops and keeps every pack if it finds a damaged one. Repack skips a pack
+holding a file over 64 MiB that is still in use, and unpack refuses to run if any
+pack holds one.
 
 Repack always runs through the selected daemon so it can atomically replace live
 blob mappings, retire shared readers, and remove old pack files. You can safely
