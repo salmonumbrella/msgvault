@@ -51,7 +51,7 @@ func TestImportWhatsAppReportsMessageAndContactFailures(t *testing.T) {
 	out, stderr, err := f.run(t.Context(), "import-whatsapp", "--phone=+12025550123", "--key-file="+key,
 		"--contacts="+filepath.Join(t.TempDir(), "missing.vcf"), "../../../internal/whatsapp/testdata/msgstore.db.crypt15")
 	require.ErrorContains(t, err, "contact import:", stderr)
-	assert.ErrorContains(t, err, "import completed with 1 error")
+	require.ErrorContains(t, err, "import completed with 1 error")
 	assert.NotContains(t, out, "Contacts:")
 	assert.Contains(t, out, "Errors:         1")
 	assert.Equal(t, 1, f.count(t, "messages"))
