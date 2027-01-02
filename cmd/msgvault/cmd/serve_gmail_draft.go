@@ -944,6 +944,13 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 	}
 	recovered := draft.Pending != nil && draft.Pending.Operation == store.GmailDraftOperationEdit &&
 		observed.Message.ID == draft.Pending.ReplacementGmailMessageID
+	var originalRaw []byte
+	if recovered && intent.Operation == api.DraftEdit {
+		originalRaw, err = a.store.GetMessageRawContext(evidenceCtx, draft.CurrentMessageID)
+		if err != nil {
+			return draftReplyError("draft_read_failed", err)
+		}
+	}
 	if draft.Pending != nil {
 		// Release the resolved claim before retrying or adopting the observation.
 		// Adoption also reuses a replacement already archived by sync.
@@ -991,8 +998,13 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 		matched := false
 		if recovered {
 			status = "recovered"
-			replacement, buildErr := imaplib.BuildIMAPDraftReplacement(observed.Message.Raw, intent.Body, time.Now(), "")
-			matched = intent.Operation == api.DraftEdit && buildErr == nil && replacement.Parsed.BodyText == parsed.BodyText
+			if intent.Operation == api.DraftEdit {
+				replacement, buildErr := imaplib.BuildIMAPDraftReplacement(originalRaw, intent.Body, time.Now(), "")
+				matched = buildErr == nil && replacement.Parsed.BodyText == parsed.BodyText
+				if matched {
+					intent.lint = draftlint.Check(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement))
+				}
+			}
 		}
 		output, outputErr := a.gmailDraftLifecycleOutput(evidenceCtx, adopted, status, &gmailDraftLifecycleObservation{
 			State: "changed", Code: status, GmailDraftID: observed.ID,
@@ -1009,7 +1021,6 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 		}
 		stream := cliStreamStderr
 		if matched {
-			intent.lint = draftlint.Check(draftlint.Input{Kind: draftEditLintKind(observed.Message.Raw), Channel: keyEmail, Body: intent.Body})
 			stream = cliStreamStdout
 		}
 		if err := emitGmailDraftLifecycleOutput(emit, stream, intent, output); err != nil {

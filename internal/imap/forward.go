@@ -381,10 +381,10 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 	}
 	for name, values := range message.Header {
 		switch name {
-		case "Content-Transfer-Encoding", "Content-Length", "Content-Md5":
-			continue // These describe the old body.
+		case "To", "Cc", "Bcc":
+			continue // Repeated fields are combined into one address list.
 		}
-		if _, kept := edited.Header[name]; kept {
+		if dropsDraftHeader(name) || len(edited.Header[name]) >= len(values) {
 			continue
 		}
 		for _, value := range values {
@@ -449,7 +449,7 @@ func buildIMAPDraftReplacement(message *mail.Message, currentRaw []byte, body st
 	if err != nil {
 		return ReplyDraft{}, err
 	}
-	routing, err := parseDraftRouting(message.Header, currentRaw, true)
+	routing, err := parseDraftRouting(message.Header, currentRaw, forwardDraftHeaders)
 	if err != nil {
 		return ReplyDraft{}, err
 	}

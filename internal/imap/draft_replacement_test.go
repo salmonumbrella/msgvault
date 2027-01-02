@@ -99,18 +99,20 @@ func TestBuildIMAPDraftReplacementLostHeaders(t *testing.T) {
 	for name, raw := range replacementDrafts(t) {
 		t.Run(name, func(t *testing.T) {
 			headers := "Received: first\r\nReceived: second\r\nDKIM-Signature: stale\r\n" +
-				"Content-Length: 3\r\nContent-MD5: stale\r\n"
+				"Content-Length: 3\r\nContent-MD5: stale\r\n" +
+				"To: two@example.test\r\nCc: a@example.test\r\nCc: b@example.test\r\n" +
+				"Bcc: c@example.test\r\nBcc: d@example.test\r\n"
 			if name != "forward" {
 				headers += "Subject: \r\nContent-Transfer-Encoding: 8bit\r\n"
 			}
 			edited, err := BuildIMAPDraftReplacement(append([]byte(headers), raw...), "updated", time.Now(), "")
 			require.NoError(t, err)
-			assert.Equal(t, []string{"Dkim-Signature", "Received"}, edited.LostHeaders)
+			assert.Empty(t, edited.LostHeaders)
 			assert.NotContains(t, string(edited.Raw), "Received:")
 			assert.NotContains(t, string(edited.Raw), "DKIM-Signature:")
 
 			for _, bad := range []string{"bad\x00value", "bad\xffvalue"} {
-				input := append([]byte("X-Custom: "+bad+"\r\n"), raw...)
+				input := append([]byte("X-Custom: kept\r\nX-Custom: "+bad+"\r\n"), raw...)
 				edited, err := BuildIMAPDraftReplacement(input, "updated", time.Now(), "")
 				if name == "rich" {
 					require.Error(t, err)
@@ -118,7 +120,8 @@ func TestBuildIMAPDraftReplacementLostHeaders(t *testing.T) {
 				}
 				require.NoError(t, err)
 				assert.Equal(t, []string{"X-Custom"}, edited.LostHeaders)
-				assert.NotContains(t, string(edited.Raw), "X-Custom:")
+				assert.Contains(t, string(edited.Raw), "X-Custom: kept")
+				assert.NotContains(t, string(edited.Raw), bad)
 			}
 		})
 	}

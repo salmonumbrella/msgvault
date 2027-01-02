@@ -578,7 +578,11 @@ func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	if err != nil {
 		return ReplyDraft{}, err
 	}
-	routing, err := parseDraftRouting(message.Header, currentRaw, false)
+	mode := plainDraftHeaders
+	if richType != "" {
+		mode = richDraftHeaders
+	}
+	routing, err := parseDraftRouting(message.Header, currentRaw, mode)
 	if err != nil {
 		return ReplyDraft{}, err
 	}
@@ -643,7 +647,15 @@ type draftRouting struct {
 	raw []byte
 }
 
-func parseDraftRouting(header mail.Header, currentRaw []byte, forward bool) (draftRouting, error) {
+type draftHeaderMode int
+
+const (
+	plainDraftHeaders draftHeaderMode = iota
+	richDraftHeaders
+	forwardDraftHeaders
+)
+
+func parseDraftRouting(header mail.Header, currentRaw []byte, mode draftHeaderMode) (draftRouting, error) {
 	var routing draftRouting
 	if values := headerValues(header, "Sender"); len(values) > 0 {
 		if len(values) != 1 {
@@ -682,6 +694,9 @@ func parseDraftRouting(header mail.Header, currentRaw []byte, forward bool) (dra
 		}
 		routing.raw = append(routing.raw, field...)
 	}
+	if mode == richDraftHeaders {
+		return routing, nil // writeRichHeaders copies the original fields.
+	}
 	for it := fields.Fields(); it.Next(); {
 		name := it.Key()
 		if dropsDraftHeader(name) {
@@ -691,7 +706,7 @@ func parseDraftRouting(header mail.Header, currentRaw []byte, forward bool) (dra
 		case "From", "To", "Cc", "Bcc", "Sender", "Reply-To", "Subject", "Mime-Version", forwardMarkerHeader:
 			continue
 		case "In-Reply-To", "References":
-			if !forward {
+			if mode == plainDraftHeaders {
 				continue // The plain text writer formats these headers.
 			}
 		}

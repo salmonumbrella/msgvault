@@ -1512,6 +1512,10 @@ func TestGmailDraftPendingEditReconciles(t *testing.T) {
 			if strings.HasPrefix(observed, "strict ") {
 				current, err := f.store.GetMessageRawContext(t.Context(), draft.CurrentMessageID)
 				require.NoError(err)
+				if observed == "strict accepted same" {
+					current = append([]byte("X-Custom: bad\x00value\r\n"), current...)
+					require.NoError(f.store.UpsertMessageRaw(draft.CurrentMessageID, current))
+				}
 				candidate, err := imap.BuildDraftReplacement(current, "FIRST_NAME", time.Now(), "candidate@example.test")
 				require.NoError(err)
 				raw = candidate.Raw
@@ -1567,6 +1571,8 @@ func TestGmailDraftPendingEditReconciles(t *testing.T) {
 				assert.Equal(cliStreamStdout, events[0].Type)
 				assert.Contains(events[0].Data, `"status":"recovered"`)
 				assert.Contains(events[0].Data, `"code":"unresolved_placeholder"`)
+				assert.Contains(events[0].Data, `"code":"headers_not_kept"`)
+				assert.Contains(events[0].Data, "X-Custom")
 				assert.Zero(f.client.updateCalls)
 			case "replacement", "synced_replacement":
 				require.ErrorContains(err, "revision_mismatch")

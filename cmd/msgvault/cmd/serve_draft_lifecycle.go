@@ -520,7 +520,7 @@ func (a *storeAPIAdapter) runDraftLifecycle(
 		if intent.Operation == api.DraftDelete {
 			status = "deleted"
 		} else {
-			intent.lint = draftlint.Check(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement))
+			intent.lint = draftlint.Check(draftlint.Input{Kind: draftEditLintKind(replacement.Raw), Channel: keyEmail, Body: intent.Body})
 		}
 		output, err := a.draftLifecycleOutput(ctx, finished, status, nil, nil)
 		if err != nil {

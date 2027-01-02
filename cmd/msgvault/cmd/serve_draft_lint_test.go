@@ -235,7 +235,7 @@ func TestValidateOnlyReplyAllMatchesCreate(t *testing.T) {
 }
 
 func TestDraftEditLostHeaders(t *testing.T) {
-	const received = "Received: by mail.example.test\r\n"
+	const headers = "Received: by mail.example.test\r\nX-Custom: bad\x00value\r\n"
 	check := func(t *testing.T, a *storeAPIAdapter, id string, writes func() int) {
 		t.Helper()
 		for _, preview := range []bool{true, false} {
@@ -248,7 +248,7 @@ func TestDraftEditLostHeaders(t *testing.T) {
 			got := lintObject(t, events)
 			assert.Equal(t, []any{map[string]any{
 				"code": "headers_not_kept", "severity": "warn",
-				"message": "This edit doesn't keep these headers: Received.",
+				"message": "This edit doesn't keep these headers: X-Custom.",
 			}}, got["warnings"])
 			if preview {
 				assert.Equal(t, "validated", got["status"])
@@ -262,7 +262,7 @@ func TestDraftEditLostHeaders(t *testing.T) {
 	t.Run("imap", func(t *testing.T) {
 		barrier := &reviewCmdStoreBarrier{}
 		addr, user := startReviewCmdStoreBarrierServer(t, barrier)
-		raw := []byte(received + "From: alice@example.test\r\nTo: bob@example.test\r\nSubject: Original\r\n\r\noriginal\r\n")
+		raw := []byte(headers + "From: alice@example.test\r\nTo: bob@example.test\r\nSubject: Original\r\n\r\noriginal\r\n")
 		f := newReviewManagedLifecycleFixtureOnServer(t, addr, func() {
 			testutil.AppendIMAPRawMessage(t, user, "Drafts", raw)
 		})
@@ -272,7 +272,7 @@ func TestDraftEditLostHeaders(t *testing.T) {
 	t.Run("gmail", func(t *testing.T) {
 		f := newGmailDraftTestFixture(t)
 		draft := f.seedDraft(t)
-		raw := append([]byte(received), f.client.getDraft.Message.Raw...)
+		raw := append([]byte(headers), f.client.getDraft.Message.Raw...)
 		require.NoError(t, f.store.UpsertMessageRaw(draft.CurrentMessageID, raw))
 		f.client.getDraft.Message.Raw = raw
 		f.client.updateDraft = &gmail.Draft{
