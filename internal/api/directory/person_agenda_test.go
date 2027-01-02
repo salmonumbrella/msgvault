@@ -47,6 +47,9 @@ func (f *fakePersonAgendaOperations) Link(_ context.Context, _ int64, taskID, li
 }
 func (f *fakePersonAgendaOperations) Unlink(_ context.Context, _ int64, taskID string) (personagenda.Item, error) {
 	f.unlinked = taskID
+	if f.err != nil {
+		return personagenda.Item{}, f.err
+	}
 	return personagenda.Item{UID: "01TASK", Ref: taskID, QualifiedRef: "msgvault#" + taskID, Project: "msgvault", Revision: "3", List: "agenda", Status: "open", State: personagenda.StateOpen}, nil
 }
 func (f *fakePersonAgendaOperations) Update(_ context.Context, _ int64, taskID string, input personagenda.UpdateInput) (personagenda.Item, error) {
@@ -149,7 +152,9 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 			server := newAgendaServer(t, &fakePersonAgendaOperations{err: tc.err})
 			method, path := http.MethodGet, "/api/v1/people/42/agenda"
 			var body []byte
-			if errors.Is(tc.err, taskclient.ErrOutsideProject) || errors.Is(tc.err, taskclient.ErrInvalidRef) || errors.Is(tc.err, personagenda.ErrAlreadyLinked) {
+			if errors.Is(tc.err, personagenda.ErrAlreadyLinked) {
+				method, path = http.MethodDelete, path+"/ab01"
+			} else if errors.Is(tc.err, taskclient.ErrOutsideProject) || errors.Is(tc.err, taskclient.ErrInvalidRef) {
 				method, path = http.MethodPost, path+"/links"
 				body = []byte(`{"ref":"moved"}`)
 			}
@@ -157,7 +162,7 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 			require.Equal(t, tc.status, response.Code, response.Body.String())
 			assert.Contains(t, response.Body.String(), tc.code)
 			if errors.Is(tc.err, personagenda.ErrAlreadyLinked) {
-				assert.Contains(t, response.Body.String(), "unlink it before linking it here")
+				assert.Contains(t, response.Body.String(), "This task is linked to another person; unlink it from that person first")
 			}
 		})
 	}

@@ -236,7 +236,7 @@ func writePersonAgendaError(w http.ResponseWriter, err error) {
 	case errors.Is(err, personagenda.ErrIdentityLookup):
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "person_identity_unavailable", "Person identity lookup failed")
 	case errors.Is(err, personagenda.ErrAlreadyLinked):
-		apiwire.WriteError(w, http.StatusConflict, "task_already_linked", "This task is linked to another person. Use that person's ID to unlink it before linking it here.")
+		apiwire.WriteError(w, http.StatusConflict, "task_already_linked", "This task is linked to another person; unlink it from that person first")
 	case errors.Is(err, taskclient.ErrInvalidRef):
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_ref", "Kata issue ref is malformed")
 	case errors.Is(err, taskclient.ErrNotFound):

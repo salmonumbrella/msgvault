@@ -30,13 +30,13 @@ func TestPersonAgendaCommandsUseDaemonKataContract(t *testing.T) {
 		requests = append(requests, entry)
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
-			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"project": "msgvault", "items": []any{agendaCLIItem("task-1", "Ask")}}))
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"project": "msgvault", "items": []any{agendaCLIItem("ab01", "Ask")}}))
 			return
 		}
 		if r.Method == http.MethodPost {
 			w.WriteHeader(http.StatusCreated)
 		}
-		item := agendaCLIItem("task-1", "Ask")
+		item := agendaCLIItem("ab01", "Ask")
 		if strings.HasSuffix(r.URL.Path, "/links") {
 			item["status"], item["state"] = "closed", "completed"
 		}
@@ -50,14 +50,14 @@ func TestPersonAgendaCommandsUseDaemonKataContract(t *testing.T) {
 
 	output, err = executePersonAgendaCommand(t, server.URL, "create", "7", "--title", "Ask", "--body", "Context", "--priority", "0", "--idempotency-key", "retry-1", "--json")
 	require.NoError(err)
-	assert.Contains(output, `"ref":"task-1"`)
+	assert.Contains(output, `"ref":"ab01"`)
 
-	output, err = executePersonAgendaCommand(t, server.URL, "link", "7", "task-1", "--list", "gift ideas")
+	output, err = executePersonAgendaCommand(t, server.URL, "link", "7", "ab01", "--list", "gift ideas")
 	require.NoError(err)
-	assert.Equal("task-1\tAsk (closed)\n", output)
-	_, err = executePersonAgendaCommand(t, server.URL, "edit", "7", "msgvault#task-1", "--list", "gift ideas")
+	assert.Equal("ab01\tAsk (closed)\n", output)
+	_, err = executePersonAgendaCommand(t, server.URL, "edit", "7", "msgvault#ab01", "--list", "gift ideas")
 	require.NoError(err)
-	_, err = executePersonAgendaCommand(t, server.URL, "unlink", "7", "msgvault#task-1")
+	_, err = executePersonAgendaCommand(t, server.URL, "unlink", "7", "msgvault#ab01")
 	require.NoError(err)
 
 	require.Len(requests, 5)
@@ -65,12 +65,12 @@ func TestPersonAgendaCommandsUseDaemonKataContract(t *testing.T) {
 	assert.Equal("retry-1", requests[1].idempotencyKey)
 	assert.Equal(map[string]any{"title": "Ask", "body": "Context", "priority": float64(0)}, requests[1].body)
 	assert.Equal("/api/v1/people/7/agenda/links", requests[2].path)
-	assert.Equal(map[string]any{"ref": "task-1", "list": "gift ideas"}, requests[2].body)
+	assert.Equal(map[string]any{"ref": "ab01", "list": "gift ideas"}, requests[2].body)
 	assert.Equal(http.MethodPatch, requests[3].method)
-	assert.Equal("/api/v1/people/7/agenda/msgvault#task-1", requests[3].path)
+	assert.Equal("/api/v1/people/7/agenda/msgvault#ab01", requests[3].path)
 	assert.Equal(map[string]any{"list": "gift ideas"}, requests[3].body)
 	assert.Equal(http.MethodDelete, requests[4].method)
-	assert.Equal("/api/v1/people/7/agenda/msgvault#task-1", requests[4].path)
+	assert.Equal("/api/v1/people/7/agenda/msgvault#ab01", requests[4].path)
 }
 
 func TestPersonAgendaCreateGeneratesRetryKey(t *testing.T) {
@@ -79,7 +79,7 @@ func TestPersonAgendaCreateGeneratesRetryKey(t *testing.T) {
 		key = r.Header.Get("Idempotency-Key")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"item": agendaCLIItem("task-1", "Ask")}))
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"item": agendaCLIItem("ab01", "Ask")}))
 	}))
 	t.Cleanup(server.Close)
 	output, err := executePersonAgendaCommand(t, server.URL, "create", "7", "--title", "Ask")
@@ -110,13 +110,13 @@ func agendaCLIItem(ref, title string) map[string]any {
 func TestPersonAgendaListTextShowsVirtualHierarchy(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, err := w.Write([]byte(`{"project":"msgvault","truncated":true,"items":[{"uid":"01TASK","ref":"task-1","qualified_ref":"msgvault#task-1","project":"msgvault","title":"Ask","revision":"1","list":"gift ideas","status":"open","state":"open"}]}`))
+		_, err := w.Write([]byte(`{"project":"msgvault","truncated":true,"items":[{"uid":"01TASK","ref":"ab01","qualified_ref":"msgvault#ab01","project":"msgvault","title":"Ask","revision":"1","list":"gift ideas","status":"open","state":"open"}]}`))
 		assert.NoError(t, err)
 	}))
 	t.Cleanup(server.Close)
 
 	output, err := executePersonAgendaCommand(t, server.URL, "list", "7")
 	require.NoError(t, err)
-	assert.True(t, strings.Contains(output, "gift ideas") && strings.Contains(output, "task-1") && strings.Contains(output, "Ask"), output)
+	assert.True(t, strings.Contains(output, "gift ideas") && strings.Contains(output, "ab01") && strings.Contains(output, "Ask"), output)
 	assert.Contains(t, output, "More open tasks are linked to this person.")
 }

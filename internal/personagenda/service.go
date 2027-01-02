@@ -155,22 +155,12 @@ func (s Service) getTask(ctx context.Context, ref string) (taskclient.KataTask, 
 	if err != nil {
 		return taskclient.KataTask{}, err
 	}
-	if project != s.Project {
-		return taskclient.KataTask{}, taskclient.ErrOutsideProject
+	task, err := s.Tasks.GetTask(ctx, project, id)
+	if err != nil || project == s.Project {
+		return task, err
 	}
-	return s.Tasks.GetTask(ctx, project, id)
-}
-
-func (s Service) getTaskInProject(ctx context.Context, ref string) (taskclient.KataTask, error) {
-	task, err := s.getTask(ctx, ref)
-	if err != nil {
-		return taskclient.KataTask{}, err
-	}
-	// Kata follows old refs after a move. Only unlink may clean up a moved task.
-	if task.Project != s.Project {
-		return taskclient.KataTask{}, taskclient.ErrOutsideProject
-	}
-	return task, nil
+	// Kata resolves the UID here only if the task is in this project or moved out of it.
+	return s.Tasks.GetTask(ctx, s.Project, task.UID)
 }
 
 func (s Service) Link(ctx context.Context, personID int64, taskID, listName string) (Item, error) {
@@ -182,9 +172,19 @@ func (s Service) Link(ctx context.Context, personID int64, taskID, listName stri
 	if err != nil {
 		return Item{}, err
 	}
-	task, err := s.getTaskInProject(ctx, taskID)
+	project, taskID, err := taskclient.SplitRef(s.Project, taskID)
 	if err != nil {
 		return Item{}, err
+	}
+	if project != s.Project {
+		return Item{}, taskclient.ErrOutsideProject
+	}
+	task, err := s.Tasks.GetTask(ctx, project, taskID)
+	if err != nil {
+		return Item{}, err
+	}
+	if task.Project != s.Project {
+		return Item{}, taskclient.ErrOutsideProject
 	}
 	linked, err := personUID(task.Metadata)
 	if err != nil {
@@ -227,7 +227,7 @@ func (s Service) Update(ctx context.Context, personID int64, taskID string, inpu
 	if err != nil {
 		return Item{}, err
 	}
-	task, err := s.getTaskInProject(ctx, taskID)
+	task, err := s.getTask(ctx, taskID)
 	if err != nil {
 		return Item{}, err
 	}

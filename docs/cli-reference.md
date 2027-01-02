@@ -5582,10 +5582,9 @@ still require the provider grant. Clearing a rule restores inheritance.
 Read and organize a person's live Kata tasks. Configure
 [`[integrations.kata]`](configuration.md#integrationskata) on the daemon first.
 Use a short ref such as `ab12`, a qualified ref such as `msgvault#ab12`, or a
-task UID. If the ref names another project, `link`, `edit`, and `unlink` return
-`kata_issue_outside_project`. If a task moved out of the configured project,
-`link` and `edit` return the same error. You can still `unlink` it using its
-old short ref, old qualified ref, or UID.
+task UID. `link` requires a task in the configured project. If a linked task
+moves to another project, you can still `edit` or `unlink` it using its new
+qualified ref, its old ref, or its UID.
 
 ```bash
 msgvault person agenda list <person-id> [--json]
