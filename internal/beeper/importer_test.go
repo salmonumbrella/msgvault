@@ -1194,6 +1194,116 @@ func TestImportResumeAfterLimit(t *testing.T) {
 	assert.Equal(parentID, linked.Int64)
 }
 
+func TestImportKeepsSenderAfterPhoneChange(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"full", "reaction", "interrupted sender fill"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			const boID = "@signal_bo:beeper.local"
+			f := beepertest.New(t)
+			chat := budgetTestChat("!phone:example.test", 2, time.Now().Add(-30*24*time.Hour))
+			chat.Type = "group"
+			ann, bo := chat.Participants[1], map[string]any{"id": boID, "fullName": "Bo"}
+			ann["phoneNumber"], bo["phoneNumber"] = "+12025550101", "+12025550102"
+			chat.Participants = append(chat.Participants, bo)
+			if mode == "interrupted sender fill" {
+				chat.Msgs[1].SenderID, chat.Msgs[1].SenderName = "", ""
+			}
+			f.AddChat(chat)
+			imp, st, done := newTestImporter(t, f)
+			defer done()
+			_, err := imp.Import(ctx, ImportOptions{AccountID: chat.AccountID})
+			require.NoError(t, err)
+			annPID := participantForBeeperUser(t, st, chat.Msgs[0].SenderID)
+			boPID := participantForBeeperUser(t, st, boID)
+			require.NotEqual(t, annPID, boPID)
+			if mode == "interrupted sender fill" {
+				// Save Ann on the row but leave the original copy without a sender ID.
+				require.False(t, archivedSender(t, st, chat.Msgs[1].ID).Valid)
+				chat.Msgs[1].SenderID, chat.Msgs[1].SenderName = chat.Msgs[0].SenderID, "Ann"
+				release := failWrites(t, st, "message_raw", "INSERT")
+				_, err = imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: true})
+				require.ErrorContains(t, err, "forced write failure")
+				release()
+			}
+			for _, m := range chat.Msgs {
+				require.Equal(t, annPID, archivedSender(t, st, m.ID).Int64)
+			}
+
+			ann["phoneNumber"] = bo["phoneNumber"]
+			delete(bo, "phoneNumber")
+			switch mode {
+			case "full":
+				// Simulate an interrupted write for the second message only.
+				deleteRawMessage(t, st, chat.Msgs[1].ID)
+			case "reaction":
+				chat.Msgs[0].Reactions = []map[string]any{
+					{"id": boID, "reactionKey": "👍", "participantID": boID, "emoji": true},
+				}
+				f.AppendMsg(chat.ID, beepertest.Message{
+					ID: "react", SortKey: 2, Timestamp: time.Now(), SenderID: boID,
+					Type: "REACTION", IsHidden: true, LinkedMessageID: chat.Msgs[0].ID,
+				})
+			}
+			sum, err := imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: mode != "reaction"})
+			require.NoError(t, err)
+			if mode == "reaction" {
+				require.EqualValues(t, 1, sum.ReactionsRefreshed)
+			}
+			assert.Equal(t, annPID, archivedSender(t, st, chat.Msgs[0].ID).Int64)
+			if mode != "reaction" {
+				assert.Equal(t, annPID, archivedSender(t, st, chat.Msgs[1].ID).Int64)
+				chat.Msgs[0].SenderID = boID
+				_, err = imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: true})
+				require.NoError(t, err)
+				assert.Equal(t, boPID, archivedSender(t, st, chat.Msgs[0].ID).Int64)
+			}
+		})
+	}
+}
+
+func archivedSender(t *testing.T, st *store.Store, id string) sql.NullInt64 {
+	t.Helper()
+	var sender sql.NullInt64
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(
+		`SELECT sender_id FROM messages WHERE source_message_id = ?`), id).Scan(&sender))
+	return sender
+}
+
+func TestImportFillsUnknownSenderAndHonorsMerge(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := beepertest.New(t)
+	chat := budgetTestChat("!merge:example.test", 2, time.Now().Add(-time.Hour))
+	chat.Msgs[0].SenderID, chat.Msgs[0].SenderName = "", ""
+	f.AddChat(chat)
+	imp, st, done := newTestImporter(t, f)
+	defer done()
+	_, err := imp.Import(ctx, ImportOptions{AccountID: chat.AccountID})
+	require.NoError(t, err)
+	require.False(t, archivedSender(t, st, chat.Msgs[0].ID).Valid)
+	ann := archivedSender(t, st, chat.Msgs[1].ID)
+	require.True(t, ann.Valid)
+	merged, err := st.EnsureParticipantByPhone(ctx, "+12025550103", "Ann", participantIdentifierType)
+	require.NoError(t, err)
+	require.NotEqual(t, ann.Int64, merged)
+	// On a message turn, resolving the edited message merges Ann's bare
+	// participant into the phone contact before the older message is filled in.
+	state := latestBeeperState(t, imp)
+	state.Chats[chat.ID].RosterWork.MemberFirst = false
+	saveBeeperState(t, imp, state)
+	chat.Participants[1]["phoneNumber"] = "+12025550103"
+	chat.Msgs[1].Text = "edited"
+	chat.Msgs[0].SenderID, chat.Msgs[0].SenderName = chat.Msgs[1].SenderID, "Ann"
+	// Without raw evidence of a sender change, the missing sender must still be filled.
+	deleteRawMessage(t, st, chat.Msgs[0].ID)
+	_, err = imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Scheduled: true})
+	require.NoError(t, err)
+	for _, m := range chat.Msgs {
+		assert.Equal(t, merged, archivedSender(t, st, m.ID).Int64)
+	}
+}
+
 func TestImportReactionEventRefreshesTarget(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
@@ -1508,6 +1618,14 @@ func TestImportReconcileSkipsUnchangedMessages(t *testing.T) {
 	assert.Equal(1, reactions)
 }
 
+func deleteRawMessage(t *testing.T, st *store.Store, id string) {
+	t.Helper()
+	_, err := st.DB().ExecContext(t.Context(), st.Rebind(`
+		DELETE FROM message_raw WHERE message_id = (
+			SELECT id FROM messages WHERE source_message_id = ?)`), id)
+	require.NoError(t, err)
+}
+
 func TestImportReconcileRewritesMessageWithoutCompleteArchive(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
@@ -1523,10 +1641,7 @@ func TestImportReconcileRewritesMessageWithoutCompleteArchive(t *testing.T) {
 
 	// An interrupted run leaves a message row without its raw archive, which
 	// persistMessage writes last. The next re-walk must finish that message.
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`
-		DELETE FROM message_raw WHERE message_id = (
-			SELECT id FROM messages WHERE source_message_id = ?)`), "s2")
-	require.NoError(err)
+	deleteRawMessage(t, st, "s2")
 
 	sum, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal"})
 	require.NoError(err)
