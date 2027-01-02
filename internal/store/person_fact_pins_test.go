@@ -13,6 +13,93 @@ import (
 	"go.kenn.io/msgvault/internal/personfacts"
 )
 
+func TestMergePersons_AbsorbedPinKeepsEmptyFieldThroughAutomaticProjection(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	st, survivorID, targets := newPersonFactProjectionStore(t)
+	target := targets[AttributeSlugPrimaryChannel]
+	ref := personfacts.TargetRef{Kind: target.Kind, Key: target.Key, Revision: target.Revision}
+	absorbedID := createTrackedPersonFactPerson(t, st, "absorbed")
+	_, err := st.SetPersonFactPinContext(ctx, absorbedID, ref, true, "absorbed")
+	require.NoError(err)
+	_, err = st.SetPersonFactPinContext(ctx, survivorID, ref, true, "survivor")
+	require.NoError(err)
+	_, err = st.SetPersonFactPinContext(ctx, survivorID, ref, false, "survivor")
+	require.NoError(err)
+	survivor, err := st.GetPersonContext(ctx, survivorID)
+	require.NoError(err)
+	absorbed, err := st.GetPersonContext(ctx, absorbedID)
+	require.NoError(err)
+	_, err = st.MergePersonsContext(ctx, PersonMergeRequest{
+		SurvivorID: survivorID, AbsorbedID: absorbed.ID,
+		ExpectedSurvivorRevision: survivor.Revision,
+		ExpectedAbsorbedRevision: absorbed.Revision,
+		IdempotencyKey:           "merge-pin", Actor: "test",
+	})
+	require.NoError(err)
+
+	input := personFactProjectionInput(survivorID, "after-merge", []personfacts.ProposedClaim{
+		personFactProjectionClaim(survivorID, target, `"chat"`, "after-merge"),
+	}, nil)
+	result, err := st.ApplyPersonFactGenerationContext(ctx, input, nil)
+	require.NoError(err)
+	require.Len(result.Decisions, 1)
+	assert.Equal(t, personfacts.ReasonPinRetained, result.Decisions[0].Reason)
+	values, err := st.ListPersonAttributeValuesContext(ctx, survivorID,
+		PersonAttributeQuery{DefinitionSlug: AttributeSlugPrimaryChannel})
+	require.NoError(err)
+	assert.Empty(t, values)
+}
+
+func TestSplitPersonMerge_ChainedInferredFactPin(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	st, amyID, target, seeded, _ := seedProjectedPersonFact(t)
+	require.Len(seeded.Projections, 1)
+	person := func(id int64) *Person {
+		t.Helper()
+		p, err := st.GetPersonContext(ctx, id)
+		require.NoError(err)
+		return p
+	}
+	merge := func(name string, absorbed *Person) *PersonMergeResult {
+		t.Helper()
+		survivor := person(createTrackedPersonFactPerson(t, st, name))
+		result, err := st.MergePersonsContext(ctx, PersonMergeRequest{
+			SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
+			ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
+			IdempotencyKey: name, Actor: "test",
+		})
+		require.NoError(err)
+		return result
+	}
+	undo := func(source *Person, mergeID int64, absorbed *Person) *PersonSplitResult {
+		t.Helper()
+		result, err := st.SplitPersonMergeContext(ctx, PersonSplitRequest{
+			SourcePersonID: source.ID, MergeID: mergeID, ParticipantIDs: absorbed.ParticipantIDs,
+			ExpectedSourceRevision: source.Revision, IdempotencyKey: fmt.Sprintf("undo-%d", mergeID), Actor: "test",
+		})
+		require.NoError(err)
+		require.True(result.ExactReversal)
+		return result
+	}
+
+	amy := person(amyID)
+	bo := merge("bo", amy)
+	// Amy's value lost its owning decision. Its inferred pin must leave with it.
+	cy := merge("cy", &bo.Person)
+	second := undo(&cy.Person, cy.Merge.ID, &bo.Person)
+	first := undo(&second.NewPerson, bo.Merge.ID, amy)
+	boID := first.SourcePerson.ID
+	input := personFactProjectionInput(boID, "after-undo", []personfacts.ProposedClaim{
+		personFactProjectionClaim(boID, target, `"chat"`, "after-undo"),
+	}, nil)
+	result, err := st.ApplyPersonFactGenerationContext(ctx, input, nil)
+	require.NoError(err)
+	require.Len(result.Decisions, 1)
+	assert.Len(t, result.Projections, 1, "decision: %s", result.Decisions[0].Reason)
+}
+
 func TestPersonFactImplicitPinUnpinRerunsAndManualSetRepins(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

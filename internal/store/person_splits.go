@@ -1853,10 +1853,14 @@ func rebasePersonMergePostRowReferences(
 	if !changed {
 		return encoded, false, nil
 	}
-	postByName := personSplitSnapshotColumnsByName(post.Columns)
+	// Copied and recreated pin events get new IDs when they change owners.
+	keyValues := currentByName
+	if spec.TableName != "person_fact_pin_events" {
+		keyValues = personSplitSnapshotColumnsByName(post.Columns)
+	}
 	keyColumns := make([]personmerge.Column, 0, len(spec.KeyNames()))
 	for _, name := range spec.KeyNames() {
-		value, ok := postByName[name]
+		value, ok := keyValues[name]
 		if !ok {
 			return sql.NullString{}, false, fmt.Errorf("%w: rebased %s post-merge key",
 				personmerge.ErrSnapshotCorrupt, spec.TableName)
@@ -2078,7 +2082,7 @@ func (s *Store) rebasePriorPersonMergeRowsAfterSplitTx(
 		return fmt.Errorf("%w: unregistered split table %q", personmerge.ErrInvalid, journal.tableName)
 	}
 	newRowID, newRowKey, exists, err := s.personSplitRestoredRowLocatorTx(
-		ctx, tx, spec, snapshotRow, sourceID, newPersonID,
+		ctx, tx, spec, snapshotRow, journal.currentRowID, sourceID, newPersonID,
 		survivorSnapshotID, absorbedSnapshotID, sourceUID, newUID,
 	)
 	if err != nil {
@@ -2245,13 +2249,17 @@ func (s *Store) personSplitRestoredRowLocatorTx(
 	tx *loggedTx,
 	spec personmerge.TableSpec,
 	row personmerge.Row,
+	currentRowID sql.NullInt64,
 	sourceID, newPersonID, survivorSnapshotID, absorbedSnapshotID int64,
 	sourceUID, newUID string,
 ) (sql.NullInt64, sql.NullString, bool, error) {
 	if spec.TableName == "person_fact_pin_events" {
+		// Moved events keep their IDs. Only a recreated snapshot is necessarily
+		// the newest event, since other fields may already have been restored.
 		var restoredID int64
 		err := tx.QueryRowContext(ctx, `SELECT id FROM person_fact_pin_events
-			WHERE person_id = ? ORDER BY id DESC LIMIT 1`, newPersonID).Scan(&restoredID)
+			WHERE person_id = ? AND id = COALESCE(?, id)
+			ORDER BY id DESC LIMIT 1`, newPersonID, currentRowID).Scan(&restoredID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return sql.NullInt64{}, sql.NullString{}, false, nil
 		}
@@ -2335,15 +2343,19 @@ func priorPersonMergeJournalMatchesSplitOriginal(
 	spec personmerge.TableSpec,
 	current personSplitJournalRow,
 ) (bool, error) {
-	if prior.originalRowID.Valid && current.originalRowID.Valid &&
-		prior.originalRowID.Int64 == current.originalRowID.Int64 {
-		return true, nil
-	}
-	if prior.originalKey == current.originalKey {
-		return true, nil
-	}
 	if !prior.postMergeJSON.Valid || prior.postMergeJSON.String == "" {
 		return false, nil
+	}
+	// Pin events are copied. SQLite can reuse the original ID for a different
+	// event, so only the post-merge key identifies the copy.
+	if spec.TableName != "person_fact_pin_events" {
+		if prior.originalRowID.Valid && current.originalRowID.Valid &&
+			prior.originalRowID.Int64 == current.originalRowID.Int64 {
+			return true, nil
+		}
+		if prior.originalKey == current.originalKey {
+			return true, nil
+		}
 	}
 	var post personmerge.Row
 	if err := json.Unmarshal([]byte(prior.postMergeJSON.String), &post); err != nil {

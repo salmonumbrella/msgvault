@@ -725,7 +725,10 @@ separate setup for looking up public information.
 
 Merge two durable profiles only after reviewing both people. The first person
 survives with the same ID and vCard UID, the second person's participants and
-profile data move to it, and the retired UID becomes an alias. Pass both current
+profile data move to it, and the retired UID becomes an alias. On unreleased
+`main`, a field [pinned](/docs/usage/people-automation/) on either person is
+pinned after the merge. Fully undoing the merge gives each person their own pins
+back; pins made after the merge stay with the first person. Pass both current
 revisions and an idempotency key:
 
 ```bash
