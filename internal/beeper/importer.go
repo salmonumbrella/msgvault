@@ -1184,8 +1184,12 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *w
 		ParticipantCount: membership.policyCount(opts.MediaPolicy),
 	}
 	cc.retention, err = roomretention.Tier(ctx, imp.store, convID)
-	if err != nil || cc.retention == conversationpolicy.Skip {
-		return 0, err == nil, err
+	if err != nil {
+		return 0, false, err
+	}
+	if cc.retention == conversationpolicy.Skip {
+		cs.RecheckFrom = ""
+		return 0, true, nil
 	}
 	if cc.retention == conversationpolicy.Stub {
 		cc.parents = make(map[string]bool)

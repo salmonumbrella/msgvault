@@ -1063,7 +1063,7 @@ func requireChatNotVisited(t *testing.T, f *beepertest.Server, imp *Importer, ch
 func TestImportResumesLimitedRecheck(t *testing.T) {
 	t.Parallel()
 	const chatID = "!edit:example.test"
-	for _, phase := range []string{"incremental", "recheck"} {
+	for _, phase := range []string{"incremental", "recheck", "skip after recheck limit"} {
 		t.Run(phase, func(t *testing.T) {
 			require := require.New(t)
 			now := time.Now().UTC().Truncate(time.Second)
@@ -1079,11 +1079,12 @@ func TestImportResumesLimitedRecheck(t *testing.T) {
 			imp, st, done := newTestImporter(t, f)
 			defer done()
 			opts := ImportOptions{AccountID: "signal", NoMedia: true}
-			syncChat := func(limit int) {
+			syncChat := func(limit int) int64 {
 				t.Helper()
 				opts.Limit = limit
-				_, err := imp.Import(t.Context(), opts)
+				sum, err := imp.Import(t.Context(), opts)
 				require.NoError(err)
+				return sum.SourceID
 			}
 			syncChat(0)
 			ch.Msgs[0].Text = "Meet Tuesday"
@@ -1100,8 +1101,14 @@ func TestImportResumesLimitedRecheck(t *testing.T) {
 				}
 				f.AddChat(budgetTestChat("!busy:example.test", 1, now))
 			}
-			syncChat(20)
+			sourceID := syncChat(20)
 			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Monday")
+			if phase == "skip after recheck limit" {
+				require.NoError(st.SetConversationPolicyOverride(t.Context(), sourceID, chatID, conversationpolicy.Skip))
+				syncChat(0)
+				requireChatNotVisited(t, f, imp, chatID)
+				return
+			}
 			syncChat(0)
 			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Tuesday")
 			if phase == "recheck" {
