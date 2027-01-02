@@ -313,6 +313,9 @@ func (s *Service) Execute(ctx context.Context, r Request, grant *agentgrant.Gran
 		}
 	}
 	if r.Action == actionUpdate && len(r.AddAttendees) > 0 {
+		if existing.AttendeesOmitted {
+			return nil, invalid("Google returned an incomplete guest list for this event, so adding a guest could remove the guests it left out; add the guest in Google Calendar instead")
+		}
 		attendees := slices.Clone(existing.Attendees)
 		for i := range attendees {
 			attendees[i] = attendeePatchValue(attendees[i])

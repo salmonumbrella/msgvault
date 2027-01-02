@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/gcal"
+	"go.kenn.io/msgvault/internal/gcal/gcalmodel"
 )
 
 func TestFutureSeriesSplitAndDelete(t *testing.T) {
@@ -359,6 +360,40 @@ func TestFutureSplitCopiesOnlyWritableAttendeeFields(t *testing.T) {
 	assertions.Empty(f.calls)
 }
 
+func TestFutureSplitReplacesIncompleteGuestList(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		attendees []gcal.Attendee
+	}{
+		{"replace", []gcal.Attendee{{Email: "new@example.com"}, {Email: "other@example.com"}}},
+		{"clear", []gcal.Attendee{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, r := fixture(t)
+			series, err := gcalmodel.DecodeEvent([]byte(`{
+				"id":"series", "summary":"Planning", "recurrence":["RRULE:FREQ=DAILY;COUNT=4"],
+				"attendeesOmitted":true, "attendees":[{"email":"guest@example.com"}]
+			}`))
+			require.NoError(t, err)
+			series.Start, series.End = *r.Event.Start, *r.Event.End
+			f.EventsByID["team@example.com"] = map[string]gcal.Event{series.ID: series}
+			start := gcal.EventDateTime{DateTime: series.Start.DateTime.Add(24 * time.Hour)}
+			f.instances = []gcal.Event{{
+				ID: "instance", RecurringEventID: series.ID, OriginalStartTime: start,
+				Start: start, End: gcal.EventDateTime{DateTime: series.End.DateTime.Add(24 * time.Hour)},
+			}}
+			r.Action, r.EventID, r.Scope, r.OriginalStart = "update", series.ID, "future", "2026-10-03T09:00:00Z"
+			r.Event = gcal.EventInput{Attendees: &tc.attendees}
+
+			_, err = s.Execute(t.Context(), r, nil)
+			require.NoError(t, err)
+			require.Equal(t, []string{"patch:series", "insert"}, f.calls)
+			require.NotNil(t, f.input.Attendees)
+			assert.Equal(t, tc.attendees, *f.input.Attendees)
+		})
+	}
+}
+
 func TestFutureSplitRejectsGuestRSVPStateBeforeWriting(t *testing.T) {
 	for _, responseStatus := range []string{"accepted", "declined", "tentative"} {
 		t.Run(responseStatus, func(t *testing.T) {
@@ -502,18 +537,29 @@ func TestFutureSplitValidatesGeneratedWritesBeforeTruncating(t *testing.T) {
 }
 
 func TestFutureSplitRejectsFieldsItCannotPreserve(t *testing.T) {
-	for _, raw := range []string{`{"conferenceData":{"conferenceId":"meeting"}}`, `{"colorId":"4"}`, `{"eventLabelId":"label-1"}`, `{"extendedProperties":{"private":{"key":"value"}}}`, `{"guestsCanInviteOthers":false}`} {
+	for _, raw := range []string{
+		`{"conferenceData":{"conferenceId":"meeting"}}`,
+		`{"colorId":"4"}`,
+		`{"eventLabelId":"label-1"}`,
+		`{"extendedProperties":{"private":{"key":"value"}}}`,
+		`{"guestsCanInviteOthers":false}`,
+		`{"attendeesOmitted":true,"attendees":[{"email":"guest@example.com"}]}`,
+	} {
 		t.Run(raw, func(t *testing.T) {
 			s, f, r := fixture(t)
 			start, end := *r.Event.Start, *r.Event.End
 			r.Action, r.EventID, r.Scope, r.OriginalStart = "update", "series", "future", "2026-10-03T09:00:00Z"
 			r.Event = gcal.EventInput{Summary: r.Event.Summary}
-			f.EventsByID["team@example.com"] = map[string]gcal.Event{"series": {ID: "series", Start: start, End: end, Recurrence: []string{"RRULE:FREQ=DAILY;COUNT=4"}, Raw: jsontext.Value(raw)}}
+			series, err := gcalmodel.DecodeEvent([]byte(raw))
+			require.NoError(t, err)
+			series.ID, series.Start, series.End = "series", start, end
+			series.Recurrence = []string{"RRULE:FREQ=DAILY;COUNT=4"}
+			f.EventsByID["team@example.com"] = map[string]gcal.Event{"series": series}
 			f.instances = []gcal.Event{{ID: "instance", RecurringEventID: "series", OriginalStartTime: gcal.EventDateTime{DateTime: start.DateTime.Add(24 * time.Hour)}, Start: gcal.EventDateTime{DateTime: start.DateTime.Add(24 * time.Hour)}, End: gcal.EventDateTime{DateTime: end.DateTime.Add(24 * time.Hour)}}}
-			_, err := s.Execute(t.Context(), r, nil)
+			_, err = s.Execute(t.Context(), r, nil)
+			assert.Empty(t, f.calls)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "manual series edit")
-			assert.Empty(t, f.calls)
 		})
 	}
 }
