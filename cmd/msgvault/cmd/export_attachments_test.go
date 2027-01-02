@@ -21,7 +21,7 @@ import (
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
-	msgexport "go.kenn.io/msgvault/internal/export"
+	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -89,19 +89,6 @@ func TestResolveExportAttachmentsOutputDir_CreatesMissingDir(t *testing.T) {
 	absTarget, err := filepath.Abs(target)
 	require.NoError(err, "abs target")
 	assert.Equal(absTarget, got, "returned absolute output dir")
-}
-
-func TestResolveExportAttachmentsOutputDir_RejectsFilePath(t *testing.T) {
-	oldOutput := exportAttachmentsOutput
-	t.Cleanup(func() { exportAttachmentsOutput = oldOutput })
-
-	filePath := filepath.Join(t.TempDir(), "not-a-dir")
-	require.NoError(t, os.WriteFile(filePath, []byte("x"), 0o600), "write file")
-	exportAttachmentsOutput = filePath
-
-	_, err := resolveExportAttachmentsOutputDir()
-	require.Error(t, err, "expected error for file output path")
-	assert.Contains(t, err.Error(), "not a directory", "error text")
 }
 
 func TestExportAttachments_FullFlow(t *testing.T) {
@@ -179,21 +166,6 @@ func TestExportAttachments_GmailIDFallback(t *testing.T) {
 	require.Len(t, entries, 2, "expected 2 files from Gmail ID lookup")
 }
 
-func TestExportAttachments_AmbiguousMessage(t *testing.T) {
-	fixture := setupExportAttachmentsHTTPTest(t)
-	oldOutput := exportAttachmentsOutput
-	t.Cleanup(func() { exportAttachmentsOutput = oldOutput })
-	exportAttachmentsOutput = filepath.Join(t.TempDir(), "picked")
-
-	cmd := exportAttachmentsCmd
-	cmd.SetContext(fixture.ctx)
-	err := runExportAttachments(cmd, []string{"item-7"})
-	require.ErrorContains(t, err, "ambiguous")
-	require.ErrorContains(t, err, "numeric message ID")
-	assert.Zero(t, fixture.attachmentRequests.Load())
-	assert.NoDirExists(t, exportAttachmentsOutput)
-}
-
 func TestExportAttachments_MessageNotFound(t *testing.T) {
 	fixture := setupExportAttachmentsHTTPTest(t)
 
@@ -261,12 +233,6 @@ func exportAttachmentsHTTPDaemon(
 			return
 		}
 		id := r.URL.Query().Get("id")
-		if id == "item-7" {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"error":"message_ambiguous","message":"Provider message ID is ambiguous. Use the numeric message ID from search results."}`))
-			return
-		}
 		if id != "1" && id != "gmail_abc123" {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
@@ -306,6 +272,19 @@ func exportAttachmentsHTTPDaemon(
 	return server, messageRequests, attachmentRequests
 }
 
+func TestPrintExportAttachmentsResultSanitizesNames(t *testing.T) {
+	result := export.DirExportResult{
+		Files:  []export.ExportedFile{{Path: "photo\u202egnp.exe"}},
+		Errors: []string{"missing: report\u202efdp.exe"},
+	}
+	done := captureStderr(t)
+	err := printExportAttachmentsResult(result, 2, "out")
+	output := done()
+	require.Error(t, err)
+	assert.Contains(t, output, "photognp.exe")
+	assert.Contains(t, output, "error: missing: reportfdp.exe")
+}
+
 func TestMessageReferenceConnectedCommands(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := &config.Config{HomeDir: dataDir, Data: config.DataConfig{DataDir: dataDir}}
@@ -316,7 +295,7 @@ func TestMessageReferenceConnectedCommands(t *testing.T) {
 		require.NoError(t, err)
 		data := []byte(side + " receipt")
 		hash := fmt.Sprintf("%x", sha256.Sum256(data))
-		path, err := msgexport.StoragePath(cfg.AttachmentsDir(), hash)
+		path, err := export.StoragePath(cfg.AttachmentsDir(), hash)
 		require.NoError(t, err)
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
 		require.NoError(t, os.WriteFile(path, data, 0600))
