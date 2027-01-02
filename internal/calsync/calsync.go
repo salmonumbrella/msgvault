@@ -120,26 +120,17 @@ func (s *Syncer) Full(ctx context.Context) (Result, error) {
 		return Result{}, fmt.Errorf("enumerate calendars: %w", err)
 	}
 
-	// The default role threshold only applies to newly discovered calendars.
-	var registered map[string]bool
-	if len(s.opts.Calendars) == 0 && !s.opts.AllCalendars && s.opts.MinAccessRole == "" {
-		sources, err := s.store.GetSourcesByTypeAndAccountContext(ctx, gcal.SourceType, s.opts.AccountEmail)
-		if err != nil {
-			return Result{}, fmt.Errorf("enumerate calendar sources: %w", err)
-		}
-		registered = make(map[string]bool, len(sources))
-		for _, src := range sources {
-			if src.MergedIntoSourceID == 0 {
-				registered[parseSourceConfig(src.SyncConfig).CalendarID] = true
-			}
-		}
+	sources, err := s.store.GetSourcesByTypeAndAccountContext(ctx, gcal.SourceType, s.opts.AccountEmail)
+	if err != nil {
+		return Result{}, fmt.Errorf("enumerate calendar sources: %w", err)
 	}
 
 	var result Result
 	var firstErr error
 	foundCalendars := make(map[string]bool, len(s.opts.Calendars))
 	for _, cal := range cals {
-		if !s.includeCalendar(cal, registered[cal.ID]) {
+		live, _ := calendarSourceMatches(sources, cal.ID)
+		if !s.includeCalendar(cal, len(live) > 0) {
 			continue
 		}
 		foundCalendars[cal.ID] = true

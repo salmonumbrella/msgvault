@@ -2470,7 +2470,7 @@ type GCalSource struct {
 	Name            string            `toml:"name"`      // identifier for sync-calendar <name>; defaults to Email
 	Email           string            `toml:"email"`     // the OAuth account = token key
 	OAuthApp        string            `toml:"oauth_app"` // optional named OAuth app
-	Calendars       []string          `toml:"calendars"` // optional calendarId filter; empty = owner+writer
+	Calendars       []string          `toml:"calendars"` // optional calendarId filter; empty = all registered
 	Schedule        string            `toml:"schedule"`  // 5-field cron; empty = not daemon-scheduled
 	Enabled         bool              `toml:"enabled"`
 	WriteCalendars  []string          `toml:"write_calendars"`  // explicit calendar IDs; empty denies writes
