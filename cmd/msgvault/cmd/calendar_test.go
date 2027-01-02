@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/calsync"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/gcal"
 	"go.kenn.io/msgvault/internal/oauth"
@@ -54,6 +55,27 @@ func TestCalendarAccountOutcomes(t *testing.T) {
 	assert.Equal(1, events, "cache maintenance starts no outage")
 	require.ErrorIs(runConfiguredGCalSyncWithClientBuilder(ctx, st, src, buildClient), setupErr)
 	assert.Equal(2, events, "source success clears the outage despite cache failure")
+}
+
+func TestCalendarScheduledSyncRegisteredReader(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.Analytics.AutoBuildCache = false
+	ctx := withInvocation(t.Context(), testInvocationWithConfig(cfg))
+	src := config.GCalSource{Email: "user@example.com"}
+	client := gcal.NewMockAPI()
+	client.Calendars = []gcal.Calendar{{ID: "team", AccessRole: "reader"}}
+	client.FullEvents["team"] = [][]gcal.Event{{{ID: "ev1", Status: gcal.StatusConfirmed, Summary: "Standup"}}}
+	client.FullSyncToken["team"] = "T1"
+	_, err := calsync.New(client, st, calsync.Options{AccountEmail: src.Email, AllCalendars: true}).RegisterCalendars(ctx)
+	require.NoError(t, err)
+
+	err = runConfiguredGCalSyncWithClientBuilder(ctx, st, src,
+		func(context.Context, string, string, bool, ...bool) (gcal.API, error) { return client, nil })
+	require.NoError(t, err)
+	team, err := st.GetSourceByIdentifier(ctx, src.Email+"/team")
+	require.NoError(t, err)
+	assert.Equal(t, "T1", team.SyncCursor.String)
 }
 
 func TestCalendarScheduledSyncRefreshesCacheOnPartialUnknownCalendarError(t *testing.T) {

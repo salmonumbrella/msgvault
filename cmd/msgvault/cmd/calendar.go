@@ -542,7 +542,7 @@ func newSyncCalendarCmd() *cobra.Command {
 	cmd.Flags().StringVar(&after, "after", "", "full-sync only: earliest event date (YYYY-MM-DD)")
 	cmd.Flags().StringVar(&before, "before", "", "full-sync only: latest event date (YYYY-MM-DD)")
 	cmd.Flags().BoolVar(&opts.NoResume, "noresume", false, "do not resume an interrupted full sync")
-	cmd.Flags().BoolVar(&opts.AllCalendars, "all-calendars", false, "include reader/freeBusyReader calendars")
+	cmd.Flags().BoolVar(&opts.AllCalendars, "all-calendars", false, "also register reader/freeBusyReader calendars")
 	cmd.Flags().StringVar(&opts.MinAccessRole, "min-access-role", "", "minimum access role: owner|writer|reader")
 	cmd.Flags().StringSliceVar(&opts.Calendars, "calendar", nil, "restrict to specific calendar IDs")
 	return addManualSyncCacheFlags(cmd)
