@@ -334,6 +334,7 @@ describe('StructuredProfileEditor', () => {
 
   it.each([
     { field: 'Street address', current: postalAddress() },
+    { field: 'Street address', current: postalAddress('12 Maple Street', { street_address: undefined }) },
     { field: 'Locality', current: postalAddress(';;;Exampleville;;;', { street_address: undefined, locality: 'Exampleville' }) },
   ])('asks for an address component when the last field ($field) is cleared', async ({ field, current }) => {
     const { controller, requests } = requestHarness();
@@ -363,6 +364,7 @@ describe('StructuredProfileEditor', () => {
     const { controller, requests } = requestHarness();
     const current = postalAddress('12 Maple Street', { street_address: undefined, locality, envelope: envelope(11, labels) });
     render(StructuredProfileEditor, { controller, section: 'addresses', current });
+    expect(screen.getByLabelText('Street address')).toHaveProperty('value', locality ? '' : '12 Maple Street');
     await fireEvent.input(screen.getByLabelText('Locality'), { target: { value: 'Exampleville' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
     await waitFor(() => expect(requests).toHaveLength(1));
@@ -370,6 +372,7 @@ describe('StructuredProfileEditor', () => {
       addresses: {
         add: [{
           address_kind: 'postal', original_value: '12 Maple Street', locality: 'Exampleville',
+          ...(locality ? {} : { street_address: '12 Maple Street' }),
           envelope: { source: 'user', ordinal: 0, ...labels },
         }],
         supersede: [11],

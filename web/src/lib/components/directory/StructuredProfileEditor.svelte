@@ -77,7 +77,11 @@
   let scopeKind = $state(currentContact?.scope_kind ?? '');
   let scopeValue = $state(currentContact?.scope_value ?? '');
   let addressKind = $state(currentAddress?.address_kind ?? 'postal');
-  let streetAddress = $state(currentAddress?.street_address ?? '');
+  const initialStreet = currentAddress?.address_kind === 'postal' &&
+    !currentAddress.original_value.includes(';') && !addressHasValue({ ...currentAddress, original_value: '' })
+    ? currentAddress.original_value
+    : currentAddress?.street_address ?? '';
+  let streetAddress = $state(initialStreet);
   let locality = $state(currentAddress?.locality ?? '');
   let region = $state(currentAddress?.region ?? '');
   let postalCode = $state(currentAddress?.postal_code ?? '');
@@ -117,7 +121,7 @@
     // payload is unchanged.
     const draft =
       currentAddress &&
-      streetAddress.trim() === (currentAddress.street_address ?? '').trim() &&
+      streetAddress.trim() === initialStreet.trim() &&
       currentAddress.original_value.trim() &&
       !isGeneratedPostalOriginal(currentAddress)
         ? { ...built, original_value: currentAddress.original_value }
@@ -293,7 +297,7 @@
                 address_kind: addressKind,
                 ...(street
                   ? { original_value: street, street_address: street }
-                  : !currentAddress?.street_address?.trim() && currentAddress?.original_value.trim() && !isGeneratedPostalOriginal(currentAddress)
+                  : !initialStreet.trim() && currentAddress?.original_value.trim() && !isGeneratedPostalOriginal(currentAddress)
                     ? { original_value: currentAddress.original_value }
                     : {}),
                 ...(locality.trim() ? { locality: locality.trim() } : {}),
