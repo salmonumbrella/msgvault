@@ -491,6 +491,7 @@ func writeOperationGateBusyWithUpgradeFailed(w http.ResponseWriter, r *http.Requ
 // handled by the strings.HasPrefix check in operationGateRequest below.
 var operationGateExemptPaths = map[string]bool{
 	"/api/v1/daemon/restart": true,
+	"/api/v1/backups/run":    true,
 	// MCP envelopes delegate gate acquisition to their nested API requests.
 	"/mcp":                   true,
 	"/mcp/writes":            true,
@@ -701,7 +702,7 @@ func classifyRequestGate(r *http.Request, auth requestAuthentication) (requestGa
 	case http.MethodOptions:
 		return requestGateNone, "", nil
 	case http.MethodGet, http.MethodHead:
-		if strings.HasPrefix(r.URL.Path, "/api/v1/") && r.URL.Path != "/api/v1/health" {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") && r.URL.Path != "/api/v1/health" && r.URL.Path != "/api/v1/backups" {
 			return requestGateAPIRead, "", nil
 		}
 		return requestGateNone, "", nil

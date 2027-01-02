@@ -541,6 +541,7 @@ func newServeAnalytics(ctx context.Context, lc fx.Lifecycle, state *invocation, 
 
 type serveSchedule struct {
 	backups          *api.SerialOperationGate
+	backup           backupcmd.Scheduled
 	primary, media   *scheduler.Scheduler
 	count            int
 	beeperRegistered bool
@@ -709,15 +710,11 @@ func registerServeAccounts(in serveInputs) {
 	}
 }
 
-const backupJobName = "backup"
-
 func registerServeBackup(in serveInputs) error {
 	cfg := in.State.cfg.Backup
-	if cfg.Schedule == "" {
-		return nil
-	}
 	job := backupcmd.Scheduled{
-		Repo: cfg.Repo, Keep: cfg.Keep, Schedule: cfg.Schedule, Version: Version,
+		Requested: new(atomic.Bool),
+		Repo:      cfg.Repo, Keep: cfg.Keep, Schedule: cfg.Schedule, Version: Version,
 		StatusPath: filepath.Join(in.State.cfg.Data.DataDir, "backup-status.json"),
 		Now:        time.Now, Logger: in.State.logger,
 		Begin: func(ctx context.Context) (func(), bool) {
@@ -730,17 +727,17 @@ func registerServeBackup(in serveInputs) error {
 			if !ok {
 				return nil, false
 			}
-			release, ok := in.Schedule.backups.BeginLabeledWorkContext(ctx, "scheduled backup")
+			release, ok := in.Schedule.backups.BeginLabeledWorkContext(ctx, "another backup")
 			if !ok {
 				endIdle()
 				return nil, false
 			}
 			return func() { release(); endIdle() }, true
 		},
-		Create: func(ctx context.Context) (string, error) {
+		Create: func(ctx context.Context, tag string) (string, error) {
 			var stdout bytes.Buffer
 			stderr := &childStderr{w: io.Discard}
-			args := []string{"--repo", cfg.Repo, "--tag", "scheduled", "--json"}
+			args := []string{"--repo", cfg.Repo, "--tag", tag, "--json"}
 			err := runBackupScanner(ctx, args, "", func(stream, data string) error {
 				var out io.Writer = &stdout
 				if stream == cliStreamStderr {
@@ -752,7 +749,11 @@ func registerServeBackup(in serveInputs) error {
 			return backupcmd.ScannerResult(stdout.Bytes(), stderr.tail, err)
 		},
 	}
-	return in.Schedule.media.AddJob(scheduler.Job{Name: backupJobName, Schedule: cfg.Schedule, Run: invocationBoundJobRun(in.State, job.Run)})
+	in.Schedule.backup = job
+	if cfg.Schedule == "" {
+		return nil
+	}
+	return in.Schedule.media.AddJob(scheduler.Job{Name: backupcmd.JobName, Schedule: cfg.Schedule, Run: invocationBoundJobRun(in.State, job.Run)})
 }
 
 func registerServeMaintenance(ctx context.Context, in serveInputs) error {
@@ -1455,6 +1456,7 @@ func newServeRuntime(ctx context.Context, lc fx.Lifecycle, in serveInputs, start
 			return recordRestart(ctx, state, fresh, ownership.port)
 		},
 		Scheduler:                     schedAdapter,
+		Backups:                       in.Schedule.backup,
 		CardDAV:                       in.CardDAV,
 		Logger:                        logger,
 		DaemonVersion:                 Version,

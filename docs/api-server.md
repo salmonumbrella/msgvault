@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -3749,6 +3749,96 @@ state for every scheduled source as `scheduler_queued`, `scheduler_pending`,
 and `scheduler_started_at`. Compare queued state and the last successful sync
 to detect a source that is waiting too long. Health's `operation.label` names
 the job holding the gate, such as `activity-projection` or `attachment-pack`.
+
+---
+
+### Backup status {#get-apiv1backups}
+
+**Endpoint:** `GET /api/v1/backups`
+
+The daemon's [scheduled backups](usage/backup.md#scheduled-backups) and the
+snapshots in the backup repository, newest first. Owner-only.
+
+**Response:**
+
+```json
+{
+  "repo": "/home/you/Backups/msgvault",
+  "schedule": "0 3 * * *",
+  "keep": 7,
+  "state": "on_time",
+  "snapshots": [
+    {
+      "snapshot_id": "EXAMPLE_SNAPSHOT_ID",
+      "created_at": "2027-01-01T03:00:00Z",
+      "messages": 120000,
+      "bytes_added": 5242880,
+      "tag": "scheduled",
+      "check": "checked"
+    }
+  ],
+  "next_run": "2027-01-02T03:00:00Z"
+}
+```
+
+`repo`, `schedule`, and `keep` are the values the daemon is using, which can
+differ from `config.toml` until it restarts. `state` is the first of these
+that applies:
+
+| State | Meaning |
+|---|---|
+| `none` | No repository is set. |
+| `running` | A backup is running or waiting to start, or the daemon is checking whether one is due. If the daemon couldn't read the repository or its saved results, `error` says why. |
+| `unknown` | The daemon couldn't read the repository or its saved results. `error` says why. |
+| `failed` | The newest snapshot didn't pass the daemon's check, the daemon's last backup failed and there is no newer snapshot, or the daemon couldn't save its last result. `error` says why. A failed backup stops counting if its own snapshot passes a later check. |
+| `never_run` | The repository has no snapshots. |
+| `unknown` | No schedule is set. |
+| `overdue` | A scheduled time has passed since the newest snapshot. |
+| `on_time` | No scheduled time has passed since the newest snapshot. |
+
+These fields appear only when they apply:
+
+- `next_run`: the next scheduled time.
+- `attempted_at`: when the failed backup started, or the date of the newest
+  snapshot at that time if that is later. Absent if `state` is `failed` for
+  another reason.
+- `prune_failed`: `true` if the daemon's last backup passed its check but
+  removing older snapshots failed. `error` says why.
+
+A snapshot's `check` is `checked` for the last one that passed the daemon's
+check, and `failed` for any that didn't pass, until the daemon checks it again
+and it passes. The rest are `not_checked`: the daemon keeps only its latest
+pass, so they may have passed earlier.
+
+An unreadable repository still returns `200`. The route also answers while a
+backup holds other API reads.
+
+---
+
+### Start a backup {#post-apiv1backupsrun}
+
+**Endpoint:** `POST /api/v1/backups/run`
+
+Takes a backup even if none is due, then checks it and applies `keep` as a
+scheduled backup does. Owner-only. It returns `202` at once; poll
+`GET /api/v1/backups` until `state` is no longer `running`.
+
+**Response (202 Accepted):**
+
+```json
+{
+  "disposition": "started"
+}
+```
+
+`disposition` has the same values as for
+[account sync](#post-apiv1syncaccount). A request made while a backup waits to
+start joins it. Requests made while one is running take one more after it.
+
+| Status | Error | Meaning |
+|---|---|---|
+| `409` | `backup_not_scheduled` | The daemon is running without a backup schedule. |
+| `503` | `backup_unavailable` | The daemon is stopping. |
 
 ---
 

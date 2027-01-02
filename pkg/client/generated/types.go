@@ -785,6 +785,75 @@ func (b BackupFreezeEndRequest) Validate() error {
 
 type BackupFreezeEndResponse = map[string]any
 
+type BackupSnapshot struct {
+	BytesAdded int64               `json:"bytes_added"`
+	Check      BackupSnapshotCheck `json:"check" validate:"required"`
+	CreatedAt  string              `json:"created_at" validate:"required"`
+	Messages   int64               `json:"messages"`
+	SnapshotID string              `json:"snapshot_id" validate:"required"`
+	Tag        *string             `json:"tag,omitzero"`
+}
+
+func (b BackupSnapshot) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(b.Check).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Check", err)
+		}
+	}
+	if err := typesValidator.Var(b.CreatedAt, "required"); err != nil {
+		errors = errors.Append("CreatedAt", err)
+	}
+	if err := typesValidator.Var(b.SnapshotID, "required"); err != nil {
+		errors = errors.Append("SnapshotID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type BackupStatusResponse struct {
+	AttemptedAt *time.Time                `json:"attempted_at,omitempty"`
+	ErrorData   *string                   `json:"error,omitzero"`
+	Keep        int64                     `json:"keep"`
+	NextRun     *time.Time                `json:"next_run,omitempty"`
+	PruneFailed *bool                     `json:"prune_failed,omitempty"`
+	Repo        string                    `json:"repo" validate:"required"`
+	Schedule    string                    `json:"schedule" validate:"required"`
+	Snapshots   []BackupSnapshot          `json:"snapshots" validate:"required"`
+	State       BackupStatusResponseState `json:"state" validate:"required"`
+}
+
+func (b BackupStatusResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(b.Repo, "required"); err != nil {
+		errors = errors.Append("Repo", err)
+	}
+	if err := typesValidator.Var(b.Schedule, "required"); err != nil {
+		errors = errors.Append("Schedule", err)
+	}
+	if err := typesValidator.Var(b.Snapshots, "required"); err != nil {
+		errors = errors.Append("Snapshots", err)
+	}
+	for i, item := range b.Snapshots {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Snapshots[%d]", i), err)
+			}
+		}
+	}
+	if v, ok := any(b.State).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("State", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type BasisTotals struct {
 	Basis        string  `json:"basis" validate:"required"`
 	Count        int64   `json:"count"`
@@ -18416,6 +18485,14 @@ func (s StageDeletionResponse) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type StartBackupResponse struct {
+	Disposition string `json:"disposition" validate:"required"`
+}
+
+func (s StartBackupResponse) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 
 type StatsResponse struct {

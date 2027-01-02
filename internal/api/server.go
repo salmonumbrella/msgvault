@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/msgvault/internal/api/readgate"
 	"go.kenn.io/msgvault/internal/api/taskbackend"
 	"go.kenn.io/msgvault/internal/apiprotocol"
+	"go.kenn.io/msgvault/internal/backupcmd"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonauth"
 	"go.kenn.io/msgvault/internal/loops"
@@ -300,6 +301,7 @@ type Server struct {
 	shutdownFunc           func()
 	restartFunc            func(context.Context) error
 	scheduler              SyncScheduler
+	backups                backupcmd.Scheduled
 	cardDAV                *CardDAVController
 	logger                 *slog.Logger
 	requestTimeout         time.Duration
@@ -618,6 +620,7 @@ type ServerOptions struct {
 	// components later via SetVectorFeatures.
 	VectorStatus VectorStatus
 	Scheduler    SyncScheduler
+	Backups      backupcmd.Scheduled
 	// CardDAV owns the single configured CardDAV service used by HTTP, CLI,
 	// and scheduled synchronization.
 	CardDAV               *CardDAVController
@@ -749,6 +752,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		backend:                   opts.Backend,
 		personSearchEngine:        opts.PersonSearchEngine,
 		scheduler:                 opts.Scheduler,
+		backups:                   opts.Backups,
 		cardDAV:                   opts.CardDAV,
 		logger:                    opts.Logger,
 		requestTimeout:            timeout,

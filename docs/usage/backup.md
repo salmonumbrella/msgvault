@@ -65,7 +65,7 @@ Takes a snapshot. Flags:
 
 `backup create` always runs through the msgvault daemon. When `[remote].url` is set and you don't pass `--local`, it uses the configured remote daemon and doesn't start a local one. Otherwise `backup create` uses the local daemon and starts it if it isn't already running. While the backup pins a consistent read of the database, the daemon briefly pauses conflicting maintenance operations, cancels any running daemon analytics cache build (restarting it after the freeze), gives in-flight API reads a short grace window before canceling slow ones, and holds new API reads until the pinned snapshot opens. If an analytics cache build or a stuck API read keeps the archive open for more than 30 seconds, the freeze releases all gates and fails with `backup_readers_busy`, naming the blocking work or request path and how long it has been running. That pause lasts only as long as checkpointing the WAL and opening a read transaction. Normal syncing and reads continue while pages are scanned. A daemon-side watchdog guarantees that a crashed backup can never leave the daemon wedged.
 
-The daemon runs one backup at a time, so `backup create` and [scheduled backups](#scheduled-backups) wait for each other. Both also wait up to 12 hours for a long import or other work holding the archive. While `backup create` waits, it prints what it is waiting for.
+The daemon runs one backup at a time, so `backup create`, [scheduled backups](#scheduled-backups), and **Back up now** wait for each other. They also wait up to 12 hours for a long import or other work holding the archive. While `backup create` waits, it prints what it is waiting for.
 
 `backup create` requires a SQLite archive; PostgreSQL-backed deployments are not supported.
 
@@ -96,7 +96,7 @@ msgvault backup prune --keep 7 --dry-run
 msgvault backup prune --keep 7
 ```
 
-`--keep N` keeps the newest N snapshots and every snapshot they need to restore, back to the last full baseline (about every 30 snapshots). Keeping seven can therefore leave more than seven. You can set the default in `[backup]`. Running `backup create` yourself never prunes; [scheduled backups](#scheduled-backups) prune when `keep` is set.
+`--keep N` keeps the newest N snapshots and every snapshot they need to restore, back to the last full baseline (about every 30 snapshots). Keeping seven can therefore leave more than seven. You can set the default in `[backup]`. Running `backup create` yourself never prunes; [scheduled backups](#scheduled-backups) and **Back up now** prune when `keep` is set.
 
 A dry run prints the count followed by one snapshot ID per line, oldest first. It cannot predict how much space removal will free.
 
@@ -141,13 +141,15 @@ keep = 7                 # optional: remove older snapshots
 
 The path must be absolute or start with `~`. You can set `MSGVAULT_BACKUP_REPO` in the daemon's environment instead of `repo`; it wins if both are set.
 
-You can also change `schedule` and `keep` in the Web UI's **Settings**, but `repo` only in `config.toml`. Apply changes with `msgvault daemon restart`.
+You can also change `schedule` and `keep` in the Web UI under **Settings → Backups**, but `repo` only in `config.toml`. Apply changes with **Restart now** in Settings or `msgvault daemon restart`.
 
 At each scheduled time, and each time it starts, the daemon takes one backup if the repository has no snapshots or a scheduled time has passed since the newest one. Snapshots you take yourself count. If the newest snapshot is recent enough but isn't the one in `last_verified`, the daemon checks it. If that finds problems, it tries the earlier recent ones in turn, and takes a backup only if none passes.
 
-Each scheduled backup:
+To take one without waiting, select **Back up now** under **Settings → Backups**. It needs a schedule.
 
-1. Takes a snapshot tagged `scheduled`. It never includes `config.toml` or OAuth tokens.
+Each scheduled backup, and each one you start with **Back up now**:
+
+1. Takes a snapshot tagged `scheduled`, or `manual` for **Back up now**. It never includes `config.toml` or OAuth tokens.
 2. Checks that everything the snapshot needs is present, like `backup verify --quick`.
 3. If the check passes and `keep` is above `0`, removes older snapshots as [`backup prune`](#backup-prune) does. That includes snapshots you took yourself, even ones holding `config.toml` or tokens.
 
@@ -161,10 +163,11 @@ Nothing is removed when the snapshot or its check fails. The daemon looks again 
 
 If the error is `repository is locked`, see [Locking](#locking).
 
-Failures don't appear in the Web UI. Look in:
+To see what went wrong, look in:
 
+- **Settings → Backups** in the Web UI, which shows [one status](../web-ui.md#backups) and the error.
 - **The daemon's log**, which records each failure as an error.
-- **`backup-status.json`** in your data directory (`~/.msgvault` by default). `last_attempt` has the start time, snapshot ID, and error of the latest scheduled backup; an empty error means it succeeded. `last_verified` names the last snapshot that passed the daemon's check, including one you took yourself, and when. While a backup is running, `last_attempt` says it didn't finish.
+- **`backup-status.json`** in your data directory (`~/.msgvault` by default). `last_attempt` has the start time, snapshot ID, and error of the daemon's latest backup, scheduled or started with **Back up now**; an empty error means it succeeded. `prune_failed` is true if only the removal of older snapshots failed. `last_verified` names the last snapshot that passed the daemon's check, including one you took yourself, and when. `failed_checks` lists the snapshots that failed it, with the problem, until the daemon checks them again and they pass. While a backup is running, `last_attempt` says it didn't finish. `repo` is the configured folder path. The daemon ignores these results when that path changes, so a new repository in the same folder can show the old result until the next backup.
 
 ## Configuration
 
@@ -179,7 +182,7 @@ schedule = ""
 # zstd compression level: 0 uses the built-in default (3); 1-19 otherwise.
 zstd_level = 0
 
-# Snapshots kept by scheduled backups and, without --keep, by backup prune:
+# Snapshots kept by scheduled backups, Back up now and, without --keep, backup prune:
 # 0 keeps all; 1-1000 otherwise.
 keep = 0
 ```

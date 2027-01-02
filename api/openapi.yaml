@@ -929,6 +929,75 @@ components:
     BackupFreezeEndResponse:
       additionalProperties: true
       type: object
+    BackupSnapshot:
+      additionalProperties: true
+      properties:
+        bytes_added:
+          format: int64
+          type: integer
+        check:
+          enum:
+            - checked
+            - failed
+            - not_checked
+          type: string
+        created_at:
+          type: string
+        messages:
+          format: int64
+          type: integer
+        snapshot_id:
+          type: string
+        tag:
+          type: string
+      required:
+        - snapshot_id
+        - created_at
+        - messages
+        - bytes_added
+        - check
+      type: object
+    BackupStatusResponse:
+      additionalProperties: true
+      properties:
+        attempted_at:
+          format: date-time
+          type: string
+        error:
+          type: string
+        keep:
+          format: int64
+          type: integer
+        next_run:
+          format: date-time
+          type: string
+        prune_failed:
+          type: boolean
+        repo:
+          type: string
+        schedule:
+          type: string
+        snapshots:
+          items:
+            $ref: "#/components/schemas/BackupSnapshot"
+          type: array
+        state:
+          enum:
+            - none
+            - running
+            - unknown
+            - failed
+            - never_run
+            - overdue
+            - on_time
+          type: string
+      required:
+        - repo
+        - schedule
+        - keep
+        - state
+        - snapshots
+      type: object
     BasisTotals:
       additionalProperties: true
       properties:
@@ -18580,6 +18649,14 @@ components:
         - dry_run
         - message_count
       type: object
+    StartBackupResponse:
+      additionalProperties: true
+      properties:
+        disposition:
+          type: string
+      required:
+        - disposition
+      type: object
     StatsResponse:
       additionalProperties: true
       properties:
@@ -21411,6 +21488,60 @@ paths:
       security:
         - apiKey: []
       summary: End a backup freeze window
+      tags:
+        - API
+  /api/v1/backups:
+    get:
+      operationId: getBackupStatus
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupStatusResponse"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Get backup status and snapshots
+      tags:
+        - API
+  /api/v1/backups/run:
+    post:
+      operationId: startBackup
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartBackupResponse"
+          description: Accepted
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Start a backup now
       tags:
         - API
   /api/v1/cache-builds/{job_id}:

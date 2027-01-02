@@ -14,6 +14,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/api/backupapi"
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/api/mediasearch"
 	"go.kenn.io/msgvault/internal/api/operationhistory"
@@ -352,6 +353,10 @@ func registerHumaRoutes(api huma.API, apiV1 huma.API) {
 	registerAPIV1RawHumaJSONRouteWithErrors[mediasearch.MediaSearchStatusResponse](apiV1, "getMediaSearchStatus", http.MethodGet, "/media/search/status", "Get recording transcript search configuration status", withMediaHandler((*mediasearch.Handler).Status))
 	registerAPIV1RawHumaJSONRouteWithErrors[mediasearch.MediaSearchResponse](apiV1, "searchMedia", http.MethodGet, "/media/search", "Search recording transcripts and mirrored attachment text as visible messages", withServer((*Server).guardedMediaSearch), http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable)
 	registerTelemetryRoutes(apiV1)
+	backupapi.Routes(func(ctx context.Context) backupapi.Handler {
+		s := servingServer(ctx)
+		return backupapi.Handler{Job: s.backups, Scheduler: s.scheduler}
+	}).Register(apiV1)
 	directoryRoutes := directory.Routes(func(ctx context.Context) *directory.Handler {
 		return servingServer(ctx).directoryHandler()
 	})

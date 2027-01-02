@@ -9,6 +9,7 @@ export const RAIL = [
   { id: 'tasks', label: 'Connections' },
   { id: 'carddav', label: 'Contacts' },
   { id: 'sources', label: 'Sources' },
+  { id: 'backups', label: 'Backups' },
   { id: 'advanced', label: 'Advanced' },
 ] as const;
 
@@ -79,6 +80,7 @@ export const BLOCKS: Readonly<Partial<Record<CategoryID, readonly Block[]>>> = {
       ],
     },
   ],
+  backups: [{ rows: [['backup.schedule', 'backup.keep']] }],
   advanced: [
     { title: 'Server', rows: ['server.daemon_auto_start', 'server.daemon_idle_timeout', 'server.daemon_auto_restart'] },
     { title: 'Logs', rows: ['log.enabled', 'log.level'] },
@@ -140,7 +142,9 @@ export const HIDDEN_OPTIONS: Readonly<Record<string, readonly string[]>> = {
 
 /** Every catalog field remains reachable in Settings. */
 export function categoryOf(setting: SettingState): CategoryID {
-  return setting.key.startsWith('carddav.') ? 'carddav' : normalizeCategory(setting.group, 'advanced');
+  if (setting.key.startsWith('carddav.')) return 'carddav';
+  if (setting.key.startsWith('backup.')) return 'backups';
+  return normalizeCategory(setting.group, 'advanced');
 }
 
 export function normalizeCategory(id: string, fallback: CategoryID = 'overview'): CategoryID {

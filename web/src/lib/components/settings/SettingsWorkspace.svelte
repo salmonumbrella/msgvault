@@ -56,6 +56,7 @@
     type CategoryID,
   } from '../../settings/layout';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+  import BackupsPanel from './BackupsPanel.svelte';
   import CardDAVSettingsWorkspace from './CardDAVSettingsWorkspace.svelte';
   import PeopleInferenceSettings from './PeopleInferenceSettings.svelte';
   import PersonEnrichmentProviderCard from './PersonEnrichmentProviderCard.svelte';
@@ -862,6 +863,11 @@
               </div>
             {:else}
               {@render blocks(layout.blocks)}
+            {/if}
+
+            <!-- Removed while restarting, so it loads again from the restarted daemon. -->
+            {#if activeId === 'backups' && !restarting}
+              <BackupsPanel {client} />
             {/if}
 
             {#if activeId === 'people_catalog'}

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -26,6 +26,7 @@ deletions, or people edits you make in one place show up in the others.
 | Can I return to this search later? | Saved views in the sidebar |
 | Did sync, enrichment, or indexing finish? | Status dot, Past runs, and Sources |
 | What is staged for deletion? | Staged deletions |
+| Did the last backup work? | Settings → Backups |
 | How do I change the daemon's configuration? | Settings |
 
 The sidebar gives you **Messages**, **Timeline**, **People**, **Files**, and **Sources**,
@@ -916,9 +917,9 @@ background features. The **Settings** heading sits in the category rail, with
 after background work changes. **Build index** appears when the daemon offers
 it and asks for confirmation before building.
 
-Settings is organized into eight categories: **Overview**, **Appearance**,
+Settings is organized into nine categories: **Overview**, **Appearance**,
 **Search by meaning**, **People**, **Connections**, **Contacts**, **Sources**,
-and **Advanced**. **Appearance** holds theme, density, and default search mode.
+**Backups**, and **Advanced**. **Appearance** holds theme, density, and default search mode.
 **Search by meaning** has **Turn on** and **Turn off** like **Overview**, configures text and visual embeddings, and displays any
 shared local embedding server recorded for msgvault when no dedicated provider
 is configured. **People** holds **People lookups**, named enrichment providers,
@@ -928,8 +929,10 @@ updated** may change, with sensitive fields folded until you open them), plus
 Tasks and Kata integrations. **Contacts** manages CardDAV accounts and lets you
 sign in to Microsoft contacts with a device-code link and copyable code.
 **Sources** includes source settings, attachment rules, and **Download remote
-images in email**, and **Advanced** includes **Server**, **Logs**, **Archive**,
-and **Deletion** (including **Allow deletion from the source server**).
+images in email**. **Backups** holds the backup schedule, how many snapshots to
+keep, the [backup status](#backups), and **Back up now**. **Advanced** includes
+**Server**, **Logs**, **Archive**, and **Deletion** (including **Allow deletion
+from the source server**).
 
 The daemon supplies allowed values and validation, while Settings provides
 category and selected field labels, groups controls into the category rail, and
@@ -992,6 +995,32 @@ Host-managed values, such as the listener address and the server API key
 (`server.api_key`), show their current value under **Set in config.toml**.
 Change them in `config.toml` on the daemon host. After the API key changes and
 the daemon restarts, old browser sessions end and the login screen appears.
+
+### Backups
+
+**Settings → Backups** shows whether the daemon's
+[scheduled backups](usage/backup.md#scheduled-backups) are working, and lists
+your snapshots. [Create a backup folder and set it in
+`config.toml`](usage/backup.md#scheduled-backups) first.
+
+| Status | Meaning |
+|---|---|
+| **On time** | No scheduled time has passed since the newest snapshot. |
+| **Overdue** | A scheduled time has passed since the newest snapshot. |
+| **Running** | The daemon is taking or checking a backup, or waiting for other work to finish. |
+| **Failed** | The newest snapshot didn't pass the daemon's check, or the daemon's last backup failed and there is no newer snapshot. Also shown if the daemon couldn't save its last result. |
+| **Never run** | The backup folder has no snapshots. |
+| **Unknown** | No schedule is set, or the daemon can't read the backup folder or its saved results while no backup is running. |
+
+**Back up now** takes a backup even if none is due, and removes older snapshots
+as a scheduled backup does. It needs a schedule. Without one, run
+`msgvault backup create`.
+
+Under **Check**, **Checked** marks the last snapshot that passed the daemon's
+check. **Problem** marks one that failed it, and stays until the daemon checks
+that snapshot again and it passes. Other snapshots show **No result**, even if
+they passed earlier. To check them all, run `msgvault backup verify --all`. It
+prints its results and doesn't change this page.
 
 ### Provider policies and credentials
 

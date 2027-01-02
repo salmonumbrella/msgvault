@@ -318,6 +318,8 @@ var operationPolicies = map[string]OperationPolicy{
 	"getRelationshipCalendar":            {},
 	"getRelationshipTimeline":            {},
 	"getRemoteImage":                     {},
+	"getBackupStatus":                    {},
+	"startBackup":                        {},
 	"getSchedulerStatus":                 {},
 	"getStats":                           {AgentReadPermission: agentgrant.PermissionStatsRead},
 	"getSubAggregates":                   {AgentReadPermission: agentgrant.PermissionSearchRead},

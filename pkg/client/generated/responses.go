@@ -139,6 +139,18 @@ type EndBackupFreezeResponse = BackupFreezeEndResponse
 
 type EndBackupFreezeErrorResponse = ErrorResponse
 
+type GetBackupStatusResponse = BackupStatusResponse
+
+type GetBackupStatusErrorResponse = ErrorResponse
+
+type StartBackupResponseJSON = StartBackupResponse
+
+type StartBackupErrorResponse = ErrorResponse
+
+type StartBackupErrorResponseJSON = ErrorResponse
+
+type StartBackupErrorResponseJSONDefault = ErrorResponse
+
 type GetCacheBuildStatusResponse = CacheBuildStatus
 
 type GetCacheBuildStatusErrorResponse = ErrorResponse
@@ -4743,6 +4755,24 @@ type EndBackupFreezeResp struct {
 	StatusCode   int
 	JSON200      *EndBackupFreezeResponse
 	JSONDefault  *EndBackupFreezeErrorResponse
+}
+
+type GetBackupStatusResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetBackupStatusResponse
+	JSONDefault  *GetBackupStatusErrorResponse
+}
+
+type StartBackupResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON202      *StartBackupResponseJSON
+	JSON409      *StartBackupErrorResponse
+	JSON503      *StartBackupErrorResponseJSON
+	JSONDefault  *StartBackupErrorResponseJSONDefault
 }
 
 type GetCacheBuildStatusResp struct {

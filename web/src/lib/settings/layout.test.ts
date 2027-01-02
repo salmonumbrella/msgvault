@@ -39,3 +39,17 @@ it('places rerank settings up front with the upload disclosure and keeps tuning 
   expect(layout.advanced.map(s => s.key)).toEqual(['vector.rerank.candidates']);
   expect(layout.config.map(s => s.key)).toEqual(['vector.rerank.api_key_env']);
 });
+
+it('puts backup settings on the Backups page with compression under Advanced', () => {
+  const settings = [
+    { key: 'backup.repo', group: 'archive', kind: 'string', read_only: true },
+    { key: 'backup.schedule', group: 'archive', kind: 'string' },
+    { key: 'backup.keep', group: 'archive', kind: 'integer' },
+    { key: 'backup.zstd_level', group: 'archive', kind: 'integer' },
+  ] as SettingState[];
+  const layout = layoutCategory('backups', settings);
+  expect(layout.blocks).toEqual([{ rows: [['backup.schedule', 'backup.keep']] }]);
+  expect(layout.advanced.map(s => s.key)).toEqual(['backup.zstd_level']);
+  expect(layout.config.map(s => s.key)).toEqual(['backup.repo']);
+  expect(layoutCategory('advanced', settings).advanced).toEqual([]);
+});
