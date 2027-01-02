@@ -66,6 +66,8 @@ access instead of trying to bypass it. A grant without `stats.read` cannot use
 Call `msgvault_skills {}` to list the bundled guides, and
 `msgvault_skills {"name":"<guide-name>"}` to read one. They include this
 quickstart as `workflow` along with every [agent skill](../guides/agent-skills.md).
+If `people-review` is listed, read it before catching the user up on a person
+or reviewing their week.
 The tool works in every session, including delegated ones, and reads no archive
 data.
 

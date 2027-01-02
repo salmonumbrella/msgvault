@@ -422,7 +422,8 @@ func TestCatalogSchemas(t *testing.T) {
 
 				for _, tool := range tools {
 					if tool["name"] == ToolSkills {
-						// Kit owns the guide tool's schemas and annotations.
+						// Kit owns the guide tool's input schema and annotations.
+						checks.NotContains(tool, "outputSchema")
 						continue
 					}
 					inputSchema, ok := tool["inputSchema"].(map[string]any)

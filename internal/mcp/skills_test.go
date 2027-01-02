@@ -1,8 +1,13 @@
 package mcp
 
 import (
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,16 +19,25 @@ import (
 func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 	rendered, err := skills.Render("")
 	require.NoError(t, err)
-	want := []string{"workflow"}
+	want := []string{"workflow", "people-review"}
 	for _, skill := range rendered {
 		want = append(want, skill.Name)
 	}
 
-	for _, delegated := range []bool{false, true} {
-		t.Run(map[bool]string{false: "owner", true: "delegated"}[delegated], func(t *testing.T) {
+	owner := allMCPToolOptions()
+	withoutLookup := owner
+	withoutLookup.ContactRoutesBackend = nil
+	for name, opts := range map[string]ServeOptions{
+		"owner": owner, "without lookup": withoutLookup, "delegated": {DelegatedOnly: true},
+	} {
+		t.Run(name, func(t *testing.T) {
 			assertions, requirements := assert.New(t), require.New(t)
-			session := task5ConnectClient(t, ServeOptions{DelegatedOnly: delegated}, false)
-			assertions.Contains(session.InitializeResult().Instructions, "msgvault_skills {}")
+			session := task5ConnectClient(t, opts, false)
+			instructions := session.InitializeResult().Instructions
+			assertions.Contains(instructions, "msgvault_skills {}")
+			if name == "without lookup" {
+				assertions.NotContains(toolsByName(t, rawListTools(t, opts, false)), ToolFindContactCandidates)
+			}
 
 			listed, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "msgvault_skills", Arguments: map[string]any{}})
 			requirements.NoError(err)
@@ -41,9 +55,14 @@ func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 				guide, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolSkills, Arguments: map[string]any{"name": name}})
 				requirements.NoError(err)
 				requirements.False(guide.IsError, task5SDKResultText(guide))
+				assertions.Nil(guide.StructuredContent, name)
 				text := task5SDKResultText(guide)
-				if name == "workflow" {
+				switch name {
+				case "workflow":
 					assertions.Equal(docs.MCPQuickstart(docs.AgentQuickstart), text)
+					continue
+				case "people-review":
+					assertions.Equal(strings.ReplaceAll(peopleGuide, "\r\n", "\n"), text)
 					continue
 				}
 				assertions.Contains(text, cliSkillNote, name)
@@ -55,6 +74,40 @@ func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 			requirements.NoError(err)
 			assertions.True(unknown.IsError)
 		})
+	}
+}
+
+func TestPeopleGuideTools(t *testing.T) {
+	tools := toolsByName(t, rawListTools(t, allMCPToolOptions(), false))
+	// Each name=value example follows the tool it belongs to. Skip narrative
+	// field names and response values, as in internal/agentguide/gen/validation.go.
+	var tool string
+	for _, match := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(peopleGuide, -1) {
+		key, value, argument := strings.Cut(match[1], "=")
+		if !argument {
+			switch key {
+			case "query", "person_id", "ambiguous", "to", "items", "reply_owed", "awaiting_reply",
+				"commitments", "owed_by", "owed_to", "today", "truncated", "commitments_truncated", "due_on_or_before",
+				"after_id", "next_after_id", "has_more", "cursor", "next_cursor", "offset", "display_name", "address", "+12025550123",
+				"effective_date", "overdue", "due_on", "cadence_coverage", "scheduled", "unknown",
+				"stale", "coverage_incomplete", "replies", "behind_sources", "identifiers", "id", "reminders_truncated":
+				continue
+			}
+			require.Contains(t, tools, key)
+			tool = key
+			continue
+		}
+		encoded, err := json.Marshal(toolInputProperty(t, tools[tool], key))
+		require.NoError(t, err)
+		var property jsonschema.Schema
+		require.NoError(t, json.Unmarshal(encoded, &property))
+		schema, err := property.Resolve(nil)
+		require.NoError(t, err)
+		var example any = value
+		if n, err := strconv.Atoi(value); err == nil {
+			example = n
+		}
+		assert.NoError(t, schema.Validate(example), "%s %s", tool, match[1])
 	}
 }
 

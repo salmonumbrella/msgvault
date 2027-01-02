@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"go.kenn.io/kit/mcpskills"
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/daemonclient"
@@ -515,6 +516,7 @@ func newMCPServerWithPolicy(
 	instructions := archiveSafetyInstructions + " " + decisionMemoryInstructions + " Use returned web_url values when linking to archived messages."
 	instructions += " Agent guide: https://msgvault.io/docs/guides/agent-quickstart.md (msgvault quickstart --mcp). " + bundledSkills().Instructions()
 	if !opts.DelegatedOnly {
+		instructions += " Before catching the user up on a person or reviewing their week, read the people-review guide."
 		capabilities.Resources = &sdkmcp.ResourceCapabilities{}
 		if opts.Events != nil && allowWrites {
 			capabilities.Extensions = map[string]any{eventsExtensionID: map[string]any{}}
@@ -538,7 +540,21 @@ func newMCPServerWithPolicy(
 		cachePolicyMiddleware,
 	)
 	// Guides need no archive access, so every session, including delegated ones, gets them.
-	bundledSkills().Register(s)
+	catalog := bundledSkills()
+	tool := catalog.Tool()
+	// Claude Code hides the guide text when kit's structured metadata is present.
+	tool.OutputSchema = nil
+	s.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		result, err := catalog.Handler(ctx, req)
+		if err != nil {
+			return nil, fmt.Errorf("serve bundled guides: %w", err)
+		}
+		// A read returns one entry. The list always includes workflow and people-review.
+		if out, ok := result.StructuredContent.(mcpskills.Output); ok && len(out.Skills) == 1 {
+			result.StructuredContent = nil
+		}
+		return result, nil
+	})
 
 	if opts.downloads == nil {
 		opts.downloads = &download.Cache{}

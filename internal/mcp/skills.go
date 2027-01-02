@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,6 +16,9 @@ import (
 // ToolSkills lists and reads the guides bundled with this binary.
 const ToolSkills = "msgvault_skills"
 
+//go:embed people_guide.md
+var peopleGuide string
+
 // cliSkillNote opens each CLI skill so MCP-only clients do not try to run it.
 const cliSkillNote = "> This guide teaches the msgvault CLI. In an MCP session, use the matching " +
 	"tools from `tools/list` instead; CLI flags, `--json` and shell pipelines do not apply.\n\n"
@@ -28,8 +32,7 @@ var bundledSkills = sync.OnceValue(func() *mcpskills.Catalog {
 	return catalog
 })
 
-// newSkillsCatalog serves the MCP quickstart as "workflow", followed by every
-// bundled CLI skill under its own name, title and description.
+// newSkillsCatalog serves the MCP guides followed by every bundled CLI skill.
 func newSkillsCatalog() (*mcpskills.Catalog, error) {
 	rendered, err := skills.Render("")
 	if err != nil {
@@ -39,6 +42,10 @@ func newSkillsCatalog() (*mcpskills.Catalog, error) {
 		Name: "workflow", Title: "msgvault MCP quickstart",
 		Summary:  "Connect to msgvault over MCP, discover tools, and work safely with the archive.",
 		Markdown: docs.MCPQuickstart(docs.AgentQuickstart),
+	}, {
+		Name: "people-review", Title: "Catch up on a person and review the week",
+		Summary:  `Read this first when asked to catch the user up on a person ("catch me up on Ada"), prepare for a call with someone, run a weekly review of people, or say who they have neglected.`,
+		Markdown: strings.ReplaceAll(peopleGuide, "\r\n", "\n"),
 	}}
 	for _, skill := range rendered {
 		guide, err := skillGuide(skill)
