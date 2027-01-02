@@ -393,6 +393,8 @@ Before changing a profile, the resolver checks the target field, attribution,
 evidence, and competing claims. Values you declare receive pins that prevent
 automation from replacing them. You can also place an explicit pin to protect
 an empty field, and unpinning lets the resolver reconsider retained claims.
+On unreleased `main`, pins also
+[survive a merge](/docs/usage/people/#merge-duplicate-profiles-and-reverse-a-merge).
 
 ```bash
 msgvault person facts catalog
