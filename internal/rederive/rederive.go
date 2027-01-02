@@ -150,7 +150,8 @@ func runPass(ctx context.Context, s *store.Store, sourceType, identifier string,
 		return sum, s.AdvanceDerivedDataRevisionContext(ctx)
 	}
 	ledgerKey := LedgerKey(sourceType, identifier, pass.version)
-	if sum == nil || sum.MessagesScanned == 0 || sum.unchanged {
+	// A bulk update can report rewritten metadata without scanning messages in Go.
+	if sum == nil || (sum.MessagesScanned == 0 && sum.MessageMetadataRewritten == 0) || sum.unchanged {
 		// Current rows need no invalidation of their own. Publish any pending
 		// committed email writes before recording completion.
 		return sum, s.MarkMigrationAppliedWithPendingDerivedRevisionContext(ctx, ledgerKey)

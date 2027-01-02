@@ -56,6 +56,7 @@ func (s *Store) ChatwootDeliveryChecks(ctx context.Context, sourceID int64, sent
 		FROM messages m JOIN conversations c ON c.id = m.conversation_id
 		WHERE m.source_id = ? AND m.message_type = 'chatwoot'
 		  AND m.deleted_at IS NULL AND m.deleted_from_source_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)
 		  AND CAST(m.metadata ->> 'private' AS TEXT) IN ('0', 'false')
 		  AND CAST(m.metadata ->> 'message_type' AS TEXT) = '1'
 		  AND ((m.sent_at > ? AND m.metadata ->> 'status' = 'sent')

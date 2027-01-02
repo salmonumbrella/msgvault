@@ -13,5 +13,5 @@ func init() {
 
 func repairSent(ctx context.Context, st *store.Store, sourceID int64, _ func(string)) (*rederive.Summary, error) {
 	changed, err := st.MarkChatwootUnsent(ctx, sourceID)
-	return &rederive.Summary{MessagesScanned: changed}, err
+	return &rederive.Summary{MessageMetadataRewritten: changed}, err
 }

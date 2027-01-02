@@ -1782,6 +1782,7 @@ func TestTextDraftMarks(t *testing.T) {
 		{source: "synctech_sms", kind: "mms", raw: `{"MessageBox":3}`, draft: true},
 		{source: "synctech_sms", kind: "mms", raw: `{"MessageBox":5}`},
 		{source: "signal", kind: "signal"},
+		{source: "chatwoot", kind: "chatwoot"},
 		{source: "linkedin", kind: "linkedin", draft: true},
 		{source: "maildir", kind: "email", label: "DRAFT", labelType: "system", draft: true},
 		{source: "maildir", kind: "email", label: ".DRAFT", labelType: "user"},
