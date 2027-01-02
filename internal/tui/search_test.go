@@ -48,6 +48,24 @@ func TestOpenedSearchRowNavigation(t *testing.T) {
 	m = deliver(t, m, cmd)
 	require.NotEmpty(t, m.messages)
 
+	var sender string
+	engine.GetDeletionTargetsByFilterFunc = func(_ context.Context, f query.MessageFilter) ([]query.DeletionTarget, error) {
+		sender = f.Sender
+		return deletionScopeTargets(messages), nil
+	}
+	cleared := m
+	for _, k := range []tea.KeyPressMsg{key('f'), keyDown(), key(' '), keyEnter(), keyEsc()} {
+		cleared, cmd = sendKey(t, cleared, k)
+		if cmd != nil {
+			cleared = deliver(t, cleared, cmd)
+		}
+	}
+	require.Empty(t, cleared.searchQuery)
+	cleared, cmd = sendKey(t, cleared, key('D'))
+	finishDeletionResolution(t, cleared, cmd)
+	assert.Equal(t, "alice@example.com", sender, "filter-only staging after clearing search")
+	assert.Empty(t, resolved)
+
 	// The local search's saved row belongs to the parent list only.
 	local := searchFor(t, m, "Hello")
 	local = deliver(t, local, local.loadSearch(local.searchQuery))
