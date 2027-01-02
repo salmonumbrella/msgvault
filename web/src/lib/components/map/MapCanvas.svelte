@@ -258,8 +258,9 @@
   }
 
   // The farthest zoom, where the world is as tall as the map, so no one is cut off north or south.
+  // MapLibre goes no farther than -2, a world 128px tall.
   function farthestZoom(): number {
-    return Math.log2(Math.max(host.clientHeight, 1) / 512);
+    return Math.log2(Math.max(host.clientHeight, 128) / 512);
   }
 
   /** A theme token's computed color, which MapLibre parses as the shipped themes write them. */

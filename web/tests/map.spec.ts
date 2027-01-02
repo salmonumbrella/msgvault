@@ -247,6 +247,26 @@ test('keeps cards inside an upright phone near either edge', async ({ page }) =>
   }
 });
 
+test('draws a map less than 128px tall', async ({ page }) => {
+  const tall = () => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientHeight);
+  const fitAll = async () => {
+    await page.getByRole('button', { name: 'Fit all' }).first().click();
+    await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  };
+  // Opened that short.
+  await page.setViewportSize({ width: 844, height: 250 });
+  await openMap(page);
+  expect(await tall()).toBeLessThan(128);
+  await fitAll();
+
+  // Shrunk that far while open.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect.poll(tall).toBeGreaterThan(128);
+  await page.setViewportSize({ width: 844, height: 250 });
+  await expect.poll(tall).toBeLessThan(128);
+  await fitAll();
+});
+
 for (const screen of ['desktop', 'phone'] as const) {
   test(`${screen}: keeps the zoom while the list opens and closes`, async ({ page }) => {
     if (screen === 'phone') await page.setViewportSize({ width: 390, height: 844 });
