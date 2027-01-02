@@ -95,6 +95,11 @@ func (s *Handler) handleMapViews(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		// Decoded alone, no revision would read as that of an archive with nothing saved.
+		if value, ok := fields["revision"]; !ok || apiwire.IsJSONNull(value) {
+			apiwire.WriteError(w, http.StatusBadRequest, "invalid_map_views", "Send the revision you last read.")
+			return
+		}
 		if field := missingMapViewField(fields["views"]); field != "" {
 			apiwire.WriteError(w, http.StatusBadRequest, "invalid_map_views", "Every view needs a value for "+field+".")
 			return

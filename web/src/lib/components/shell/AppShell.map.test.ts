@@ -17,6 +17,8 @@ let saved = { revision: 1, views: [lisbon] };
 let failing: 'GET' | 'PUT' | null = null;
 /** Keeps views requests waiting until it resolves. */
 let held: Promise<void> | undefined;
+/** Refuses a save as made from an old list. */
+let conflicting = false;
 const client = createAPIClient(async (input) => {
   const request = input as Request;
   const path = new URL(request.url).pathname;
@@ -25,6 +27,7 @@ const client = createAPIClient(async (input) => {
     await held;
     if (request.method === failing) return new Response(null, { status: 503 });
     if (request.method === 'PUT') {
+      if (conflicting) return Response.json({ error: 'map_views_changed' }, { status: 409 });
       const next = await request.json();
       saved = { ...next, revision: next.revision + 1 };
     }
@@ -41,6 +44,7 @@ describe('AppShell on Map', () => {
   afterEach(() => {
     failing = null;
     held = undefined;
+    conflicting = false;
     for (const flash of getFlashes()) dismissFlash(flash.id);
   });
 
@@ -207,15 +211,18 @@ describe('AppShell on Map', () => {
   it('still puts a deleted view back after the list cannot be refreshed', async () => {
     const { done } = await openLisbon();
     await deleteView('Lisbon');
-    await screen.findByRole('button', { name: 'Undo' });
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    // A refused save reads the list again.
+    conflicting = true;
     failing = 'GET';
-    // Closing the panel and opening it again reads the list.
-    await fireEvent.click(document.querySelector('.map-views-button')!);
+    await fireEvent.click(undo);
     await openPanel();
     expect(await screen.findByText("Couldn't load your views.")).toBeTruthy();
 
+    conflicting = false;
     failing = null;
-    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    // Offered again once the refused save returns.
+    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(saved.views).toEqual([lisbon]));
     done();
   });

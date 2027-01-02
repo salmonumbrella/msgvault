@@ -37,6 +37,9 @@ func TestMapViewsRoutes(t *testing.T) {
 	}
 	assert.JSONEq(t, `{"revision":0,"views":[]}`, get())
 	for _, tc := range []struct{ body, message string }{
+		// Nothing is saved yet, so a revision read as zero would be accepted.
+		{`{"views":[]}`, "Send the revision you last read."},
+		{`{"revision":null,"views":[]}`, "Send the revision you last read."},
 		{`{"revision":0}`, "Include the list of views."},
 		{`{"revision":0,"views":null}`, "Include the list of views."},
 		{`{"revision":0,"views":[{"id":0,"name":" ","query":"","west":0,"east":1,"south":0,"north":1}]}`, "Give the view a name."},

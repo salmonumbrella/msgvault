@@ -56,7 +56,6 @@
   function opened(next: boolean): void {
     if (!next) return;
     announcement = '';
-    void views.load();
   }
 
   function retry(): void {

@@ -1,8 +1,9 @@
-import { getFlashes } from '@kenn-io/kit-ui';
+import { dismissFlash, getFlashes } from '@kenn-io/kit-ui';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import type { MapView } from '../../api/generated/models';
 import { MapViews } from '../../map/views.svelte';
 import MapWorkspace from './MapWorkspace.svelte';
 import { fiji, lisbon as savedLisbon, placed } from './people.test-support';
@@ -20,8 +21,14 @@ const people = [
 const lisbon = { ...savedLisbon, query: 'harbour' };
 
 type Props = { query?: string; chosen?: number[]; view?: number | null };
+type SavedViews = { revision: number; views: MapView[] };
 
-function setup(props: Props = {}, respond = () => Response.json({ people }), respondViews = () => Response.json({ revision: 2, views: [lisbon, fiji] })) {
+const accept = (saved: SavedViews) => Response.json({ ...saved, revision: saved.revision + 1 });
+const conflict = () => Response.json({ error: 'map_views_changed' }, { status: 409 });
+
+function setup(props: Props = {}, respond = () => Response.json({ people }),
+  respondViews: () => Response | Promise<Response> = () => Response.json({ revision: 2, views: [lisbon, fiji] }),
+  respondSave = accept) {
   const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn(), beforeRead: vi.fn(), onViewChange: vi.fn(), onViewDeleted: vi.fn() };
   const client = createAPIClient(async (input) => {
     const request = input as Request;
@@ -32,7 +39,7 @@ function setup(props: Props = {}, respond = () => Response.json({ people }), res
     if (saved.views.some((view: { name: string }) => !view.name.trim())) {
       return Response.json({ error: 'invalid_map_views', message: 'Give the view a name.' }, { status: 400 });
     }
-    return Response.json({ ...saved, revision: saved.revision + 1 });
+    return respondSave(saved);
   });
   const views = new MapViews(client);
   const view = render(MapWorkspace, { client, query: '', chosen: [], views, view: null, ...handlers, ...props });
@@ -48,7 +55,10 @@ const press = (name: string) => fireEvent.click(screen.getByRole('button', { nam
 const names = (list: HTMLElement) => [...list.querySelectorAll('.row__name')].map((name) => name.textContent);
 
 describe('MapWorkspace', () => {
-  beforeEach(() => vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] })));
+  beforeEach(() => {
+    vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] }));
+    for (const flash of getFlashes()) dismissFlash(flash.id);
+  });
 
   it('counts the people in view, offers to fit them when there are none, and keeps the view', async () => {
     setup();
@@ -187,15 +197,15 @@ describe('MapWorkspace', () => {
 
   it('keeps the rows and offers Retry when the views cannot be refreshed', async () => {
     let failing = false;
-    setup({}, undefined,
-      () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ revision: 2, views: [fiji] })));
+    setup({}, undefined, () => (failing ? Response.json({ message: 'No archive' }, { status: 500 })
+      : Response.json({ revision: 2, views: [lisbon, fiji] })), conflict);
     await status('3 in view, of 3 on the map');
     await press('Views');
-    await row('Fiji');
-    await press('Views');
+    const button = await row('Lisbon');
 
+    // A refused save reads the list again.
     failing = true;
-    await press('Views');
+    await fireEvent.keyDown(button, { key: 'ArrowDown', altKey: true });
     expect(await screen.findByText("Couldn't load your views.")).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(await row('Fiji')).toBeTruthy();
@@ -230,6 +240,33 @@ describe('MapWorkspace', () => {
     expect(await screen.findByText('Lisbon, 2 of 2')).toBeTruthy();
     expect(views.list!.map((view) => view.name)).toEqual(['Fiji', 'Lisbon']);
     await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it('refuses a move made in a panel that another browser has since reordered', async () => {
+    let stored = { revision: 2, views: [lisbon, fiji] };
+    let held = Promise.resolve();
+    const save = vi.fn((sent: SavedViews) => {
+      if (sent.revision !== stored.revision) return conflict();
+      stored = { ...sent, revision: sent.revision + 1 };
+      return Response.json(stored);
+    });
+    const { views } = setup({}, undefined, async () => { await held; return Response.json(stored); }, save);
+    await status('3 in view, of 3 on the map');
+    await waitFor(() => expect(views.list).not.toBeNull());
+    stored = { revision: 3, views: [fiji, lisbon] };
+
+    // A read started by opening the panel stays unanswered until after the keypress.
+    let release!: () => void;
+    held = new Promise((resolve) => (release = resolve));
+    await press('Views');
+    await fireEvent.keyDown(await row('Lisbon'), { key: 'ArrowDown', altKey: true });
+    release();
+
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(stored.views.map((view) => view.name)).toEqual(['Fiji', 'Lisbon']);
+    await waitFor(() => expect(getFlashes().map((flash) => flash.message))
+      .toContain('Your views have changed. Open Views to check them, then try again.'));
+    expect(views.list!.map((view) => view.name)).toEqual(['Fiji', 'Lisbon']);
   });
 
   it.each([

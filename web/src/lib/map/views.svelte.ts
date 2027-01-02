@@ -29,7 +29,7 @@ export class MapViews {
     this.last = { ...view };
   }
 
-  // Serialize reads too, so a panel refresh can't undo a completed write.
+  // Serialize reads too, so one can't undo a completed write.
   load() {
     return this.#pending = this.#pending.then(() => this.#reload());
   }

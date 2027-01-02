@@ -1365,7 +1365,7 @@ missing or `null` returns `400` / `invalid_map_views` with a message naming it.
 
 | Field | Rule |
 | --- | --- |
-| `revision` | The revision you last read. |
+| `revision` | The revision you last read. A missing or `null` one returns `400` / `invalid_map_views`. |
 | `views` | At most 100. Required, even when empty. |
 | `id` | `0` for a new view, at most one per save; the response has its ID. Otherwise the view's own ID, including when you put back a deleted view. |
 | `name` | 1 to 60 characters, used once. Names are case-sensitive. |
