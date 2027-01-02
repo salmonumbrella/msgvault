@@ -578,11 +578,7 @@ func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	if err != nil {
 		return ReplyDraft{}, err
 	}
-	mode := plainDraftHeaders
-	if richType != "" {
-		mode = richDraftHeaders
-	}
-	routing, err := parseDraftRouting(message.Header, currentRaw, mode)
+	routing, err := parseDraftRouting(message.Header, currentRaw)
 	if err != nil {
 		return ReplyDraft{}, err
 	}
@@ -620,7 +616,13 @@ func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	if richType != "" {
 		return renderRichDraft(envelope, body, now, currentRaw, message.Body, richType, richParams)
 	}
-	return renderPlainTextDraft(envelope, body, now)
+	lost, err := envelope.Routing.copyOtherHeaders(true)
+	if err != nil {
+		return ReplyDraft{}, err
+	}
+	draft, err := renderPlainTextDraft(envelope, body, now)
+	draft.LostHeaders = lost
+	return draft, err
 }
 
 func parseDraftHeaderAddresses(header mail.Header, name string, required bool) ([]*mail.Address, error) {
@@ -644,18 +646,13 @@ func parseDraftHeaderAddresses(header mail.Header, name string, required bool) (
 }
 
 type draftRouting struct {
-	raw []byte
+	raw    []byte
+	fields textproto.Header
 }
 
-type draftHeaderMode int
+var unfoldDraftHeader = strings.NewReplacer("\r\n", " ", "\t", " ")
 
-const (
-	plainDraftHeaders draftHeaderMode = iota
-	richDraftHeaders
-	forwardDraftHeaders
-)
-
-func parseDraftRouting(header mail.Header, currentRaw []byte, mode draftHeaderMode) (draftRouting, error) {
+func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, error) {
 	var routing draftRouting
 	if values := headerValues(header, "Sender"); len(values) > 0 {
 		if len(values) != 1 {
@@ -678,7 +675,7 @@ func parseDraftRouting(header mail.Header, currentRaw []byte, mode draftHeaderMo
 	if err != nil {
 		return draftRouting{}, fmt.Errorf("read draft headers: %w", err)
 	}
-	unfold := strings.NewReplacer("\r\n", " ", "\t", " ")
+	routing.fields = fields
 	for _, name := range []string{"Sender", "Reply-To"} {
 		// The parsers can disagree about whitespace before the colon.
 		if fields.FieldsByKey(name).Len() != len(headerValues(header, name)) {
@@ -689,15 +686,17 @@ func parseDraftRouting(header mail.Header, currentRaw []byte, mode draftHeaderMo
 			return draftRouting{}, fmt.Errorf("read draft %s header: %w", name, err)
 		}
 		// The address parser discards comments without checking their bytes.
-		if !validHeaderValue(unfold.Replace(string(field))) {
+		if !validHeaderValue(unfoldDraftHeader.Replace(string(field))) {
 			return draftRouting{}, fmt.Errorf("invalid draft %s header", name)
 		}
 		routing.raw = append(routing.raw, field...)
 	}
-	if mode == richDraftHeaders {
-		return routing, nil // writeRichHeaders copies the original fields.
-	}
-	for it := fields.Fields(); it.Next(); {
+	return routing, nil
+}
+
+func (r *draftRouting) copyOtherHeaders(skipThread bool) ([]string, error) {
+	var lost []string
+	for it := r.fields.Fields(); it.Next(); {
 		name := it.Key()
 		if dropsDraftHeader(name) {
 			continue
@@ -706,22 +705,25 @@ func parseDraftRouting(header mail.Header, currentRaw []byte, mode draftHeaderMo
 		case "From", "To", "Cc", "Bcc", "Sender", "Reply-To", "Subject", "Mime-Version", forwardMarkerHeader:
 			continue
 		case "In-Reply-To", "References":
-			if mode == plainDraftHeaders {
+			if skipThread {
 				continue // The plain text writer formats these headers.
 			}
 		}
 		field, err := it.Raw()
 		if err != nil {
-			return draftRouting{}, fmt.Errorf("read draft %s header: %w", name, err)
+			return nil, fmt.Errorf("read draft %s header: %w", name, err)
 		}
-		if validHeaderValue(unfold.Replace(string(field))) {
-			routing.raw = append(routing.raw, field...)
+		if validHeaderValue(unfoldDraftHeader.Replace(string(field))) {
+			r.raw = append(r.raw, field...)
+		} else {
+			lost = append(lost, name)
 		}
 	}
-	return routing, nil
+	slices.Sort(lost)
+	return slices.Compact(lost), nil
 }
 
-func (r draftRouting) writeHeaders(raw *bytes.Buffer) {
+func (r *draftRouting) writeHeaders(raw *bytes.Buffer) {
 	raw.Write(r.raw)
 }
 

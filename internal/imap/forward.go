@@ -11,7 +11,6 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -371,34 +370,6 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 	if err != nil {
 		return ReplyDraft{}, fmt.Errorf("read draft headers: %w", err)
 	}
-	replacement, err := buildIMAPDraftReplacement(message, currentRaw, body, now, messageID)
-	if err != nil {
-		return ReplyDraft{}, err
-	}
-	edited, err := mail.ReadMessage(bytes.NewReader(replacement.Raw))
-	if err != nil {
-		return ReplyDraft{}, fmt.Errorf("read replacement headers: %w", err)
-	}
-	for name, values := range message.Header {
-		switch name {
-		case "To", "Cc", "Bcc":
-			continue // Repeated fields are combined into one address list.
-		}
-		if dropsDraftHeader(name) || len(edited.Header[name]) >= len(values) {
-			continue
-		}
-		for _, value := range values {
-			if strings.TrimSpace(value) != "" {
-				replacement.LostHeaders = append(replacement.LostHeaders, name)
-				break
-			}
-		}
-	}
-	slices.Sort(replacement.LostHeaders)
-	return replacement, nil
-}
-
-func buildIMAPDraftReplacement(message *mail.Message, currentRaw []byte, body string, now time.Time, messageID string) (ReplyDraft, error) {
 	contentType := message.Header.Get("Content-Type")
 	if contentType == "" {
 		return BuildDraftReplacement(currentRaw, body, now, messageID)
@@ -449,7 +420,7 @@ func buildIMAPDraftReplacement(message *mail.Message, currentRaw []byte, body st
 	if err != nil {
 		return ReplyDraft{}, err
 	}
-	routing, err := parseDraftRouting(message.Header, currentRaw, forwardDraftHeaders)
+	routing, err := parseDraftRouting(message.Header, currentRaw)
 	if err != nil {
 		return ReplyDraft{}, err
 	}
@@ -460,6 +431,10 @@ func buildIMAPDraftReplacement(message *mail.Message, currentRaw []byte, body st
 	if !validHeaderValue(subject) {
 		return ReplyDraft{}, errors.New("invalid draft Subject header")
 	}
+	lost, err := routing.copyOtherHeaders(false)
+	if err != nil {
+		return ReplyDraft{}, err
+	}
 	var raw bytes.Buffer
 	writeForwardHeaders(&raw, from[0], to, cc, bcc, routing, subject, messageID, now, boundary)
 	raw.Write(newBody)
@@ -467,7 +442,7 @@ func buildIMAPDraftReplacement(message *mail.Message, currentRaw []byte, body st
 	if err != nil {
 		return ReplyDraft{}, fmt.Errorf("parse forwarded replacement: %w", err)
 	}
-	return ReplyDraft{Raw: raw.Bytes(), Parsed: parsed}, nil
+	return ReplyDraft{Raw: raw.Bytes(), Parsed: parsed, LostHeaders: lost}, nil
 }
 
 // rewriteForwardMultipart replaces the first (note) part and copies every

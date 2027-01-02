@@ -96,14 +96,13 @@ func decodeRichDraftLeaf(part *multipart.Part, defaultType string) (*msgmime.Mes
 }
 
 func dropsDraftHeader(name string) bool {
-	lower := strings.ToLower(name)
-	switch lower {
+	switch strings.ToLower(name) {
 	case "date", "message-id", "content-type", "content-transfer-encoding", "content-length", "content-md5",
 		"dkim-signature", "received", "authentication-results", "x-google-dkim-signature", "domainkey-signature",
-		"return-path", "delivered-to":
+		"return-path", "delivered-to", "arc-seal", "arc-message-signature", "arc-authentication-results":
 		return true
 	}
-	return strings.HasPrefix(lower, "arc-")
+	return false
 }
 
 // Keep the client's unrelated headers, including threading and custom headers.
