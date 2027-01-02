@@ -493,13 +493,13 @@ func (s *Store) mergePersonsOnce(
 			 WHERE survivor_person_id = ?`, survivor.ID, absorbed.ID); err != nil {
 			return fmt.Errorf("retarget prior person merge candidates: %w", err)
 		}
-		if err := s.rebasePriorPersonMergeReferenceBaselinesTx(
-			ctx, tx, mergeID, absorbed.ID, survivor.ID,
+		if err := s.mergePersonFactPinEventsTx(
+			ctx, tx, mergeID, survivor.ID, absorbed.ID,
 		); err != nil {
 			return err
 		}
-		if err := s.markAbsorbedPersonFactPinEventsDeletedTx(
-			ctx, tx, mergeID, absorbed.ID,
+		if err := s.rebasePriorPersonMergeReferenceBaselinesTx(
+			ctx, tx, mergeID, absorbed.ID, survivor.ID,
 		); err != nil {
 			return err
 		}
@@ -588,18 +588,35 @@ func (s *Store) linkSeparateParticipantsTx(ctx context.Context, tx *loggedTx, a,
 	return err
 }
 
-func (s *Store) markAbsorbedPersonFactPinEventsDeletedTx(
-	ctx context.Context, tx *loggedTx, mergeID, absorbedID int64,
+func (s *Store) mergePersonFactPinEventsTx(
+	ctx context.Context, tx *loggedTx, mergeID, survivorID, absorbedID int64,
 ) error {
 	eventIDs, err := personMergeRowIDsTx(ctx, tx, `SELECT id
 		FROM person_fact_pin_events WHERE person_id = ? ORDER BY id`, absorbedID)
 	if err != nil {
 		return fmt.Errorf("load absorbed person fact pin events: %w", err)
 	}
+	// The highest event ID wins. Append each still-pinned field's history in
+	// order so even a newer survivor unpin cannot override it.
 	for _, eventID := range eventIDs {
+		var copiedID int64
+		err := tx.QueryRowContext(ctx, `INSERT INTO person_fact_pin_events
+			(person_id, target_kind, target_key, target_revision, pinned, actor, created_at)
+			SELECT ?, target_kind, target_key, target_revision, pinned, actor, created_at
+			FROM person_fact_pin_events e WHERE e.id = ? AND (
+				SELECT latest.pinned FROM person_fact_pin_events latest
+				WHERE latest.person_id = e.person_id AND latest.target_kind = e.target_kind
+				  AND latest.target_key = e.target_key
+				ORDER BY latest.id DESC LIMIT 1)
+			RETURNING id`, survivorID, eventID).Scan(&copiedID)
+		action, currentID := "moved", &copiedID
+		if errors.Is(err, sql.ErrNoRows) {
+			action, currentID = "deleted_snapshot", nil
+		} else if err != nil {
+			return fmt.Errorf("copy absorbed person fact pin event: %w", err)
+		}
 		if err := s.setPersonMergeRowDispositionTx(
-			ctx, tx, mergeID, "person_fact_pin_events", eventID,
-			"deleted_snapshot", nil,
+			ctx, tx, mergeID, "person_fact_pin_events", eventID, action, currentID,
 		); err != nil {
 			return err
 		}

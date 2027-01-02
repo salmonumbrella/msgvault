@@ -13,6 +13,49 @@ import (
 	"go.kenn.io/msgvault/internal/personfacts"
 )
 
+func TestMergePersons_AbsorbedPinKeepsEmptyFieldThroughAutomaticProjection(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	st, survivorID, targets := newPersonFactProjectionStore(t)
+	target := targets[AttributeSlugPrimaryChannel]
+	ref := personfacts.TargetRef{Kind: target.Kind, Key: target.Key, Revision: target.Revision}
+	absorbed, err := st.CreateStandalonePersonContext(ctx, PersonCreateInput{
+		Name: "Alice", Source: ProvenanceUser,
+	})
+	require.NoError(err)
+	_, err = st.SetPersonTrackingContext(ctx, absorbed.ID, true)
+	require.NoError(err)
+	_, err = st.SetPersonFactPinContext(ctx, absorbed.ID, ref, true, "absorbed")
+	require.NoError(err)
+	_, err = st.SetPersonFactPinContext(ctx, survivorID, ref, true, "survivor")
+	require.NoError(err)
+	_, err = st.SetPersonFactPinContext(ctx, survivorID, ref, false, "survivor")
+	require.NoError(err)
+	survivor, err := st.GetPersonContext(ctx, survivorID)
+	require.NoError(err)
+	absorbed, err = st.GetPersonContext(ctx, absorbed.ID)
+	require.NoError(err)
+	_, err = st.MergePersonsContext(ctx, PersonMergeRequest{
+		SurvivorID: survivorID, AbsorbedID: absorbed.ID,
+		ExpectedSurvivorRevision: survivor.Revision,
+		ExpectedAbsorbedRevision: absorbed.Revision,
+		IdempotencyKey:           "merge-pin", Actor: "test",
+	})
+	require.NoError(err)
+
+	input := personFactProjectionInput(survivorID, "after-merge", []personfacts.ProposedClaim{
+		personFactProjectionClaim(survivorID, target, `"chat"`, "after-merge"),
+	}, nil)
+	result, err := st.ApplyPersonFactGenerationContext(ctx, input, nil)
+	require.NoError(err)
+	require.Len(result.Decisions, 1)
+	assert.Equal(t, personfacts.ReasonPinRetained, result.Decisions[0].Reason)
+	values, err := st.ListPersonAttributeValuesContext(ctx, survivorID,
+		PersonAttributeQuery{DefinitionSlug: AttributeSlugPrimaryChannel})
+	require.NoError(err)
+	assert.Empty(t, values)
+}
+
 func TestPersonFactImplicitPinUnpinRerunsAndManualSetRepins(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
