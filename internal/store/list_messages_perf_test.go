@@ -112,7 +112,7 @@ func TestListMessages_UsesLiveIndex(t *testing.T) {
 	).Scan(&idxCount))
 	assert.Equal(1, idxCount, "idx_messages_live_sent_at should be created by InitSchema")
 
-	countSQL, countArgs := listMessagesCountSQL(t.Context(), nil)
+	countSQL, countArgs := s.listMessagesCountSQL(t.Context(), nil)
 	countPlan := explainPlan(t, s, countSQL, countArgs...)
 	assert.Contains(countPlan, "SCAN smc", "count should read source_message_counts:\n%s", countPlan)
 	assert.NotContains(countPlan, "SCAN m", "count should not scan messages:\n%s", countPlan)

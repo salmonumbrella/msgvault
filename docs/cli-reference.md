@@ -8292,10 +8292,10 @@ msgvault --agent-url https://archive.example.test \
 
 | Permission | Granted reads |
 |---|---|
-| `search.read` | Keyword search with snippets and body-match excerpts, metadata lists, fast search, aggregate counts, domain search, and the message change feed (`GET /api/v1/messages/changes` / MCP `list_changes`) |
-| `message.read` | Message bodies and metadata, containing threads, transactional email records (`get_message_records`), meeting records (`get_meeting_record`), and meeting link suggestions (`suggest_meeting_links`). Reading a calendar event as a message, or a thread that holds one, also needs `calendar.event.read` |
+| `search.read` | Keyword search with snippets and body-match excerpts, metadata lists, fast search, aggregate counts, domain search, and the message change feed (`GET /api/v1/messages/changes` / MCP `list_changes`). Results omit calendar events unless the token also has `calendar.event.read` |
+| `message.read` | Message bodies and metadata, containing threads, transactional email records (`get_message_records`), meeting records (`get_meeting_record`), and meeting link suggestions (`suggest_meeting_links`). Without `calendar.event.read`, threads and the timeline omit calendar events. Event-only threads return `404` (not found). Reading an event as a single message returns `403` |
 | `attachment.read` | Attachment metadata and stored bytes; message access alone does not grant bytes |
-| `stats.read` | Statistics within the granted sources; global database size is omitted |
+| `stats.read` | Statistics within the granted sources, excluding calendar events unless the token also has `calendar.event.read`. Global database size is omitted |
 | `calendar.event.read` | Archived calendar events within granted calendar sources (`GET /api/v1/calendar/events` / MCP `list_calendar_events`), plus provider-derived event details in delegated calendar plans and write receipts |
 | `verification.read` | Reveals detected verification content alongside an existing read permission; grants no reads alone |
 

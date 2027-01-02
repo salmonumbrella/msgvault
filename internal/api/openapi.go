@@ -28,8 +28,8 @@ import (
 //
 // Replace the next line with each bump. If two branches take the same version
 // and the schema stays the same, only this line makes Git report a conflict.
-// 9.0.0 moves managed drafts from CLI arguments to typed requests.
-const APISchemaVersion = "9.0.0"
+// 9.1.0 requires calendar.event.read for calendar events in searches, lists, threads, counts, the timeline and the change feed.
+const APISchemaVersion = "9.1.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.

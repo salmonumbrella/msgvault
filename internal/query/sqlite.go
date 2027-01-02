@@ -1170,7 +1170,7 @@ func senderCandidateSQL(direct, from string, directArgs, fromArgs []any, limit i
 }
 
 func (e *SQLiteEngine) appendIncomingScope(ctx context.Context, conditions []string, args []any) ([]string, []any) {
-	if !sourcescope.IncomingRestricted(ctx) {
+	if !sourcescope.MessageRestricted(ctx) {
 		return conditions, args
 	}
 	predicate, values := sourcescope.IncomingPredicate(ctx, "m.id", "m.source_id", e.dialect.UnicodeLowerExpression)

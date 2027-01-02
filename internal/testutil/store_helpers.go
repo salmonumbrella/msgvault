@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/gcal"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/dbtest"
@@ -390,6 +391,22 @@ func CreateIndexedSourceMessage(ctx context.Context, st *store.Store, identifier
 		return nil, 0, fmt.Errorf("index fixture message: %w", err)
 	}
 	return source, id, nil
+}
+
+// CreateIndexedMailAndEvent creates one source with searchable mail and a calendar event.
+func CreateIndexedMailAndEvent(t *testing.T, st *store.Store) (*store.Source, int64) {
+	t.Helper()
+	src, _, err := CreateIndexedSourceMessage(t.Context(), st, "reader@example.test", "mail", "Board mail", "")
+	require.NoError(t, err)
+	eventID, err := st.PersistMessageContext(t.Context(), &store.MessagePersistData{
+		Message: &store.Message{SourceID: src.ID, SourceMessageID: "event", MessageType: gcal.MessageTypeCalendarEvent,
+			Subject: sql.NullString{String: "Board meeting", Valid: true}},
+		Conversation: &store.ConversationPersistData{SourceConversationID: "event", ConversationType: "calendar"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.UpsertFTSContext(t.Context(), eventID, "Board meeting", "", "", "", ""))
+	require.NoError(t, CheckMessageCodes(t.Context(), st))
+	return src, eventID
 }
 
 // InsertPersonUIDAlias records a retired person UID without a merge or delete.

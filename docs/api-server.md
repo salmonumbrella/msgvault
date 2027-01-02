@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -262,7 +262,12 @@ citation's `sender_authenticated` is true only when the source sets the sender.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **9.0.0**.
+it is separate from the binary release version. The current schema is **9.1.0**.
+
+Schema 9.1.0 excludes calendar events from agent searches, message lists, threads,
+the timeline, counts and the change feed unless the token has
+`calendar.event.read`. Without it, event-only threads return `404` and
+reading an event as a single message still returns `403`.
 
 Schema 9.0.0 moves managed drafts from `POST /api/v1/cli/run` to
 `POST /api/v1/cli/draft`. Send a `DraftRequest` with an operation and its
@@ -1575,7 +1580,9 @@ about 2 seconds:
 
 `GET /api/v1/cli/accounts` reads each account's `message_count` and
 `source_deleted_count` from totals the archive updates with every message
-write, so they are always current and never wait on a count of the archive.
+write. For agent tokens without `calendar.event.read`, it subtracts calendar
+events in the granted sources from those totals. If a token has sender
+restrictions, the endpoint counts visible messages directly on each request.
 
 The virtual-account catalog on that endpoint has a two-second cold wait. Once a
 matching catalog exists, callers that send the
@@ -4492,9 +4499,12 @@ alongside the live source
 identity. Unscoped reads return only granted sources, and explicit accounts,
 collections, and source ID sets must fit entirely inside the grant. The
 message change feed requires `search.read` and applies the same source scope;
-`GET /api/v1/calendar/events` requires `calendar.event.read`, and message and
-thread reads of a calendar event require it in addition to `message.read`. A missing
-permission or an account selector outside the grant returns
+`GET /api/v1/calendar/events` requires `calendar.event.read`.
+Without it, searches, lists, threads, the timeline, counts and the change feed
+omit calendar events even when the same source also contains mail. A thread
+containing only events returns `404`. Reading an event as a single message
+returns `403` even with `message.read`.
+A missing permission or an account selector outside the grant returns
 `403 permission_denied` naming the permission, while a message, thread, or
 attachment outside the grant returns the same `404` as a missing one. At most
 two agent reads run at once; others wait, and a request that ends while waiting

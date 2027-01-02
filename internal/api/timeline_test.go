@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
+	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -28,20 +29,21 @@ import (
 )
 
 type timelineAPIFixture struct {
-	srv    *Server
-	st     *store.Store
-	reg    *agentgrant.Registry
-	src1ID int64
-	calID  int64
-	msg1ID int64
-	evtRef string
+	srv          *Server
+	st           *store.Store
+	reg          *agentgrant.Registry
+	src1ID       int64
+	calID        int64
+	msg1ID       int64
+	evtRef       string
+	eventAnchors []string
 }
 
 func newTimelineTestServer(t *testing.T) timelineAPIFixture {
 	t.Helper()
 	require := require.New(t)
 
-	st := testutil.NewSQLiteTestStore(t)
+	st := testutil.NewTestStore(t)
 
 	ctx := t.Context()
 	src1, err := st.GetOrCreateSource("gmail", "owner@example.test")
@@ -113,6 +115,7 @@ func newTimelineTestServer(t *testing.T) timelineAPIFixture {
 			SourceID:        calSrc.ID,
 			SourceMessageID: "cal-api-1",
 			MessageType:     "calendar_event",
+			SentAt:          sql.NullTime{Time: evtStart, Valid: true},
 			Subject:         sql.NullString{String: "Board Prep", Valid: true},
 		},
 		Conversation: &store.ConversationPersistData{
@@ -124,6 +127,9 @@ func newTimelineTestServer(t *testing.T) timelineAPIFixture {
 		RawFormat: "gcal_json",
 		Metadata:  &sql.NullString{String: `{"calendar_id":"owner@example.test"}`, Valid: true},
 	})
+	require.NoError(err)
+
+	eventConv, err := st.MessageConversation(ctx, evtID)
 	require.NoError(err)
 
 	projector, err := activity.NewProjector(activityrepo.New(st), activity.Options{Timezone: "UTC"})
@@ -145,13 +151,14 @@ func newTimelineTestServer(t *testing.T) timelineAPIFixture {
 	srv.agentGrants = reg
 	srv.clock = func() time.Time { return sentAt.Add(time.Hour) }
 	return timelineAPIFixture{
-		srv:    srv,
-		st:     st,
-		reg:    reg,
-		src1ID: src1.ID,
-		calID:  calSrc.ID,
-		msg1ID: msg1ID,
-		evtRef: "evt:" + strconv.FormatInt(evtID, 10),
+		srv:          srv,
+		st:           st,
+		reg:          reg,
+		src1ID:       src1.ID,
+		calID:        calSrc.ID,
+		msg1ID:       msg1ID,
+		evtRef:       "evt:" + strconv.FormatInt(evtID, 10),
+		eventAnchors: []string{fmt.Sprintf("msg:%d", evtID), fmt.Sprintf("conv:%d", eventConv.ConversationID)},
 	}
 }
 
@@ -168,7 +175,7 @@ func TestTimelineFillsLoopEvidenceAfterBuildError(t *testing.T) {
 
 	fx.srv.importWG.Wait()
 	var saved int
-	require.NoError(t, fx.st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM loop_message_evidence WHERE message_id = ? AND facts IS NOT NULL`, fx.msg1ID).Scan(&saved))
+	require.NoError(t, fx.st.DB().QueryRowContext(t.Context(), fx.st.Rebind(`SELECT COUNT(*) FROM loop_message_evidence WHERE message_id = ? AND facts IS NOT NULL`), fx.msg1ID).Scan(&saved))
 	assert.Equal(t, 1, saved)
 }
 
@@ -227,6 +234,63 @@ func TestTimelineSharesDetectionWithOpenLoops(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	}
 	assert.Zero(t, st.scans, "Open Loops should reuse the day view's detection")
+}
+
+func TestAgentCalendarEventTimeline(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	ctx := t.Context()
+	importer := messageimport.NewImporter(st, messageimport.Hooks{})
+	insert := func(key, kind, subject, sentAt string) messageimport.Result {
+		t.Helper()
+		result, err := importer.Import(ctx, messageimport.Request{
+			Source: messageimport.MessageImportSource{Identifier: "board", AccountEmail: "reader@example.test"},
+			Message: messageimport.ImportedMessage{
+				ExternalID: key, MessageType: kind, Title: subject, SentAt: sentAt,
+				Conversation: messageimport.MessageImportConversation{ExternalID: "board"},
+				Sender:       messageimport.MessageImportSender{Email: "sender@example.test"},
+			},
+		})
+		require.NoError(t, err)
+		return result
+	}
+	mail := insert("mail", "email", "Board mail", "2026-10-22T14:00:00Z")
+	insert("updated", "email", "Original", "2026-10-23T14:00:00Z")
+	projector, err := activity.NewProjector(activityrepo.New(st), activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	_, err = projector.RunOnce(ctx)
+	require.NoError(t, err)
+	// Replacing an import leaves its message activity in place until the next projection.
+	insert("updated", "calendar_event", "Private update", "2026-10-23T14:00:00Z")
+	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: st, Logger: testLogger()})
+	t.Cleanup(func() { shutdownLoopServer(t, srv) })
+	srv.clock = func() time.Time { return time.Date(2026, 11, 22, 14, 0, 0, 0, time.UTC) }
+	for _, allowed := range []bool{false, true} {
+		perms := []agentgrant.Permission{agentgrant.PermissionMessageRead}
+		if allowed {
+			perms = append(perms, agentgrant.PermissionCalendarEventRead)
+		}
+		_, token, _, err := srv.agentGrants.Issue("reader", perms, []agentgrant.SourceRef{{ID: mail.SourceID, Type: messageimport.SourceType, Identifier: "board"}}, time.Time{})
+		require.NoError(t, err)
+		for _, query := range []string{"", "date=2026-10-23"} {
+			t.Run(fmt.Sprintf("%s/calendar=%t", query, allowed), func(t *testing.T) {
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/timeline?"+query, nil)
+				r.Header.Set(apiprotocol.AgentTokenHeader, token)
+				w := httptest.NewRecorder()
+				srv.Router().ServeHTTP(w, r)
+				body := w.Body.String()
+				require.Equal(t, http.StatusOK, w.Code, body)
+				if allowed {
+					assert.Contains(t, body, "Private update")
+				} else {
+					assert.NotContains(t, body, "Private update")
+					if query == "" {
+						assert.Contains(t, body, "Board mail")
+					}
+				}
+			})
+		}
+	}
 }
 
 func TestTimelineHTTPEndpoint(t *testing.T) {
@@ -290,6 +354,22 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 		}
 	})
 
+	checkEventAnchors := func(t *testing.T, secret string, status int) {
+		t.Helper()
+		for _, anchor := range fx.eventAnchors {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/timeline?around="+anchor, nil)
+			req.Header.Set(apiprotocol.AgentTokenHeader, secret)
+			rec := httptest.NewRecorder()
+			fx.srv.Router().ServeHTTP(rec, req)
+			require.Equal(t, status, rec.Code, "%s: %s", anchor, rec.Body.String())
+			if status == http.StatusOK {
+				assert.Contains(t, rec.Body.String(), "Board Prep", anchor)
+			} else {
+				assert.NotContains(t, rec.Body.String(), "Board Prep", anchor)
+			}
+		}
+	}
+
 	t.Run("delegated message.read without calendar.event.read hides meetings and denies evt anchor and with", func(t *testing.T) {
 		require, assert := require.New(t), assert.New(t)
 		sources := []agentgrant.SourceRef{
@@ -331,6 +411,7 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 		evtRec := httptest.NewRecorder()
 		fx.srv.Router().ServeHTTP(evtRec, evtReq)
 		assert.Equal(http.StatusForbidden, evtRec.Code, evtRec.Body.String())
+		checkEventAnchors(t, secret, http.StatusBadRequest)
 
 		// Message anchor succeeds within granted source.
 		msgReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/timeline?around=msg:"+strconv.FormatInt(fx.msg1ID, 10), nil)
@@ -370,6 +451,7 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 		evtRec := httptest.NewRecorder()
 		fx.srv.Router().ServeHTTP(evtRec, evtReq)
 		assert.Equal(http.StatusOK, evtRec.Code, evtRec.Body.String())
+		checkEventAnchors(t, secret, http.StatusOK)
 	})
 
 	t.Run("delegated calendar.event.read alone is denied", func(t *testing.T) {

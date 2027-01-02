@@ -6,9 +6,47 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
+
+func TestAgentCalendarEventSourceCounts(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	src, _ := testutil.CreateIndexedMailAndEvent(t, st)
+	ctx := t.Context()
+	conv, err := st.EnsureConversation(ctx, src.ID, "retained", "")
+	require.NoError(t, err)
+	for _, kind := range []string{"email", "calendar_event"} {
+		id := "deleted-" + kind
+		_, err := st.UpsertMessageContext(ctx, &store.Message{
+			SourceID: src.ID, ConversationID: conv, SourceMessageID: id, MessageType: kind,
+		})
+		require.NoError(t, err)
+		require.NoError(t, st.MarkMessageDeletedContext(ctx, src.ID, id))
+	}
+
+	check := func() {
+		t.Helper()
+		scoped := sourcescope.WithoutMessageType(sourcescope.WithSourceIDs(ctx, []int64{src.ID}), "calendar_event")
+		counts, err := st.SourceMessageCountsContext(scoped)
+		require.NoError(t, err)
+		assert.Equal(t, map[int64]store.SourceMessageCounts{src.ID: {Live: 1, SourceDeleted: 1}}, counts)
+		page, total, err := st.ListMessagesContext(scoped, 0, 10, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), total)
+		require.Len(t, page, 1)
+		assert.Equal(t, "email", page[0].MessageType)
+	}
+	check()
+
+	// A policy-hidden event must not be subtracted twice.
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO conversation_policy (conversation_id, effective_tier)
+		SELECT conversation_id, 'cold' FROM messages WHERE source_id = ? AND source_message_id = 'event'
+		ON CONFLICT (conversation_id) DO UPDATE SET effective_tier = 'cold'`), src.ID)
+	require.NoError(t, err)
+	check()
+}
 
 // requireStoredCountsMatch checks the stored counts of every source against
 // a fresh COUNT over messages. A source without a stored row must count zero.

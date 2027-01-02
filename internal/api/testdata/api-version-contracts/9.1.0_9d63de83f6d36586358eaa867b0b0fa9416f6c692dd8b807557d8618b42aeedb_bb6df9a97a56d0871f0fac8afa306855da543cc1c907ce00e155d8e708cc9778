@@ -1,0 +1,1 @@
+Exclude calendar events from agent search, lists, threads, counts and changes without calendar.event.read. Event-only threads return 404. Single event reads still return 403.
