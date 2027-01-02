@@ -169,6 +169,8 @@ failures, pass the same global options, such as `--local`.
   last 24 hours, or further back after a gap between syncs, up to 50 pages per chat.
   If a reply outside that range has failed or gone through since, run
   `msgvault source beeper sync --full` to update it.
+- System notices, such as turning on disappearing messages. They stay in the
+  chat without answering a question or changing your last contact date.
 - Voice-note transcriptions, when Beeper has them, appended to the message body
   so they are searchable.
 - Attachment metadata and eligible downloaded photos, videos, voice notes, and

@@ -1781,6 +1781,8 @@ func TestTextDraftMarks(t *testing.T) {
 		{source: "synctech_sms", kind: "sms", raw: `{"Type":4}`},
 		{source: "synctech_sms", kind: "mms", raw: `{"MessageBox":3}`, draft: true},
 		{source: "synctech_sms", kind: "mms", raw: `{"MessageBox":5}`},
+		{source: "beeper", kind: "beeper", raw: `{"type":"TEXT"}`, draft: true},
+		{source: "beeper", kind: "beeper", raw: `{"type":"NOTICE"}`},
 		{source: "signal", kind: "signal"},
 		{source: "linkedin", kind: "linkedin", draft: true},
 		{source: "maildir", kind: "email", label: "DRAFT", labelType: "system", draft: true},
@@ -1800,7 +1802,11 @@ func TestTextDraftMarks(t *testing.T) {
 				require.NoError(t, f.Store.AddMessageLabels(t.Context(), id, []int64{labels[tc.label]}))
 			}
 			if tc.raw != "" {
-				require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(t.Context(), id, []byte(tc.raw), "synctech_sms_xml_json"))
+				format := "synctech_sms_xml_json"
+				if tc.source == "beeper" {
+					format = "beeper_json"
+				}
+				require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(t.Context(), id, []byte(tc.raw), format))
 			}
 			metadata, err := f.Store.LoadMessageMarks(t.Context(), []int64{id})
 			require.NoError(t, err)

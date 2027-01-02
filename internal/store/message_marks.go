@@ -105,7 +105,7 @@ const maildirDraftSQL = `(src.source_type='maildir' AND EXISTS (SELECT 1 FROM me
  WHERE ml.message_id=m.id AND l.source_id=m.source_id AND l.label_type='system' AND l.source_label_id='DRAFT'))`
 
 func draftColumnsSQL(dialect Dialect) string {
-	const text = "src.source_type = 'synctech_sms' AND m.is_sent = FALSE"
+	const text = "src.source_type IN ('synctech_sms', 'beeper') AND m.is_sent = FALSE"
 	return `(src.source_type NOT IN ('signal', 'synctech_sms') AND (` + deletedDraftSQL(dialect) + ` OR NOT COALESCE(m.is_sent, TRUE) OR ` + draftEvidenceInSchemaSQL("", "m", "src") + ` OR ` + maildirDraftSQL + `)
  AND NOT ` + SentConfirmedSQL(dialect, "", "m", "src") + `),
 		CASE WHEN ` + text + ` THEN (SELECT raw_data FROM message_raw WHERE message_id = m.id) END,
@@ -124,7 +124,15 @@ func (d draftEvidence) IsDraft() bool {
 	}
 	raw, err := rawmessage.Decode(d.Raw, d.Compression)
 	if err != nil {
-		return false
+		return d.Unsent
+	}
+	// Of the two sources with raw draft evidence, only Beeper defaults to
+	// a draft. Keep that label for failed replies and unreadable payloads.
+	if d.Unsent {
+		var message struct {
+			Type string `json:"type"`
+		}
+		return json.Unmarshal(raw, &message) != nil || message.Type != "NOTICE"
 	}
 	var record struct {
 		Type       int

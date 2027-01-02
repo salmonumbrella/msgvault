@@ -15,10 +15,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/beeper/desktop"
 	"go.kenn.io/msgvault/internal/beeperidentity"
 	"go.kenn.io/msgvault/internal/conversationpolicy"
+	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/beepertest"
 )
@@ -2833,4 +2836,70 @@ func TestImportDisconnectedEmptyAccount(t *testing.T) {
 	_, err = imp.Import(t.Context(), ImportOptions{AccountID: "signal"})
 	require.ErrorIs(t, err, ErrAccountNotConnected)
 	require.ErrorContains(t, err, "msgvault source beeper sync --account signal")
+}
+
+func TestImportSystemNotice(t *testing.T) {
+	for _, want := range []string{loops.ReplyOwed, loops.AwaitingReply} {
+		t.Run(want, func(t *testing.T) {
+			ctx := t.Context()
+			now := time.Now().UTC().Truncate(time.Second)
+			const notice = "Disappearing messages turned on"
+			chat := budgetTestChat("!ann:beeper.local", 2, now.Add(-5*24*time.Hour))
+			question, event := &chat.Msgs[0], &chat.Msgs[1]
+			question.ID, question.Text = "question", "Can you call me?"
+			event.ID, event.Text, event.Type = "notice", notice, "NOTICE"
+			own := event
+			if want == loops.AwaitingReply {
+				own = question
+			}
+			own.SenderID, own.SenderName, own.IsSender, own.SendStatus = "@me:beeper.local", "Test User", true, "SUCCESS"
+			f := beepertest.New(t)
+			f.AddChat(chat)
+			imp, st, done := newTestImporter(t, f)
+			defer done()
+			_, err := imp.Import(ctx, ImportOptions{AccountID: "signal"})
+			require.NoError(t, err)
+			result, err := loops.List(ctx, st, loops.Options{}, now)
+			require.NoError(t, err)
+			require.Len(t, result.Loops, 1)
+			assert.Equal(t, want, result.Loops[0].Kind)
+
+			ids, err := st.MessageExistsBatchContext(ctx, beeperSourceID(t, st), []string{"question", "notice"})
+			require.NoError(t, err)
+			require.Len(t, ids, 2)
+			assert.Equal(t, ids["question"], result.Loops[0].Anchor.ID)
+			id := ids["notice"]
+			body, err := st.GetMessageBodyText(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, notice, body)
+			marks, err := st.LoadMessageMarks(ctx, []int64{id})
+			require.NoError(t, err)
+			assert.False(t, marks[id].IsDraft)
+
+			projector, err := activity.NewProjector(activityrepo.New(st), activity.Options{Timezone: "UTC"})
+			require.NoError(t, err)
+			_, err = projector.RunOnce(ctx)
+			require.NoError(t, err)
+			var count int
+			var eventID int64
+			require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*), MIN(message_id) FROM activity_events").Scan(&count, &eventID))
+			assert.Equal(t, 1, count)
+			assert.Equal(t, ids["question"], eventID)
+
+			if want != loops.ReplyOwed {
+				return
+			}
+
+			// Simulate a v9 archive whose notice still counts as contact.
+			require.NoError(t, st.SetMessageSentContext(ctx, id, true))
+			_, err = st.DB().ExecContext(ctx, "DELETE FROM applied_migrations WHERE name LIKE 'rederive:beeper:signal:%'")
+			require.NoError(t, err)
+			require.NoError(t, st.MarkMigrationAppliedContext(ctx, "rederive:beeper:signal:v9", 1))
+			_, err = imp.Import(ctx, ImportOptions{AccountID: "signal"})
+			require.NoError(t, err)
+			var sent bool
+			require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT is_sent FROM messages WHERE source_message_id='notice'").Scan(&sent))
+			assert.False(t, sent)
+		})
+	}
 }
