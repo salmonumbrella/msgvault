@@ -3,8 +3,8 @@ import { formatShortcutKeys } from '@kenn-io/kit-ui';
 export type CommandHandler = (event?: KeyboardEvent) => void;
 
 export const COMMAND_DEFINITIONS = [
-  command('move-next', 'Move to next row', ['j', 'arrowdown'], 'Navigate'),
-  command('move-previous', 'Move to previous row', ['k', 'arrowup'], 'Navigate'),
+  command('move-next', 'Move to next row', ['j', 'arrowdown', 'shift+j'], 'Navigate', false, ['root'], ['j', 'arrowdown']),
+  command('move-previous', 'Move to previous row', ['k', 'arrowup', 'shift+k'], 'Navigate', false, ['root'], ['k', 'arrowup']),
   command('reader-previous', 'Previous item in reader', ['h'], 'Navigate'),
   command('reader-next', 'Next item in reader', ['l'], 'Navigate'),
   command('page-up', 'Move up one page', ['pageup'], 'Navigate'),
@@ -20,6 +20,10 @@ export const COMMAND_DEFINITIONS = [
   // Listed for Keyboard Help; select-visible owns the key and hands it over in the Timeline.
   command('timeline-around', 'Show activity around the focused Timeline entry', [], 'Navigate', false, ['root'], ['a']),
   command('clear-selection', 'Clear selection', ['x'], 'Selection'),
+  command('undo-decision', 'Undo the last duplicate decision before it is saved', ['z', 'shift+z'], 'Review', false, ['root'], ['z']),
+  // The reader commands above also handle plain L and H during duplicate review.
+  command('duplicate-merge', 'Merge the open possible duplicate', ['arrowright', 'shift+l'], 'Review', false, ['root'], ['l', 'arrowright']),
+  command('duplicate-separate', 'Keep the open possible duplicate separate', ['arrowleft', 'shift+h'], 'Review', false, ['root'], ['h', 'arrowleft']),
   command('review-delete-selected', 'Review selected messages for deletion', ['d'], 'Safety', true),
   command('review-delete-matching', 'Review all matching messages for deletion', ['shift+d'], 'Safety', true),
   command('open-filters', 'Open filters', ['f'], 'Analyze'),

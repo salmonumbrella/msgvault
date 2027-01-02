@@ -306,7 +306,7 @@
 <main class="people" aria-label="People" bind:this={root} onkeydown={escape}>
   <div class="heading"><PageHeader title={urlState.peopleDuplicates ? 'Possible duplicates' : 'People'}>{#snippet actions()}{#if urlState.peopleDuplicates}<Button label="Back to People" onclick={() => onNavigate({ peopleDuplicates: false })} />{/if}{/snippet}</PageHeader></div>
   {#if urlState.peopleDuplicates}
-    <PossibleDuplicates controller={reviews} onDecide={(candidate, decision) => reviews.queueDecision(candidate, decision)} />
+    <PossibleDuplicates controller={reviews} {narrow} onOpenPerson={(id) => page.onOpenDirectoryPerson?.(id)} />
   {:else}
   <div class="body">
     {#if narrow}{#if hasPerson}<div class="solo-page" tabindex="-1">{@render person()}</div>{:else}{@render list()}{/if}

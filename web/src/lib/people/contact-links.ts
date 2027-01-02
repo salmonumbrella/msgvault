@@ -52,3 +52,9 @@ export function contactRoutes(points?: PersonContactPoint[], identifiers?: Perso
   }
   return routes;
 }
+
+export function addressKey(type: string, value: string): string {
+  const trimmed = value.trim();
+  const normalized = type === 'email' ? trimmed.toLowerCase() : type === 'phone' ? dialTarget(trimmed) ?? trimmed : trimmed;
+  return `${type}:${normalized}`;
+}

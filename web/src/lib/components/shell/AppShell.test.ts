@@ -2,7 +2,7 @@ import { directoryPerson, person, mergeResult } from '../../directory/entity-fix
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { lanes, visualStatus } from '../../../test/operations';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { appShortcuts, MEDIA } from '@kenn-io/kit-ui';
+import { appShortcuts, dismissFlash, MEDIA } from '@kenn-io/kit-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, getContext, mount, tick, unmount, type ComponentProps } from 'svelte';
 
@@ -22,6 +22,7 @@ import { mediaReadinessKey } from '../../search/media-ready.svelte';
 import { visualReadinessKey } from '../../search/visual-ready.svelte';
 import { SIDEBAR_COLLAPSED_KEY } from './navigation';
 import { pair, view } from './fixtures.test-support';
+import { savedPair } from '../people/duplicates.test-support';
 import canonical from '../../../../tests/e2e/fixtures/operations-public.json';
 import { jobRun, jobLane, sourceStatus } from '../../jobs/fixtures.test-support';
 
@@ -4077,22 +4078,22 @@ it.each(['', 'invoice'])('clears Files filters and a pending filename edit from 
   } finally { view.unmount(); state.destroy(); vi.useRealTimers(); }
 });
 
-it('opens the survivor and refreshes the duplicate pair after merging saved people', async () => {
+it('opens the survivor after merging saved people', async () => {
   let merged = false;
   let refreshes = 0;
   const profile = (id: number) => person(id, id === 7 ? 4 : 2, [id === 7 ? 1 : 2]);
-  const conflict = { error: 'person_merge_required', message: 'Choose a survivor', profiles: [7, 9].map(id => ({ person: profile(id), etag: id === 7 ? '"person-7-r4"' : '"person-9-r2"' })) };
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
     const url = new URL(request.url), path = url.pathname;
     if (path.endsWith('/identity/cache-refresh')) { refreshes++; return Response.json({ identity_revision: 8, cache_state: 'ready' }); }
     if (path.endsWith('/people/directory')) return Response.json({ people: merged ? [directoryPerson(7)] : [directoryPerson(7), directoryPerson(9)] });
-    if (path.endsWith('/identity/match-candidates')) return Response.json({ candidates: [{ ...pair, review_token: merged ? 'refreshed-17' : 'review-17', actionable: merged, ...(merged ? {} : { blocker: 'person_merge_required' }) }], limit: Number(url.searchParams.get('limit')), offset: 0 });
-    if (path.endsWith('/17/review/accept')) return Response.json(conflict, { status: 409 });
-    if (path.endsWith('/people/7/merge')) { merged = true; return Response.json(mergeResult({ ...profile(7), revision: 5, participant_ids: [1, 2] }, 'stale'), { headers: { ETag: '"person-7-r5"' } }); }
-    if (/\/people\/(7|9)\/profile$/.test(path)) { const id = Number(path.split('/').at(-2)); if (merged && id === 9) return Response.json({ message: 'Person no longer exists' }, { status: 404 }); return Response.json({ person: profile(id), names: [], contact_points: [], addresses: [], dates: [], categories: [], media: [] }); }
+    if (path.endsWith('/identity/match-candidates')) return Response.json({ candidates: merged ? [] : [{ ...pair, left_kind: 'person', left_id: 7, right_kind: 'person', right_id: 9, actionable: false, blocker: 'person_merge_required' }], limit: 11, offset: 0 });
+    if (path.endsWith('/review/accept')) return Response.json({ error: 'person_merge_required' }, { status: 409 });
+    if (path.endsWith('/people/7/merge')) { merged = true; return Response.json({ ...mergeResult({ ...profile(7), revision: 5, participant_ids: [1, 2] }, 'stale'), carddav_publish_opt_out: true }, { headers: { ETag: '"person-7-r5"' } }); }
+    if (/\/people\/(7|9)\/profile$/.test(path)) { const id = Number(path.split('/').at(-2)); if (merged && id === 9) return Response.json({ message: 'Person no longer exists' }, { status: 404 }); return Response.json({ person: profile(id), names: [], contact_points: [], addresses: [], dates: [], categories: [], media: [] }, { headers: { ETag: id === 7 ? '"person-7-r4"' : '"person-9-r2"' } }); }
     if (/\/people\/(7|9)$/.test(path)) { const id = Number(path.split('/').at(-1)); if (merged && id === 9) return Response.json({ message: 'Person no longer exists' }, { status: 404 }); return Response.json(profile(id), { headers: { ETag: id === 7 ? '"person-7-r4"' : '"person-9-r2"' } }); }
-    if (/\/participants\/(1|2)$/.test(path)) { const id = Number(path.split('/').at(-1)); return Response.json({ id, display_label: id === 1 ? (refreshes ? 'Refreshed One' : 'Synthetic One') : 'Synthetic Two', identifiers: [], activity_count: 3 }); }
+    if (/\/people\/(7|9)\/identities$/.test(path)) return Response.json({ identities: [] });
+    if (/\/participants\/(1|2)$/.test(path)) { const id = Number(path.split('/').at(-1)); return Response.json({ id, display_label: id === 1 ? 'Synthetic One' : 'Synthetic Two', identifiers: [], activity_count: 3 }); }
     if (path.endsWith('/operations/status')) return Response.json({ lanes: [] });
     if (path.endsWith('/sources/status')) return Response.json({ sources: [] });
     if (path.endsWith('/saved-views')) return Response.json({ saved_views: [] });
@@ -4109,20 +4110,106 @@ it('opens the survivor and refreshes the duplicate pair after merging saved peop
     await waitFor(() => expect(state.current.directoryPersonID).toBe(9));
     await fireEvent.click(within(screen.getByRole('complementary', { name: 'People' })).getByRole('button', { name: 'Filter' }));
     await fireEvent.click(screen.getByText('Possible duplicates', { exact: true }));
-    await screen.findAllByRole('button', { name: 'Merge' });
-    await fireEvent.click(within(document.getElementById('duplicate-17')!).getByRole('button', { name: 'Merge' }));
+    await fireEvent.click(await enabledButton('Merge into Synthetic One'));
+    await screen.findByRole('button', { name: 'Undo' });
     await fireEvent(window, new Event('pagehide'));
-    const modal = await screen.findByRole('dialog', { name: 'Resolve person merge' });
-    await fireEvent.click(within(modal).getByRole('radio', { name: 'Synthetic One (Person 7)' }));
-    await fireEvent.click(within(modal).getByRole('checkbox', { name: /I understand/ }));
-    await fireEvent.click(within(modal).getByRole('button', { name: 'Merge into selected survivor' }));
     await waitFor(() => expect(state.current.directoryPersonID).toBe(7));
-    await waitFor(() => expect(document.getElementById('duplicate-17')?.textContent).toContain('Choose Merge to record this pair.'));
-    await waitFor(() => expect(document.getElementById('duplicate-17')?.textContent).toContain('Synthetic One'));
+    await waitFor(() => expect(document.querySelector('.kit-flash-banner')?.textContent).toContain('CardDAV sync will skip Synthetic One'));
     await screen.findByText('Changes saved, but related views may be out of date.');
     await fireEvent.click(within(screen.getByText('Changes saved, but related views may be out of date.').closest('.inline-notice') as HTMLElement).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(document.getElementById('duplicate-17')?.textContent).toContain('Refreshed One'));
-  } finally { view.unmount(); state.destroy(); }
+    await waitFor(() => expect(refreshes).toBe(1));
+  } finally { view.unmount(); state.destroy(); dismissFlash(); }
+});
+
+async function enabledButton(name: string): Promise<HTMLButtonElement> {
+  const button = () => screen.getByRole<HTMLButtonElement>('button', { name });
+  await waitFor(() => expect(button().disabled).toBe(false));
+  return button();
+}
+
+it('decides duplicate pairs from the keyboard, once per press', async () => {
+  const pairs = [savedPair(17, 7, 9, 'likely'), savedPair(18, 11, 12, 'likely')];
+  const posts: string[] = [];
+  const client = createAPIClient(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = new URL(request.url).pathname;
+    if (request.method === 'POST' && /\/(merge|accept|reject)$/.test(path)) {
+      posts.push(path);
+      if (path.endsWith('/accept')) return Response.json({ error: 'person_merge_required' }, { status: 409 });
+      if (path.endsWith('/merge')) return Response.json(mergeResult(person(7, 3, [700, 900])), { headers: { ETag: '"person-7-r3"' } });
+    }
+    const id = Number(path.match(/\/people\/(\d+)/)?.[1]);
+    if (path.endsWith('/identity/match-candidates')) return Response.json({ candidates: posts.length ? [] : pairs, limit: 11, offset: 0 });
+    if (path.endsWith('/identities')) return Response.json({ identities: [] });
+    if (id) return Response.json(emptyProfile(person(id, 2, [id * 100])), { headers: { ETag: `"person-${id}-r2"` } });
+    return meetingFixtureResponse(path) ?? Response.json(exploreResponse());
+  });
+  const state = new ExploreState(null);
+  state.commitNavigation({ workspace: 'relationships', peopleDuplicates: true });
+  const rendered = render(AppShell, { client, state });
+  const press = (key: string, init: KeyboardEventInit = {}, target: Element = document.activeElement ?? document.body) => fireEvent.keyDown(target, { key, ...init });
+  const open = () => document.querySelector('.compare')?.id;
+  const ready = () => waitFor(() => expect(document.querySelector<HTMLButtonElement>('.compare .merge button')?.disabled).toBe(false));
+  const undo = () => screen.queryByRole('button', { name: 'Undo' });
+  try {
+    await ready();
+    await press('j');
+    await waitFor(() => expect(open()).toBe('duplicate-18'));
+    await press('K', { shiftKey: true });
+    expect.soft(open()).toBe('duplicate-17');
+    await press('J', { shiftKey: true });
+    expect.soft(open()).toBe('duplicate-18');
+    await press('k');
+    await ready();
+
+    await fireEvent.click(screen.getByText('Evidence and notes'));
+    const notes = screen.getByRole('textbox', { name: /Decision notes/ });
+    notes.focus();
+    await press('l', {}, notes);
+    await press('h', {}, notes);
+    expect(undo()).toBeNull();
+    notes.blur();
+
+    await tick();
+    await press('?', { shiftKey: true }, document.body);
+    await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    await press('l', {}, document.body);
+    expect(undo()).toBeNull();
+    await press('Escape', {}, screen.getByRole('dialog', { name: 'Keyboard shortcuts' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).toBeNull());
+
+    const radio = screen.getByRole<HTMLInputElement>('radio', { name: 'Synthetic One' });
+    radio.focus();
+    await press('ArrowDown');
+    await press('ArrowRight');
+    await press('ArrowLeft');
+    expect(open()).toBe('duplicate-17');
+    await press('l');
+    await screen.findByRole('button', { name: 'Undo' });
+    expect(open()).toBe('duplicate-18');
+    await press('Z', { shiftKey: true });
+    await waitFor(() => expect(undo()).toBeNull());
+    expect(open()).toBe('duplicate-17');
+
+    for (const key of ['ArrowRight', 'ArrowLeft', 'L', 'H']) {
+      await ready();
+      await press(key, { shiftKey: key.length === 1 }, document.body);
+      const merging = key === 'ArrowRight' || key === 'L';
+      expect.soft(screen.queryByText(merging ? 'Merging into Synthetic One' : 'Keep separate queued'), key).toBeTruthy();
+      await press('z');
+    }
+    await ready();
+    await press('l');
+    for (let held = 0; held < 3; held++) await press('l', { repeat: true });
+    await ready();
+    await press('l', { repeat: true });
+    expect(posts).toEqual([]);
+    await fireEvent(window, new Event('pagehide'));
+    await waitFor(() => expect(posts).toEqual(['/api/v1/identity/match-candidates/17/review/accept', '/api/v1/people/7/merge']));
+    state.commitNavigation({ workspace: 'relationships', peopleDuplicates: false });
+    await tick();
+    for (const key of ['ArrowLeft', 'ArrowRight']) expect(await press(key, {}, document.body)).toBe(true);
+  } finally { rendered.unmount(); state.destroy(); dismissFlash(); }
 });
 
 function duplicateReviewArchive(savedViews: ReturnType<typeof view>[] = [], decisionResponse?: Promise<Response>) {
@@ -4294,7 +4381,8 @@ it('keeps duplicate and saved-view Undo actions independent', async () => {
     const restored = await screen.findByRole('button', { name: 'Keep separate' });
     expect(server.decisions).toHaveLength(0);
     expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
-    expect(restored.closest('li')).toBe(document.activeElement);
+    expect(restored.closest('.compare')).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-pair-heading]')));
     await fireEvent(window, new Event('pagehide'));
     await waitFor(() => expect(server.deleted).toBe(true));
     expect(server.decisions).toHaveLength(0);
@@ -4321,7 +4409,7 @@ it.each([
   state.commitNavigation({ workspace: 'relationships', peopleDuplicates: true });
   const rendered = render(AppShell, { client, state });
   try {
-    await fireEvent.click(await screen.findByRole('button', { name: action }));
+    await fireEvent.click(await enabledButton(action));
     const undo = await screen.findByRole('button', { name: 'Undo' });
     undo.focus();
     const messages = within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('button', { name: 'Messages' });
@@ -4342,14 +4430,9 @@ it.each([
       await screen.findByRole('heading', { name: 'Possible duplicates' });
       await screen.findByRole('button', { name: 'Keep separate' });
     } else if (outcome === 'person_merge_required') {
-      vi.useFakeTimers();
-      finish(Response.json({ error: 'person_merge_required', message: 'Choose a survivor', profiles: [7, 9].map(id => ({ person: person(id), etag: id === 7 ? '"person-7-r4"' : '"person-9-r2"' })) }, { status: 409 }));
-      await vi.advanceTimersByTimeAsync(0);
-      vi.useRealTimers();
-      await tick();
-      expect(screen.queryByRole('dialog', { name: 'Resolve person merge' })).toBeNull();
-      await fireEvent.click(within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('button', { name: /^People(?: |$)/ }));
-      await screen.findByRole('dialog', { name: 'Resolve person merge' });
+      finish(Response.json({ error: 'person_merge_required' }, { status: 409 }));
+      await waitFor(() => expect(document.querySelector('.kit-flash-banner')?.textContent).toContain('That pair changed, so your decision was not saved.'));
+      dismissFlash();
     } else {
       finish(Response.json({ candidate: { ...pair, state: 'rejected' }, identity_revision: 1, cache_state: 'ready' }));
       await waitFor(() => expect(document.activeElement).toBe(outcome === 'pagehide' ? screen.getByRole('radio', { name: 'To review' }) : messages));
@@ -4531,7 +4614,7 @@ it('offers cache recovery after accepting a duplicate', async () => {
   state.commitNavigation({ workspace: 'relationships', peopleDuplicates: true });
   const rendered = render(AppShell, { client, state });
   try {
-    await fireEvent.click(await screen.findByRole('button', { name: 'Merge' }));
+    await fireEvent.click(await enabledButton('Merge'));
     await fireEvent(window, new Event('pagehide'));
     await screen.findByText('Changes saved, but related views may be out of date.');
   } finally { rendered.unmount(); state.destroy(); }

@@ -393,9 +393,61 @@ participant link in the same guarded operation. A link into one saved profile
 extends its participant bindings, while a candidate spanning two different saved
 profiles requires a separate [person merge](#merge-duplicate-profiles-and-reverse-a-merge).
 
-In the Web UI, open **People → Filter → Possible duplicates**. A stale decision
-refreshes the pair. Review the changed evidence before choosing **Merge** or
-**Keep separate** again; your draft notes remain available.
+### Compare a pair in the Web UI
+
+1. Open **People → Filter → Possible duplicates**. The first pair opens; select
+   another to switch. Both people's details appear side by side, differences
+   first. Details that match fold into one **Same** line. When the People area is
+   narrower than 720 pixels, as on a phone, the open pair replaces the list, and
+   **Back to list** returns to the pairs. If details fail to load, choose
+   **Retry** before merging. You can still choose **Keep separate**.
+2. For two saved people, check **Person to keep**. msgvault suggests the
+   profile with the most points. Each contact point earns 3 points. A name
+   beyond initials, a postal address or a linked contact earns 2 points each.
+   Each date or category earns 1 point. The lower person ID wins a tie.
+3. Read **After the merge**, then choose **Merge into** that person or
+   **Keep separate**.
+4. If the pair compares two senders on different saved profiles, merging the
+   profiles leaves the sender pair in **To review**. Check the refreshed
+   evidence and choose **Merge** again to link the senders.
+
+The person you keep also gets the other's emails, phones, addresses, dates,
+categories and linked contacts. Some details work differently:
+
+- The kept person's name stays. The other person's saved names and photos carry
+  over.
+- Where only one value fits, such as Pronouns, the kept person's stays and the
+  other is listed in their **History**.
+- If both have the same current job or connection, the kept person's notes and
+  dates on it stay. The other's are not kept.
+- The other person's [pins](/docs/usage/people-automation/) are not kept, so
+  automatic updates may change those fields.
+- If either person is tracked or enrolled in briefs, the kept person will be too.
+- [Approvals to send](../cli-reference.md#person-delivery-policies) to the other
+  person end, and so does the kept person's all-routes approval. Draft-only
+  limits stay.
+
+**Undo** works for up to 8 seconds. Deciding another pair, changing pages or
+leaving the view starts saving the decision sooner. When merging saved people,
+keep the tab open until the merge finishes. If you close it during **Undo**,
+check Possible duplicates again to see whether the pair still needs review.
+After a merge, you may be able to
+[split the two people](/docs/web-ui/#saved-profiles-and-possible-duplicates)
+from the kept person's **History**, but not always. That's also where to find a
+merge of two saved people; **History** in Possible duplicates doesn't list it.
+
+| Key | Action |
+|---|---|
+| `J` / `K`, `↓` / `↑` | Open the next or previous pair on this page |
+| `L` / `→` | Merge the open pair. On **Check carefully**, press twice |
+| `H` / `←` | Keep the open pair separate |
+| `Z` | Undo, while **Undo** is showing |
+
+If a pair changed since you opened it, msgvault tells you the decision wasn't
+saved. If the pair is still listed, compare it again. Some pairs, such as one
+with an address-book card, may only offer **Keep separate**. Under **Evidence
+and notes** you can add a note. For two saved people, it's saved only with
+**Keep separate**.
 
 Review notes are private profile data. Avoid putting unnecessary personal
 details in them. For the matching CLI and token-guarded API, see the

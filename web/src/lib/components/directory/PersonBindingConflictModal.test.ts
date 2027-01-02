@@ -33,7 +33,6 @@ function renderModal(
     onOpenProfile: (personID: number) => void;
     onSuccess: (success: PersonMergeSuccess) => void | Promise<void>;
     onClose: () => void;
-    details: Record<number, string>;
   }> = {},
 ) {
   const onOpenProfile = overrides.onOpenProfile ?? vi.fn();
@@ -42,7 +41,6 @@ function renderModal(
   const rendered = render(PersonBindingConflictModal, {
     client: createAPIClient(fetchFn),
     conflict: conflict(),
-    details: overrides.details,
     onOpenProfile,
     onSuccess,
     onClose,
@@ -56,16 +54,6 @@ async function selectSurvivor(label = 'Synthetic One (Person 7)'): Promise<void>
 }
 
 describe('PersonBindingConflictModal', () => {
-  it.each([
-    { details: { 7: 'one@example.com', 9: 'North Co' } as Record<number, string>, left: ['one@example.com'], right: ['North Co'] },
-    { details: { 9: 'Synthetic Two' }, left: [], right: [] },
-  ])('shows what tells the people apart from $details', ({ details, left, right }) => {
-    renderModal(vi.fn(), { details });
-
-    const lines = screen.getAllByRole('article').map(side => Array.from(side.querySelectorAll(':scope > span'), line => line.textContent));
-    expect(lines).toEqual([[...left, 'Person 7, revision 4'], [...right, 'Person 9, revision 2']]);
-  });
-
   it('sends the exact survivor-first merge request and reports operation-result metadata once', async () => {
     const requests: Request[] = [];
     const merged = person(7, 5, [70], 'Synthetic One');
@@ -145,12 +133,12 @@ describe('PersonBindingConflictModal', () => {
     );
     renderModal(fetchFn);
 
-    await selectSurvivor();
+    await selectSurvivor('Synthetic Two (Person 9)');
     await fireEvent.click(screen.getByRole('button', { name: 'Merge into selected survivor' }));
 
     const alert = (await screen.findByRole('alert')).textContent;
     expect(alert).toMatch(
-      /Unpublish.*More actions → Publish to address book….*then merge.*Publish Synthetic One afterward/,
+      /Unpublish.*More actions → Publish to address book….*then merge.*Publish Synthetic Two afterward/,
     );
     expect(alert).not.toContain('msgvault person publish');
   });
@@ -297,6 +285,7 @@ describe('PersonBindingConflictModal', () => {
   });
 
   it.each([
+    { status: 404, error: 'not_found' },
     { status: 409, error: 'person_merge_idempotency_conflict' },
     { status: 409, error: 'person_merge_invalid' },
     { status: 412, error: 'precondition_failed' },
@@ -315,6 +304,7 @@ describe('PersonBindingConflictModal', () => {
     await selectSurvivor();
     await fireEvent.click(screen.getByRole('button', { name: 'Merge into selected survivor' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Application failure');
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
     expect(requests.filter((request) => request.method === 'GET')).toHaveLength(0);
     expect(screen.getByRole('checkbox', { name: /I understand this consolidates both profiles/i })).toHaveProperty(
       'checked',

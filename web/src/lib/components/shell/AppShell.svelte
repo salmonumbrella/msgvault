@@ -102,7 +102,7 @@
   import type { JobTarget } from '../../jobs/jobs';
   import type { SavedView } from '../../api/generated/models';
   import RunHistoryDialog from './RunHistoryDialog.svelte';
-  import PersonBindingConflictModal from '../directory/PersonBindingConflictModal.svelte';
+  import { personName, publishHint } from '../../directory/person-merge';
   import InlineNotice from '../common/InlineNotice.svelte';
 
   const media = mediaReadiness();
@@ -148,7 +148,6 @@
         const decision = await directoryReviewController.settleDecision();
         if (destroyed) return;
         if (viewError) showFlash(viewError, { tone: 'danger', durationMs: 8000 });
-        if (decision && !decision.ok && decision.kind === 'merge_required') flashDecisionError('Resolve the possible duplicate before logging out.');
         if (viewError || (decision && !decision.ok)) return;
       } while (shellData.hasPendingDeletes || directoryReviewController.pending);
       if (!exploreState.holdNavigation({ workspace: 'everything' }, () => void leave())) onLogout();
@@ -424,8 +423,16 @@
     untrack(() => client),
     (patch) => commitNavigation(patch),
     async result => {
-      if (!result.ok && result.kind !== 'merge_required') flashDecisionError(result.message);
-      if (result.ok) { relationshipsController.recordIdentityCacheState(result.identityRevision, result.cacheState); await reconcileIdentity(); }
+      if (!result.ok) return flashDecisionError(result.message);
+      relationshipsController.recordIdentityCacheState(result.identityRevision, result.cacheState);
+      if (result.merge) {
+        if (exploreState.current.directoryPersonID === result.merge.result.merge.absorbed_person_id) {
+          replaceCommittedNavigation({ directoryPersonID: result.merge.survivor.id });
+        }
+        const hint = publishHint(result.merge);
+        if (hint) showFlash(hint, { tone: 'info', durationMs: 2_147_483_647 });
+      }
+      await reconcileIdentity();
     },
   );
   async function reconcileIdentity(): Promise<void> {
@@ -477,7 +484,7 @@
   });
   $effect(() => {
     const queued = directoryReviewController.pending;
-    if (queued) return untrack(() => stageUndo(queued.decision === 'accept' ? 'Merge queued' : 'Keep separate queued', () => undoDuplicateDecision(queued.candidate.id), () => void directoryReviewController.settleDecision()));
+    if (queued) return untrack(() => stageUndo(queued.merge ? `Merging into ${personName(queued.merge.survivor.person)}` : queued.decision === 'accept' ? 'Merge queued' : 'Keep separate queued', async () => directoryReviewController.undoDecision(), () => void directoryReviewController.settleDecision()));
   });
 
   /** The flash only offers Undo; the timer and pagehide make the staged change final. */
@@ -499,12 +506,6 @@
     await shellData.undoDelete();
     await tick();
     shellRoot?.querySelector<HTMLElement>(`[data-saved-view-id="${view.id}"] .saved-view__open`)?.focus();
-  }
-
-  async function undoDuplicateDecision(candidateID: number): Promise<void> {
-    directoryReviewController.undoDecision();
-    await tick();
-    document.getElementById(`duplicate-${candidateID}`)?.focus();
   }
 
   const sidebarCollapsed = new Setting(SIDEBAR_COLLAPSED_KEY, false, {
@@ -816,7 +817,9 @@
     }
   }
   function syncEditableShortcutScope(target: EventTarget | null): void {
-    const focused = editableTarget(target) && !keyboardHelpOpen;
+    // The keeper radios must not suspend the review keys; the registry leaves them their arrows.
+    const radio = reviewingDuplicates() && target instanceof HTMLInputElement && target.type === 'radio';
+    const focused = editableTarget(target) && !radio && !keyboardHelpOpen;
     if (focused && appShortcuts.activeScope() === 'everything-editable') return;
     if (!focused && !editableScopeCleanup) return;
     editableScopeCleanup?.();
@@ -1065,11 +1068,20 @@
       grid.dispatchEvent(new KeyboardEvent('keydown', { key: resolvedKey, bubbles: true, cancelable: true, ...init }));
     });
   }
+  function reviewingDuplicates(): boolean {
+    return exploreState.current.workspace === 'relationships' && Boolean(exploreState.current.peopleDuplicates);
+  }
+  function decideDuplicate(decide: 'pressMerge' | 'pressSeparate'): void {
+    if (reviewingDuplicates()) directoryReviewController[decide]();
+  }
   const commandHandlers: CommandHandlers = {
-    'move-next': (event) => relay(event, 'j'),
-    'move-previous': (event) => relay(event, 'k'),
-    'reader-previous': () => navigateReader(-1),
-    'reader-next': () => navigateReader(1),
+    'move-next': (event) => reviewingDuplicates() ? void directoryReviewController.move(1) : relay(event, 'j'),
+    'move-previous': (event) => reviewingDuplicates() ? void directoryReviewController.move(-1) : relay(event, 'k'),
+    'reader-previous': () => reviewingDuplicates() ? decideDuplicate('pressSeparate') : navigateReader(-1),
+    'reader-next': () => reviewingDuplicates() ? decideDuplicate('pressMerge') : navigateReader(1),
+    'undo-decision': () => directoryReviewController.undoDecision(),
+    'duplicate-merge': () => decideDuplicate('pressMerge'),
+    'duplicate-separate': () => decideDuplicate('pressSeparate'),
     'page-up': (event) => relay(event, 'PageUp'),
     'page-down': (event) => relay(event, 'PageDown'),
     'first-row': (event) => relay(event, 'Home'),
@@ -1324,7 +1336,12 @@
     resyncEditableScope();
     const unregister = commandRegistry.flatMap((command) =>
       command.scopes.flatMap((scope) =>
-        command.combos.map((combo) => appShortcuts.register(combo, command.run, { scope, description: command.label }))),
+        command.combos.map((combo) => appShortcuts.register(combo, command.run, {
+          scope, description: command.label,
+          enabled: command.id === 'duplicate-merge' || command.id === 'duplicate-separate'
+            ? () => reviewingDuplicates() && directoryReviewController.canSeparate
+            : undefined,
+        }))),
     );
     return () => {
       disposed = true;
@@ -1782,13 +1799,6 @@
     onConfigure={openVisualAttachmentSettings} />
 {/if}
 <div bind:this={flashRoot}><FlashBanner /></div>
-{#if exploreState.current.workspace === 'relationships' && directoryReviewController.mergeRequired}
-  {@const merge = directoryReviewController.mergeRequired}
-  {#key merge.candidateID}<PersonBindingConflictModal {client} conflict={merge.conflict} details={merge.details}
-    onOpenProfile={(id) => { directoryReviewController.mergeRequired = null; openDirectoryPerson(id); }}
-    onSuccess={async success => { relationshipsController.recordIdentityCacheState(success.result.identity_revision, success.result.cache_state); if (exploreState.current.directoryPersonID === success.result.merge.absorbed_person_id) replaceCommittedNavigation({ directoryPersonID: success.survivor.id }); await reconcileIdentity(); await directoryReviewController.completePersonMerge(merge.candidateID, success); }}
-    onClose={() => directoryReviewController.mergeRequired = null} />{/key}
-{/if}
 
 
 <CommandPalette bind:open={paletteOpen} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />

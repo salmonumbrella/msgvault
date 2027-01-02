@@ -68,7 +68,7 @@ describe('IdentityCandidateCard', () => {
     expect(card.textContent).toContain('synthetic@example.com');
     expect(card.textContent).toContain('synthetic-chat');
     expect(card.textContent).toContain('workspace / example-space');
-    expect(card.textContent).toContain('0.82');
+    expect(card.textContent).not.toContain('0.82');
     expect(card.textContent).toContain('synthetic_import');
     expect(card.textContent).toContain('fixture-17');
     expect(card.textContent).toContain('2026-08-01T10:00:00Z');

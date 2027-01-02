@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -582,17 +582,23 @@ a consented provider and uses its budget; see
 You can manage organizations, connection types, and field definitions under
 **Settings → People**, where catalog edits save immediately.
 
-To review potential merges, choose **Filter → Possible duplicates** and compare
-names, addresses, activity, and evidence. Each pair reads **Very likely**,
-**Likely** or **Check carefully**, with the reason and any cautions. Saved people
-show an email or phone, or else their employer; both may show the same one. See
+To review potential merges, choose **Filter → Possible duplicates**. Pairs are
+grouped into **Very likely**, **Likely** and **Check carefully**, with the reason
+and any cautions. With more than one page, each page has its own groups, so a
+later page can hold a stronger pair. See
 [what makes a pair and what each level means](/docs/usage/people/#review-identity-matches).
+Select a pair to compare both people side by side.
 The People badge counts waiting pairs
 and displays **500+** once it reaches 500. Both **Merge** and **Keep separate**
-offer **Undo** before recording your decision, and **History** lists earlier
-decisions. Merging two saved profiles requires choosing a survivor and then
-confirming the refreshed pair. **Evidence and notes** keeps the reviewed
-details and decision note beside the pair.
+offer **Undo** for up to 8 seconds before saving your decision. For two saved
+profiles, choose the **Person to keep** and read **After the merge** first.
+If a sender pair remains in **To review** after the profiles merge, review it
+and choose **Merge** again to link the senders.
+Closing the tab while **Undo** is visible can interrupt the merge.
+Completed merges appear in the kept person's **History**. **History** in this view lists
+other decisions. See
+[how to compare a pair](/docs/usage/people/#compare-a-pair-in-the-web-ui) for
+what a merge keeps.
 
 Open **Facts** in a person's **Details** to inspect claims, evidence, and
 decisions. **Claims** opens first, and choosing a field shows its saved value
@@ -880,8 +886,10 @@ Tab keeps its normal browser meaning. Outside inputs and content viewers:
 
 | Key | Action |
 |---|---|
-| `j` / `k`, `↓` / `↑` | Move to the next or previous row; in Messages, `↑` from the first row moves to the column headers, where `←` / `→` pick a column, `Enter` sorts by **Time**, and `↓` returns to the rows |
+| `j` / `k`, `↓` / `↑` | Move to the next or previous row; in Messages, `↑` from the first row moves to the column headers, where `←` / `→` pick a column, `Enter` sorts by **Time**, and `↓` returns to the rows; in Possible duplicates, open the next or previous pair on this page |
 | `H` / `L` | Open the previous or next item in the reader |
+| `H` / `←`, `L` / `→` | In Possible duplicates, keep the open pair separate or merge it. On **Check carefully**, press the merge key twice |
+| `z` | In Possible duplicates, undo the last decision before it is saved |
 | `Home` / `End` | Move to the first or last row |
 | `PgUp` / `PgDn` | Move up or down one page |
 | `Enter` | Open or drill into the focused row |

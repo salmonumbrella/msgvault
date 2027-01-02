@@ -13,6 +13,7 @@ import { meetingAction, meetingActions, meetingFixtureResponse } from '../../mee
 import PeopleWorkspace from './PeopleWorkspace.svelte';
 import { employment, organizationProfile } from '../../directory/entity-fixtures.test-support';
 import { emptyCalendar } from './fixtures.test-support';
+import { duplicateArchive, savedPair } from './duplicates.test-support';
 
 const personPageCallbacks = vi.hoisted(() => ({
   split: undefined as ((context: { sourcePersonID: number; newPersonID: number }) => void | Promise<void>) | undefined,
@@ -188,6 +189,31 @@ it.each([{ width: 1200, covers: false }, { width: 600, covers: true }])('Escape 
     await fireEvent.keyDown(screen.getByRole('grid', { name: 'People results' }), { key: 'Escape' });
     await waitFor(() => expect([selected(), personOpen()]).toEqual([false, false]));
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
+it.each([{ width: 719, narrow: true }, { width: 720, narrow: false }])('gives the duplicates list way to the open pair below 720px: $width px', async ({ width, narrow }) => {
+  const observers = new Map<Element, ResizeObserverCallback>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(element: Element) { observers.set(element, this.callback); }
+    unobserve() {}
+    disconnect() {}
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const client = clientFor({});
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
+  const reviews = duplicateArchive({ rows: [savedPair(1, 11, 12)] }).controller;
+  reviews.applyURLState({ identityState: 'candidate' });
+  state.commitNavigation({ workspace: 'relationships', peopleDuplicates: true });
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews, onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    const root = screen.getByRole('main', { name: 'People' });
+    await act(() => observers.get(root)?.([{ target: root, contentRect: { width } } as unknown as ResizeObserverEntry], {} as ResizeObserver));
+    const separate = await screen.findByRole('button', { name: 'Keep separate' });
+    expect(screen.queryByRole('button', { name: 'Back to list' }) !== null).toBe(narrow);
+    expect(document.querySelector('[data-row]') === null).toBe(narrow);
+    expect(separate.textContent?.includes('H')).toBe(!narrow);
+  } finally { view.unmount(); reviews.destroy(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
 it('Escape in Possible duplicates preserves the selected person on returning to People', async () => {

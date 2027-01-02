@@ -1,11 +1,12 @@
+import { duplicateArchive, savedPair } from '../components/people/duplicates.test-support';
 import { candidate, requestOf } from './entity-fixtures.test-support';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../api/client';
-import { DirectoryReviewController, IDENTITY_REVIEW_PAGE_LIMIT } from './review-controller.svelte';
+import { DirectoryReviewController, IDENTITY_REVIEW_PAGE_LIMIT, type IdentityMatchCandidate } from './review-controller.svelte';
 import { mergeResult, person } from './entity-fixtures.test-support';
 
-function page(candidates: ReturnType<typeof candidate>[], offset = 0): Response {
+function page(candidates: IdentityMatchCandidate[], offset = 0): Response {
   return Response.json({ candidates, limit: IDENTITY_REVIEW_PAGE_LIMIT, offset });
 }
 
@@ -21,7 +22,177 @@ async function settle(controller: DirectoryReviewController, id: number, decisio
   return controller.settleDecision();
 }
 
+const saved = { ...candidate(17), left_kind: 'person', left_id: 7, right_kind: 'person', right_id: 9, blocker: 'person_merge_required', actionable: false };
+const mergeRequired = () => Response.json({ error: 'person_merge_required' }, { status: 409 });
+
+function profileResponse(path: string, revision?: number) {
+  if (path.endsWith('/identities')) return Response.json({ identities: [] });
+  if (!path.endsWith('/profile')) return;
+  const id = Number(path.split('/').at(-2)), data = person(id, revision, []);
+  return Response.json({ person: data }, { headers: { ETag: `"person-${id}-r${data.revision}"` } });
+}
+
+it.each([
+  { status: 404, error: 'not_found', kind: 'stale' },
+  { status: 503, error: 'identity_match_state_unavailable', kind: 'error' },
+])('reloads the remaining pairs after a $status review response', async ({ status, error, kind }) => {
+  const controller = new DirectoryReviewController(createAPIClient(async input => {
+    const request = requestOf(input);
+    if (request.method === 'POST') return Response.json({ error, message: 'Decision unavailable' }, { status });
+    return profileResponse(new URL(request.url).pathname) ?? page([saved]);
+  }));
+  controller.rows = [candidate(16), saved];
+  try {
+    const result = await settle(controller, 16, 'reject');
+    expect(result).toMatchObject({ status, kind });
+    expect(controller.rows).toEqual([saved]);
+    expect(controller.decisionError).toBe(status === 404 ? 'That pair changed, so your decision was not saved.' : 'Decision unavailable');
+  } finally { controller.destroy(); }
+});
+
 describe('DirectoryReviewController', () => {
+  it.each(['next', 'previous'])('opens the %s surviving neighbor when a merge removes the open pair', async direction => {
+    const first = savedPair(10, 41, 42, 'very_likely');
+    const ab = savedPair(11, 1, 2), ac = savedPair(12, 1, 3), bc = savedPair(13, 2, 3);
+    const next = savedPair(14, 51, 52);
+    const rows = direction === 'next' ? [first, ab, bc, next, ac] : [first, ac, ab, bc];
+    const { controller, archive } = duplicateArchive({ rows });
+    try {
+      controller.setWide(true);
+      await controller.loadIdentityPage();
+      await controller.openPair(ab);
+      await controller.queueDecision(ab, 'accept');
+      expect(controller.selected?.id).toBe(bc.id);
+      // Keeping A collapses B–C into the existing A–C pair.
+      archive.rows = rows.filter(row => row.id !== bc.id);
+      await controller.settleDecision();
+      expect(controller.selected?.id).toBe(direction === 'next' ? next.id : ac.id);
+    } finally { controller.destroy(); }
+  });
+
+  it.each(['next', 'history'])('keeps the refreshed pair open when %s navigation encounters a stale decision', async action => {
+    const rows = Array.from({ length: 12 }, (_, i) => savedPair(i + 1, i * 2 + 1, i * 2 + 2));
+    const controller = new DirectoryReviewController(createAPIClient(async input => {
+      const request = requestOf(input), url = new URL(request.url);
+      if (request.method === 'POST') {
+        rows[0] = { ...rows[0]!, review_token: 'updated' };
+        return Response.json({ error: 'identity_match_review_stale' }, { status: 409 });
+      }
+      const offset = Number(url.searchParams.get('offset'));
+      return profileResponse(url.pathname) ?? page(rows.slice(offset), offset);
+    }));
+    try {
+      controller.setWide(true);
+      await controller.loadIdentityPage();
+      await controller.queueDecision(rows[0]!, 'reject');
+      expect(controller.selected?.id).toBe(2);
+      if (action === 'next') await controller.loadNextPage();
+      else await controller.setIdentityState('accepted');
+      expect(controller.selected?.review_token).toBe('updated');
+      expect(controller.identityState).toBe('candidate');
+      expect(controller.offset).toBe(0);
+      expect(controller.decisionError).toBe('That pair changed, so your decision was not saved.');
+    } finally { controller.destroy(); }
+  });
+
+  it.each(['rejection', 'split'])('refuses a saved merge after a %s in another tab', async change => {
+    const split = change === 'split';
+    const row = split ? { ...candidate(17), blocker: 'person_merge_required', actionable: false,
+      left_person: { person_id: 7, revision: 4 }, right_person: { person_id: 9, revision: 2 } } : saved;
+    const writes: Request[] = [];
+    let changed = false;
+    const controller = new DirectoryReviewController(createAPIClient(async input => {
+      const request = requestOf(input), path = new URL(request.url).pathname;
+      if (request.method === 'POST') {
+        writes.push(request);
+        if (path.endsWith('/merge')) return Response.json(mergeResult(person(7, 6)));
+        return Response.json({ error: 'identity_match_review_stale' }, { status: 409 });
+      }
+      if (path.includes('/participants/')) return Response.json({ identifiers: [] });
+      return profileResponse(path, split && changed && path.includes('/7/') ? 5 : undefined)
+        ?? page(!changed ? [row] : split ? [{ ...row, left_person: { person_id: 12, revision: 1 }, review_token: 'new' }] : []);
+    }));
+    try {
+      await controller.loadIdentityPage();
+      changed = split;
+      await controller.openPair(controller.rows[0]);
+      if (split) expect(controller.merge?.survivor.etag).toBe('"person-7-r5"');
+      changed = true;
+      const result = await settle(controller, 17, 'accept');
+      expect(writes.map(r => new URL(r.url).pathname)).toEqual(['/api/v1/identity/match-candidates/17/review/accept']);
+      expect(await writes[0]!.json()).toEqual({ review_token: row.review_token });
+      expect(result).toMatchObject({ kind: 'stale' });
+      expect(controller.rows.map(pair => pair.left_person?.person_id)).toEqual(split ? [12] : []);
+    } finally { controller.destroy(); }
+  });
+
+  it('refreshes the open review even when the token is unchanged', async () => {
+    const row = savedPair(17, 7, 9, 'likely');
+    const updated = savedPair(17, 7, 9, 'check_carefully');
+    const { controller } = duplicateArchive({ rows: [updated] });
+    try {
+      await controller.openPair(row);
+      await controller.loadIdentityPage();
+      controller.pressMerge();
+      expect(controller.armed).toBe(true);
+    } finally { controller.destroy(); }
+  });
+
+  it.each([true, false])('prioritizes open senders, opened before queue starts=%s', async early => {
+    const rows = [1, 3, 5].map(id => ({ ...candidate(id), left_id: id, right_id: id + 1 }));
+    const { controller, requests } = duplicateArchive({ rows });
+    controller.rows = rows;
+    try {
+      if (early) await controller.openPair(rows[2]);
+      controller.requestSummaries();
+      if (!early) await controller.openPair(rows[2]);
+      const expected = early ? [5, 6] : [1, 5, 6];
+      await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(expected.length));
+      expect(requests.slice(0, expected.length).map(r => new URL(r.url).pathname))
+        .toEqual(expected.map(id => `/api/v1/participants/${id}`));
+    } finally { controller.destroy(); }
+  });
+
+  it('restores the chosen keeper on undo', async () => {
+    const row = savedPair(17, 7, 9);
+    const { controller, requests } = duplicateArchive({ rows: [row] });
+    controller.rows = [row];
+    try {
+      await controller.openPair(row);
+      controller.chooseKeeper(9);
+      await controller.queueDecision(row, 'accept');
+      controller.undoDecision();
+      await controller.settleDecision();
+      expect(requests.some(request => request.method === 'POST')).toBe(false);
+      expect(controller.hidden.size).toBe(0);
+      await vi.waitFor(() => expect(controller.merge?.survivor.person.id).toBe(9));
+    } finally { controller.destroy(); }
+  });
+
+  it('checks the displayed token before merging saved people once with the displayed revisions', async () => {
+    let newerRevision: number | undefined;
+    const requests: Request[] = [];
+    const controller = new DirectoryReviewController(createAPIClient(async input => {
+      const request = requestOf(input);
+      const profile = profileResponse(new URL(request.url).pathname, newerRevision);
+      if (profile) return profile;
+      requests.push(request);
+      if (request.url.endsWith('/accept')) return mergeRequired();
+      return request.method === 'POST' ? Response.json(mergeResult(person(7, 5))) : page([]);
+    }));
+    controller.rows = [saved];
+    try {
+      await controller.openPair(saved);
+      newerRevision = 6;
+      await controller.queueDecision(saved, 'accept');
+      await controller.settleDecision();
+      expect(requests.map(r => new URL(r.url).pathname)).toEqual(['/api/v1/identity/match-candidates/17/review/accept', '/api/v1/people/7/merge', '/api/v1/identity/match-candidates']);
+      expect(await requests[0]!.json()).toEqual({ review_token: saved.review_token });
+      expect(requests[1]!.headers.get('If-Match')).toBe('"person-7-r4", "person-9-r2"');
+      expect(requests[1]!.keepalive).toBe(true);
+      expect(controller.rows).toEqual([]);
+    } finally { controller.destroy(); }
+  });
   it('uses the generated list contract, aborts a superseded page, and discards its stale response', async () => {
     const first = deferredResponse();
     const requests: Request[] = [];
@@ -194,97 +365,124 @@ describe('DirectoryReviewController', () => {
     } finally { pending.resolve(failure()); controller.destroy(); }
   });
 
-  it('preserves a malformed merge-required conflict message without showing a merge offer', async () => {
-    const fetchFn = vi.fn<typeof fetch>(async (input) => {
-      if (requestOf(input).method === 'GET') return page([candidate(17)]);
-      return Response.json({
-      error: 'person_merge_required',
-      message: 'Malformed conflict',
-      profiles: [
-        { etag: 'W/"person-7-r4"', person: { id: 7, revision: 4 } },
-        { etag: '"person-7-r4"', person: { id: 7, revision: 4 } }
-      ]
-      }, { status: 409 });
-    });
-    const controller = new DirectoryReviewController(createAPIClient(fetchFn));
-	await controller.loadIdentityPage();
-
-    await expect(settle(controller, 17, 'accept')).resolves.toEqual({
-      ok: false, kind: 'error', status: 409,
-      message: 'Malformed conflict'
-    });
-    expect(controller.mergeRequired).toBeNull();
+  it.each([true, false])('Next reaches the first unseen pair after a merge removes two rows, reload=%s', async reload => {
+    const rows = [saved, { ...saved, id: 18, left_id: 11 }, ...Array.from({ length: 9 }, (_, i) => savedPair(19 + i, 30 + i, 50 + i))];
+    let merged = false;
+    const controller = new DirectoryReviewController(createAPIClient(async input => {
+      const url = new URL(requestOf(input).url), offset = Number(url.searchParams.get('offset'));
+      if (url.pathname.endsWith('/accept')) return mergeRequired();
+      if (url.pathname.endsWith('/merge')) { merged = true; return Response.json(mergeResult(person(7, 5))); }
+      if (merged && !offset && !reload) return Response.json({ message: 'Unavailable' }, { status: 503 });
+      const remaining = merged ? rows.slice(reload ? 2 : 1) : rows;
+      return profileResponse(url.pathname) ?? page(remaining.slice(offset), offset);
+    }));
+    try {
+      await controller.loadIdentityPage();
+      await controller.openPair(saved);
+      controller.setWide(true);
+      await controller.queueDecision(saved, 'accept');
+      await controller.loadNextPage();
+      expect(controller.selected?.id).toBe(27);
+    } finally { controller.destroy(); }
   });
 
-  it('keeps what each card side showed for the survivor choice', async () => {
-    const controller = new DirectoryReviewController(createAPIClient(async () => Response.json({
-      error: 'person_merge_required', message: 'Choose a survivor',
-      profiles: [{ person: person(7), etag: '"person-7-r4"' }, { person: person(9), etag: '"person-9-r2"' }],
-    }, { status: 409 })));
-    const row = {
-      ...candidate(17), left_kind: 'person', left_id: 7, right_kind: 'participant', right_id: 2, right_person: { person_id: 9, revision: 2 },
-      review: { tier: 'likely' as const, reason: 'Same name', cautions: [], left: { name: 'Ben Sample', detail: 'North Co' }, right: { name: 'Ben Sample', detail: '' } },
-    };
-    controller.rows = [row];
-    controller.summaries.set('person:7', { id: 7, name: 'Ben Sample', address: 'Saved person', lastAt: null });
-    controller.summaries.set('participant:2', { id: 2, name: 'Ben Sample', address: 'ben@example.com', lastAt: null });
+  it.each([404, 409])('reopens an outdated pair without retrying the merge (%i)', async status => {
+    let writes = 0;
+    const controller = new DirectoryReviewController(createAPIClient(async input => {
+      const request = requestOf(input), path = new URL(request.url).pathname;
+      if (path.endsWith('/accept')) return mergeRequired();
+      if (request.method === 'POST') {
+        writes++;
+        return Response.json({ error: status === 409 ? 'person_merge_revision_conflict' : 'not_found' }, { status });
+      }
+      return profileResponse(path, writes ? 6 : 4) ?? page([{ ...saved, review_token: 'updated' }]);
+    }));
+    controller.rows = [saved];
     try {
-      await controller.queueDecision(row, 'accept');
-      controller.rows = [];
+      await controller.openPair(saved);
+      controller.chooseKeeper(9);
+      await controller.queueDecision(saved, 'accept');
       await controller.settleDecision();
-      expect(controller.mergeRequired?.details).toEqual({ 7: 'North Co', 9: 'ben@example.com' });
+      await vi.waitFor(() => expect(controller.merge?.survivor.etag).toBe('"person-9-r6"'));
+      expect(controller.selected?.review_token).toBe('updated');
+      expect(controller.decisionError).toBe('One of these people changed, so nothing was merged.');
+      expect(writes).toBe(1);
     } finally { controller.destroy(); }
   });
 
-  it('finishes a saved pair when the merge removes it from review', async () => {
-    const controller = new DirectoryReviewController(createAPIClient(async () => page([])));
-    controller.rows = [candidate(17)];
-    try {
-      await controller.completePersonMerge(17, {
-        result: mergeResult(person(7), 'stale'), survivor: person(7), responseETag: '"person-7-r5"',
-      });
-      expect(controller.rows).toEqual([]);
-      expect(controller.status).toContain('Profiles merged into');
-      expect(controller.status).not.toContain('Review the refreshed pair');
-    } finally { controller.destroy(); }
-  });
-
-  it.each(['survivor choice', 'merge refresh'])('leaves the second pair untouched during %s', async phase => {
-    const reload = deferredResponse();
-    const requests: Request[] = [];
+  it.each([true, false])('does not queue B–C after A–B changes its token, refresh=%s', async refresh => {
+    const next = { ...saved, id: 18, left_id: 9, right_id: 11 };
     const controller = new DirectoryReviewController(createAPIClient(async input => {
       const request = requestOf(input);
-      requests.push(request);
-      if (request.method === 'POST') return Response.json({ error: 'person_merge_required', message: 'Choose a survivor', profiles: [7, 9].map(id => ({ person: person(id), etag: id === 7 ? '"person-7-r4"' : '"person-9-r2"' })) }, { status: 409 });
-      return reload.promise;
+      if (request.url.endsWith('/accept')) return mergeRequired();
+      if (request.method === 'POST') return Response.json(mergeResult(person(7, 5)));
+      return profileResponse(new URL(request.url).pathname) ?? (refresh
+        ? page([{ ...next, left_id: 7, review_token: 'changed' }])
+        : Response.json({ message: 'Unavailable' }, { status: 503 }));
     }));
-    controller.rows = [candidate(17), candidate(18)];
-    const success = { result: mergeResult(person(7), 'stale'), survivor: person(7), responseETag: '"person-7-r5"' };
+    controller.rows = [saved, next];
     try {
-      controller.setDecisionDraft(17, 'Review both profiles');
-      await controller.queueDecision(controller.rows[0]!, 'accept');
-      let completion: Promise<void> | undefined;
-      if (phase === 'merge refresh') {
-        await controller.settleDecision();
-        completion = controller.completePersonMerge(17, success);
-        expect(controller.submitting).toBe(true);
-      }
-      await controller.queueDecision(controller.rows[1]!, 'accept');
+      await controller.openPair(saved);
+      await controller.queueDecision(saved, 'accept');
+      await vi.waitFor(() => expect(controller.canMerge).toBe(true));
+      await controller.queueDecision(next, 'accept');
       expect(controller.pending).toBeUndefined();
-      expect(requests.filter(request => request.method === 'POST')).toHaveLength(1);
-      expect(controller.hidden.has(18)).toBe(false);
-      expect(controller.isDecisionPending(18)).toBe(false);
-      if (phase === 'survivor choice') expect(controller.mergeRequired?.candidateID).toBe(17);
-      else {
-        reload.resolve(Response.json({ message: 'Queue unavailable' }, { status: 503 }));
-        await completion;
-        expect(controller.submitting).toBe(false);
-        expect(controller.lastMerge).toEqual({ candidateID: 17, ...success });
-        expect(controller.rows.map(row => row.id)).toEqual([17, 18]);
-        expect(controller.pageError).toBe('Queue unavailable');
-        expect(controller.status).toContain('Review the refreshed pair to finish.');
+      expect(controller.decisionError).toBe('That pair changed, so your decision was not saved.');
+    } finally { controller.destroy(); }
+  });
+
+  it.each([[7, 11, 11], [9, 11, 11], [7, 9, 7]])('after keeping %i in A–B, restores the B–C choice %i if still present', async (keep, choice, expected) => {
+    const first = { ...saved, review_token: 'first' }, next = { ...saved, id: 18, left_id: 9, right_id: 11, review_token: 'before' };
+    const writes: Request[] = [];
+    const controller = new DirectoryReviewController(createAPIClient(async input => {
+      const request = requestOf(input), path = new URL(request.url).pathname;
+      if (path.endsWith('/accept')) return mergeRequired();
+      if (request.method === 'POST') { writes.push(request); return Response.json(mergeResult(person(keep, 5))); }
+      return profileResponse(path, writes.length ? 6 : 4) ?? page(writes.length ? [{ ...next, left_id: keep, review_token: 'after' }] : [first, next]);
+    }));
+    try {
+      await controller.loadIdentityPage();
+      await controller.openPair(controller.rows[0]);
+      controller.chooseKeeper(keep);
+      await controller.queueDecision(controller.selected!, 'accept');
+      expect(controller.selected?.id).toBe(18);
+      await vi.waitFor(() => expect(controller.canMerge).toBe(true));
+      controller.chooseKeeper(choice);
+      controller.pressMerge();
+      expect(controller.armed).toBe(true);
+      await controller.settleDecision();
+      await vi.waitFor(() => expect(controller.canMerge).toBe(true));
+      // Keeping B changes the token and revisions even though both endpoints stay put.
+      expect(controller.selected).toMatchObject({ left_id: keep, review_token: 'after' });
+      expect(controller.armed).toBe(false);
+      await settle(controller, 18, 'accept');
+      expect(writes[1]?.headers.get('If-Match')).toBe(`"person-${expected}-r6", "person-${expected === keep ? 11 : keep}-r6"`);
+    } finally { controller.destroy(); }
+  });
+
+  it('leaves the refreshed sender pair for a separate decision after merging profiles', async () => {
+    const row = { ...candidate(17), blocker: 'person_merge_required', left_person: { person_id: 7, revision: 4 }, right_person: { person_id: 9, revision: 2 } };
+    const accepts: unknown[] = [];
+    const refreshed = { ...row, review_token: 'fresh', right_person: { person_id: 7, revision: 5 }, actionable: true, blocker: undefined };
+    const controller = new DirectoryReviewController(createAPIClient(async input => {
+      const request = requestOf(input), path = new URL(request.url).pathname;
+      if (path.endsWith('/merge')) return Response.json(mergeResult(person(7, 5)));
+      if (path.endsWith('/accept')) {
+        accepts.push(await request.json());
+        return mergeRequired();
       }
-    } finally { reload.resolve(page([])); controller.destroy(); }
+      return profileResponse(path) ?? page([refreshed]);
+    }));
+    controller.rows = [row];
+    try {
+      await controller.openPair(row);
+      await controller.queueDecision(row, 'accept');
+      const result = await controller.settleDecision();
+      expect(accepts).toEqual([{ review_token: row.review_token }]);
+      expect(result).toMatchObject({ ok: true, identityRevision: 8 });
+      expect(controller.rows).toEqual([refreshed]);
+      expect(controller.status).toBe('Profiles merged into Synthetic One. The pair you merged is back in the list: open it and choose Merge again to record the sender match.');
+    } finally { controller.destroy(); }
   });
 
   it.each(['newer To review', '409 recovery', '503 failure remains available after History navigation'] as const)('preserves the active review context after deferred settlement: %s', async scenario => {
@@ -331,16 +529,14 @@ describe('DirectoryReviewController', () => {
         await vi.waitFor(() => expect(controller.rows).toEqual(historyRows));
         if (scenario === '409 recovery') {
           decisionResponse.resolve(Response.json(conflict, { status: 409 }));
-          await expect(decision).resolves.toMatchObject({ ok: false, kind: 'merge_required', conflict });
+          await expect(decision).resolves.toMatchObject({ ok: false, kind: 'stale', status: 409 });
         }
         if (scenario === '503 failure remains available after History navigation') {
           decisionResponse.resolve(Response.json({ error: 'unavailable', message: 'Decision unavailable' }, { status: 503 }));
           await expect(decision).resolves.toMatchObject({ ok: false, kind: 'error', status: 503, message: 'Decision unavailable' });
           expect(controller.decisionError).toBe('Decision unavailable');
-          expect(controller.mergeRequired).toBeNull();
         } else {
-          expect(controller.mergeRequired?.candidateID).toBe(17);
-          expect(controller.decisionError).toBeNull();
+          expect(controller.decisionError).toBe('That pair changed, so your decision was not saved.');
         }
         expect(controller.identityState).toBe('accepted');
         expect(controller.offset).toBe(0);
@@ -400,7 +596,7 @@ it.each(['restoration', 'stale token'] as const)('refreshes evidence through %s'
     } else {
       await expect(settle(controller, 1, 'accept')).resolves.toMatchObject({ ok: false, kind: 'stale', status: 409 });
       expect(writes).toHaveLength(1);
-      expect(controller.decisionError).toContain('Review the refreshed evidence');
+      expect(controller.decisionError).toBe('That pair changed, so your decision was not saved.');
       expect(controller.pageError).toBeNull();
     }
     await vi.waitFor(() => expect(controller.rows[0]?.review_token).toBe('fresh-token'));
@@ -440,7 +636,7 @@ it.each([
     controller.summaries.set('participant:999', saved);
     const completion = settle(controller, 1, decision, '  Different people  ');
     if (reconciliation === 'pending') {
-      await vi.waitFor(() => expect(controller.rows).toEqual([accepted]));
+      await vi.waitFor(() => expect(controller.rows).toEqual([]));
       expect(controller.isDecisionPending(1)).toBe(true);
       refresh.resolve(page([candidate(2)]));
     }
@@ -448,12 +644,12 @@ it.each([
     await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
     expect(controller.isDecisionPending(1)).toBe(false);
     expect(writes).toEqual([{ path: `/api/v1/identity/match-candidates/1/review/${decision}`, body: { review_token: 'token-1-candidate', notes: 'Different people' }, keepalive: true }]);
-    expect(controller.rows).toEqual(reconciliation === 'failed' ? [accepted] : [candidate(2)]);
+    expect(controller.rows).toEqual(reconciliation === 'failed' ? [] : [candidate(2)]);
     expect(controller.getDecisionDraft(1)).toBe('');
     expect(controller.summaries.has('participant:999')).toBe(decision === 'reject');
-    if (reconciliation === 'pending') expect(controller.status).toContain('accepted');
+    if (reconciliation === 'pending') expect(controller.status).toBe('Merged.');
     if (reconciliation === 'failed') {
-      expect(controller.pageError).toBe('Reload failed');
+      expect(controller.error).toBe('Reload failed');
       expect(controller.decisionError).toBeNull();
     }
   } finally { controller.destroy(); }
