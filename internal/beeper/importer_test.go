@@ -2843,23 +2843,18 @@ func TestImportSystemNotice(t *testing.T) {
 		t.Run(want, func(t *testing.T) {
 			ctx := t.Context()
 			now := time.Now().UTC().Truncate(time.Second)
-			const me, gus = "@me:beeper.local", "@gus:beeper.local"
 			const notice = "Disappearing messages turned on"
-			msgs := []beepertest.Message{
-				{ID: "question", SortKey: 1, Timestamp: now.Add(-5 * 24 * time.Hour), Text: "Can you call me?", SenderID: gus, SenderName: "Gus"},
-				{ID: "notice", SortKey: 2, Timestamp: now.Add(-4 * 24 * time.Hour), Text: notice, Type: "NOTICE", SenderID: gus, SenderName: "Gus"},
-			}
-			own := &msgs[1]
+			chat := budgetTestChat("!ann:beeper.local", 2, now.Add(-5*24*time.Hour))
+			question, event := &chat.Msgs[0], &chat.Msgs[1]
+			question.ID, question.Text = "question", "Can you call me?"
+			event.ID, event.Text, event.Type = "notice", notice, "NOTICE"
+			own := event
 			if want == loops.AwaitingReply {
-				own = &msgs[0]
+				own = question
 			}
-			own.SenderID, own.SenderName, own.IsSender, own.SendStatus = me, "Test User", true, "SUCCESS"
+			own.SenderID, own.SenderName, own.IsSender, own.SendStatus = "@me:beeper.local", "Test User", true, "SUCCESS"
 			f := beepertest.New(t)
-			f.AddChat(&beepertest.Chat{
-				ID: "!gus:beeper.local", AccountID: "signal", Network: "Signal",
-				Title: "Gus", Type: "single", LastActivity: msgs[1].Timestamp, Msgs: msgs,
-				Participants: []map[string]any{{"id": me, "isSelf": true}, {"id": gus, "fullName": "Gus"}},
-			})
+			f.AddChat(chat)
 			imp, st, done := newTestImporter(t, f)
 			defer done()
 			_, err := imp.Import(ctx, ImportOptions{AccountID: "signal"})

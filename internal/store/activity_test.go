@@ -1802,7 +1802,11 @@ func TestTextDraftMarks(t *testing.T) {
 				require.NoError(t, f.Store.AddMessageLabels(t.Context(), id, []int64{labels[tc.label]}))
 			}
 			if tc.raw != "" {
-				require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(t.Context(), id, []byte(tc.raw), "synctech_sms_xml_json"))
+				format := "synctech_sms_xml_json"
+				if tc.source == "beeper" {
+					format = "beeper_json"
+				}
+				require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(t.Context(), id, []byte(tc.raw), format))
 			}
 			metadata, err := f.Store.LoadMessageMarks(t.Context(), []int64{id})
 			require.NoError(t, err)
