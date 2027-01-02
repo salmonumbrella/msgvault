@@ -117,7 +117,8 @@ func (s *Store) reconcilePersonActivityStateTx(
 }
 
 // recomputePersonActivityTx refreshes materialized events and contact state
-// after participant bindings change during a save or split.
+// after participant bindings change during a save, split, or confirmed link.
+// Automatic bindings leave that to the activity projector.
 func (s *Store) recomputePersonActivityTx(
 	ctx context.Context, tx *loggedTx, identityRevision int64, personIDs ...int64,
 ) error {

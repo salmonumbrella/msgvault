@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/store/sqltrace"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/carddavfixture"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/timeline"
 )
@@ -522,4 +523,97 @@ func TestSaveParticipantTimeline(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), state.InteractionCount)
 	assert.Equal(t, fmt.Sprintf("message:%d", id), state.LastInboundRef)
+}
+
+// A confirmed link that gives a saved person another address must show that
+// address's history at once, without waiting for the activity projector.
+func TestLinkParticipantTimeline(t *testing.T) {
+	for _, action := range []string{"new link", "link again", "accept indirect match"} {
+		t.Run(action, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+			st, account, book := storetest.NewCardDAVStore(t)
+			ctx := t.Context()
+			ensure := func(email string) int64 {
+				id, err := st.EnsureParticipant(email, "Avery", "example.test")
+				require.NoError(err)
+				return id
+			}
+			owner := ensure("owner@example.test")
+			a := ensure("avery@example.test")
+			b := ensure("avery2@example.test")
+			c := ensure("avery3@example.test")
+			source, err := st.GetOrCreateSource("gmail", "owner@example.test")
+			require.NoError(err)
+			require.NoError(st.AddAccountIdentity(source.ID, "owner@example.test", "manual"))
+			conversation, err := st.EnsureConversation(ctx, source.ID, "thread", "Thread")
+			require.NoError(err)
+			at := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
+			message, err := st.UpsertMessage(&store.Message{
+				SourceID: source.ID, ConversationID: conversation, SourceMessageID: "message",
+				MessageType: "email", SenderID: sql.NullInt64{Int64: b, Valid: true},
+				SentAt: sql.NullTime{Time: at, Valid: true},
+			})
+			require.NoError(err)
+			require.NoError(st.ReplaceMessageRecipients(message, "from", []int64{b}, nil))
+			require.NoError(st.ReplaceMessageRecipients(message, "to", []int64{owner}, nil))
+			projector, err := activity.NewProjector(activityrepo.New(st), activity.Options{Timezone: "UTC"})
+			require.NoError(err)
+			_, err = projector.RunOnce(ctx)
+			require.NoError(err)
+			person, _, err := st.CreatePersonFromParticipant(a)
+			require.NoError(err)
+			history := func() int {
+				result, err := timeline.Build(ctx, timeline.Sources{Store: st}, timeline.Request{
+					With: fmt.Sprintf("person:%d", person.ID), Scope: timeline.Scope{Owner: true},
+				})
+				require.NoError(err)
+				return len(result.History)
+			}
+			accept := func(left, right int64, value, actor string) {
+				candidate, _, err := st.UpsertIdentityMatchCandidateContext(ctx, store.IdentityMatchCandidateInput{
+					LeftKind: store.IdentityMatchParticipant, LeftID: left,
+					RightKind: store.IdentityMatchParticipant, RightID: right,
+					Basis: store.IdentityMatchStableProviderID, NormalizedValue: &value,
+					State: store.IdentityMatchStateCandidate, Source: store.ProvenanceArchiveObservation,
+				})
+				require.NoError(err)
+				_, _, err = st.AcceptIdentityMatchCandidateContext(ctx, candidate.ID, actor, nil)
+				require.NoError(err)
+			}
+			if action != "new link" {
+				// A card and automatic matches add b and c. Undoing the
+				// card bindings removes both and keeps their links.
+				card := carddavfixture.RemoteResource(book.CanonicalURL+"avery.vcf", person.VCardUID,
+					"Avery", "avery@example.test", "one")
+				card.Emails = append(card.Emails, "avery2@example.test", "avery3@example.test")
+				card.RemoteBody = []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + person.VCardUID +
+					"\r\nFN:Avery\r\nEMAIL:avery@example.test\r\nEMAIL:avery2@example.test\r\n" +
+					"EMAIL:avery3@example.test\r\nEND:VCARD\r\n")
+				carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
+				accept(a, b, "ab", "system")
+				accept(b, c, "bc", "system")
+				_, err = st.ReconcileCardDAVParticipantBindingsContext(ctx,
+					store.CardDAVParticipantBindingOptions{Undo: true})
+				require.NoError(err)
+				_, err = projector.RunOnce(ctx)
+				require.NoError(err)
+			}
+			require.Zero(history())
+
+			switch action {
+			case "accept indirect match":
+				accept(a, c, "ac", "user")
+			default:
+				_, err = st.LinkParticipants(a, b)
+				require.NoError(err)
+			}
+
+			assert.Equal(1, history())
+			state, err := st.ContactStateContext(ctx, person.ID, at)
+			require.NoError(err)
+			assert.Equal(int64(1), state.InteractionCount)
+			assert.Equal(fmt.Sprintf("message:%d", message), state.LastInboundRef)
+		})
+	}
 }

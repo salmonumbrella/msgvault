@@ -362,6 +362,17 @@ func (s *Store) restoreConfirmedMembershipsTx(ctx context.Context, tx *loggedTx,
 	return true, nil
 }
 
+// bumpLinkRevisionTx advances the identity revision for a link change. When a
+// confirmed link added members to a saved person, it also refreshes that
+// person's timeline and contact state, so their history shows at once.
+func (s *Store) bumpLinkRevisionTx(ctx context.Context, tx *loggedTx, personID int64, addedMembers bool) (int64, error) {
+	revision, err := s.bumpIdentityRevisionContext(ctx, tx)
+	if err != nil || !addedMembers {
+		return revision, err
+	}
+	return revision, s.recomputePersonActivityTx(ctx, tx, revision, personID)
+}
+
 // linkParticipantsContextGuardedOwned is the guarded link transaction with an
 // optional identity-match-candidate owner. A zero owner preserves the
 // ordinary user/import link path. The owner is written with the edge itself,
@@ -448,7 +459,7 @@ func (s *Store) linkParticipantsTx(
 						return fmt.Errorf("count confirmed participant link: %w", updateErr)
 					}
 					if changed > 0 {
-						revision, updateErr = s.bumpIdentityRevisionContext(ctx, tx)
+						revision, updateErr = s.bumpLinkRevisionTx(ctx, tx, personID, membershipChanged)
 						if updateErr != nil {
 							return updateErr
 						}
@@ -459,7 +470,7 @@ func (s *Store) linkParticipantsTx(
 					}
 				}
 				if membershipChanged {
-					revision, err = s.bumpIdentityRevisionContext(ctx, tx)
+					revision, err = s.bumpLinkRevisionTx(ctx, tx, personID, true)
 				} else {
 					revision, err = s.currentIdentityRevisionTxContext(ctx, tx)
 				}
@@ -486,7 +497,7 @@ func (s *Store) linkParticipantsTx(
 					}
 				}
 				if changed {
-					revision, err = s.bumpIdentityRevisionContext(ctx, tx)
+					revision, err = s.bumpLinkRevisionTx(ctx, tx, personID, true)
 				} else {
 					revision, err = s.currentIdentityRevisionTxContext(ctx, tx)
 				}
@@ -514,13 +525,13 @@ func (s *Store) linkParticipantsTx(
 		if insertErr != nil {
 			return fmt.Errorf("insert participant link: %w", insertErr)
 		}
+		var changed bool
 		if personID != 0 {
 			if err := extendActivePersonMergeLineageTx(
 				ctx, tx, personID, lo, hi, edges, !confirmMembership,
 			); err != nil {
 				return err
 			}
-			var changed bool
 			if confirmMembership {
 				changed, err = s.bindPersonParticipantsTx(ctx, tx, personID, unionMembers)
 			} else {
@@ -551,7 +562,7 @@ func (s *Store) linkParticipantsTx(
 				}
 			}
 		}
-		revision, err = s.bumpIdentityRevisionContext(ctx, tx)
+		revision, err = s.bumpLinkRevisionTx(ctx, tx, personID, confirmMembership && changed)
 		if err == nil {
 			linked = true
 			if personID != 0 {
