@@ -106,7 +106,7 @@ const maildirDraftSQL = `(src.source_type='maildir' AND EXISTS (SELECT 1 FROM me
 
 func draftColumnsSQL(dialect Dialect) string {
 	const text = "src.source_type = 'synctech_sms' AND m.is_sent = FALSE"
-	return `(src.source_type NOT IN ('signal', 'synctech_sms') AND (` + deletedDraftSQL(dialect) + ` OR NOT COALESCE(m.is_sent, TRUE) OR ` + draftEvidenceInSchemaSQL("", "m", "src") + ` OR ` + maildirDraftSQL + `)
+	return `(src.source_type NOT IN ('chatwoot', 'signal', 'synctech_sms') AND (` + deletedDraftSQL(dialect) + ` OR NOT COALESCE(m.is_sent, TRUE) OR ` + draftEvidenceInSchemaSQL("", "m", "src") + ` OR ` + maildirDraftSQL + `)
  AND NOT ` + SentConfirmedSQL(dialect, "", "m", "src") + `),
 		CASE WHEN ` + text + ` THEN (SELECT raw_data FROM message_raw WHERE message_id = m.id) END,
 		CASE WHEN ` + text + ` THEN (SELECT compression FROM message_raw WHERE message_id = m.id) END`

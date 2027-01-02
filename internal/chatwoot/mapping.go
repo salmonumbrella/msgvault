@@ -48,6 +48,11 @@ func messageBody(m Message) string {
 	return strings.TrimSpace(strings.Join([]string{content, attachmentTranscript(m.Attachments)}, "\n\n"))
 }
 
+func countsAsSent(m Message, sender Actor) bool {
+	return !m.Private && m.MessageType != 2 && m.MessageType != 3 && m.Status != "failed" &&
+		(m.MessageType != 1 || sender.ID > 0)
+}
+
 // persistMessage returns when the message's refresh window starts, or zero
 // once nothing about it can change without new conversation activity. A failed
 // download counts from its first failure; a pending recording or transcript from the message.
@@ -158,6 +163,7 @@ func (imp *Importer) persistMessage(ctx context.Context, sourceID int64, c Conve
 	}
 	data := &store.MessagePersistData{
 		Message: &store.Message{SourceID: sourceID, SourceMessageID: sourceMessageID, MessageType: SourceType,
+			IsSent:   sql.NullBool{Bool: countsAsSent(m, sender), Valid: true},
 			SentAt:   sql.NullTime{Time: time.Unix(m.CreatedAt, 0).UTC(), Valid: m.CreatedAt > 0},
 			SenderID: sql.NullInt64{Int64: senderID, Valid: senderID > 0}, IdentityDerivedIsFromMe: true,
 			Subject: sql.NullString{String: subject, Valid: true}, Snippet: sql.NullString{String: meetingarchive.Snippet(body), Valid: body != ""}, SizeEstimate: int64(len(body)), PreserveAttachmentStats: true},

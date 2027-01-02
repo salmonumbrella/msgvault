@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-29
+last_edited: 2027-01-01
 title: Open loops
 description: See which conversations still wait on your reply, and which replies you are waiting on.
 ---
@@ -135,6 +135,7 @@ These messages neither start nor answer a loop:
   the message they react to, such as `Liked “Can you come on Friday?”` or
   `👍 to “Can you come on Friday?”`. If the person adds their own words after
   the quote, the text counts as a normal message.
+- Chatwoot private notes, system notices, automatic messages and failed sends.
 - Automatic replies, including your own out-of-office reply, and read receipts.
   msgvault recognizes automatic replies by the email headers `Auto-Submitted`,
   `X-Autorespond`, `X-Autoreply`, and `Precedence: auto_reply`.

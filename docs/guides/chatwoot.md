@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-10-14"
+last_edited: "2027-01-01"
 title: Chatwoot
 description: Archive shared Chatwoot inboxes, employee and contact messages, media, and calls.
 ---
@@ -54,10 +54,21 @@ source; instance URL, account ID, and inbox ID determine its identity.
 ## Choose what to capture
 
 Sync includes resolved, pending, snoozed, and open conversations along with
-public system activity. By default, msgvault leaves out private notes unless
+public system activity and automatic messages. Sync skips private notes unless
 you set `include_private = true`. Once private notes are archived, sync refuses
 to run with `include_private` turned off. If you turn it on later, run
 `sync-chatwoot --full` to backfill skipped notes.
+
+Private notes, system notices, automatic messages (greetings, out-of-office
+replies and surveys) and failed sends stay visible in the thread. So do
+outgoing messages that Chatwoot returns without a sender. These include
+WhatsApp surveys, messages sent by automation rules, replies typed in a
+channel's own app and replies by deleted agents.
+
+None of these messages start or answer reminders or affect contact dates.
+Their files do not appear among a person's files, and msgvault does not
+draw facts about people from these messages. The first sync after an upgrade
+also corrects these messages from the saved Chatwoot data.
 
 When someone deletes a message in Chatwoot, Chatwoot replaces its text and
 removes its files. When a later sync sees the deletion, msgvault keeps your
@@ -164,11 +175,11 @@ changes capture only.
 
 Each sync lists conversations by latest activity, keeping a ten-minute overlap
 open for equal timestamps until a completed scan settles it. Afterward, a quiet
-inbox with no saved history or recent artifact work costs one activity listing
+inbox with no pending history, delivery or media checks costs one activity listing
 plus the account's agent lookup. An inbox that was initially empty archives its
-first conversation on the next sync. Saved artifact work adds a conversation
-detail request when the conversation is absent from the listing, plus range
-reads and exact-ID reads for capped or oversized responses. The saved artifact
+first conversation on the next sync. Rechecking a quiet conversation normally
+takes two requests, one for conversation details and one for its messages.
+Capped or oversized responses can require more requests. The saved artifact
 position gives later IDs a turn even while earlier calls remain pending.
 
 A 10,000-request budget bounds each inbox sync, and unfinished history takes
@@ -187,6 +198,14 @@ stops. Stored files and account-policy skips leave the file refresh list. After
 raising a size cap, use `--full` to reread skipped files; recording
 replacements can also retry during the seven-day call window.
 
+Each sync rechecks public replies with a sender for one day after creation
+if marked `sent` and seven days if marked `failed`. This includes replies
+archived before the upgrade. A failed reply stops counting, and a successful
+retry counts at the original time. A status change alone may leave conversation
+activity unchanged. Outside these windows, a reply keeps its saved status
+until a reconcile rereads the conversation or you run `--full`. This includes
+failed replies retried more than seven days after creation.
+
 Every 24 hours by default, a reconcile lists every conversation and rereads the
 whole history of each conversation updated since the previous reconcile began.
 Chatwoot's commit-time `updated_at` catches messages saved out of order even
@@ -194,7 +213,7 @@ when their creation times move activity backward. Backdated or out-of-order
 activity can wait up to `reconcile_interval_hours`, which defaults to 24 hours.
 Missing update evidence causes a conservative reread, and reconcile also reads
 any other conversation whose newest message is missing from the archive. Quiet
-conversations have their archived history reread only by `--full`. An excluded
+conversations get a full history reread only with `--full`. An excluded
 private tail can still cause a range reread during overlap or reconciliation,
 and future-dated conversations can add listing and head checks until clocks
 agree, within the existing request budget.
