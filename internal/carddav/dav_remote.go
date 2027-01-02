@@ -134,14 +134,9 @@ func (r *davRemote) do(ctx context.Context, request Request, budget *Budget) (*R
 	var response *Response
 	err := GateRequest(ctx, func(ctx context.Context) error {
 		var err error
-		response, err = r.client.Do(ctx, request)
+		response, err = r.client.doWithBudget(ctx, request, budget)
 		return err
 	})
-	if response != nil {
-		if budgetErr := budget.consume(response); budgetErr != nil {
-			return nil, budgetErr
-		}
-	}
 	return response, err
 }
 
@@ -241,8 +236,7 @@ func (r *davRemote) fetchSyncCollection(
 
 // fetchMembers retrieves the bodies for hrefs in multiget batches when the book
 // advertises multiget, downgrading to individual GETs when the advertisement
-// proves wrong. Members that vanished between listing and fetch are returned
-// separately as missing.
+// proves wrong. Members reported absent are returned separately as missing.
 func (r *davRemote) fetchMembers(
 	ctx context.Context, book davCollection, collection *url.URL, hrefs []string, budget *Budget,
 ) ([]Member, []string, error) {
@@ -254,18 +248,18 @@ func (r *davRemote) fetchMembers(
 	for offset := 0; offset < len(hrefs); offset += multigetBatch {
 		end := min(offset+multigetBatch, len(hrefs))
 		cards, absent, err := r.fetchMultiget(ctx, collection, hrefs[offset:end], budget)
-		if isStatus(err, http.StatusMethodNotAllowed) || isStatus(err, http.StatusNotImplemented) {
+		fallback := isStatus(err, http.StatusMethodNotAllowed) || isStatus(err, http.StatusNotImplemented)
+		if fallback {
 			cards, absent, err = r.fetchMembersIndividually(ctx, collection, hrefs[offset:], budget)
-			if err != nil {
-				return nil, nil, err
-			}
-			return append(resources, cards...), append(missing, absent...), nil
 		}
 		if err != nil {
 			return nil, nil, err
 		}
 		resources = append(resources, cards...)
 		missing = append(missing, absent...)
+		if fallback {
+			break
+		}
 	}
 	return resources, missing, nil
 }
@@ -435,7 +429,11 @@ func (r *davRemote) fetchMembersIndividually(
 	for _, href := range hrefs {
 		response, err := r.do(ctx, Request{Method: http.MethodGet, URL: href}, budget)
 		if isAbsentStatus(err) {
-			missing = append(missing, href)
+			if !r.calendar {
+				missing = append(missing, href)
+			} else if response == nil || response.EffectiveURL == nil || response.EffectiveURL.String() != href {
+				resources = append(resources, Member{Href: href, Err: err})
+			}
 			continue
 		}
 		if errors.Is(err, ErrResponseLimit) {
@@ -446,17 +444,16 @@ func (r *davRemote) fetchMembersIndividually(
 			return nil, nil, err
 		}
 		effective := response.EffectiveURL
-		if effective == nil {
-			effective, err = url.Parse(href)
-			if err != nil {
-				return nil, nil, ErrUnsafeHref
-			}
-		}
 		if _, err := r.resolveMemberHref(ctx, collection, effective.String(), false); err != nil {
 			return nil, nil, err
 		}
+		// A calendar redirect may respell the event's URL, but not name another.
+		if asked, err := url.Parse(href); r.calendar && (err != nil || asked.Path != effective.Path || asked.RawQuery != effective.RawQuery) {
+			resources = append(resources, Member{Href: href, Err: ErrUnsafeRedirect})
+			continue
+		}
 		etag := strings.TrimSpace(response.Header.Get("ETag"))
-		if etag == "" || len(response.Body) == 0 {
+		if response.StatusCode != http.StatusOK || etag == "" || len(response.Body) == 0 {
 			return nil, nil, ErrIncompleteMultiget
 		}
 		resources = append(resources, Member{Href: href, ETag: etag, Body: response.Body})

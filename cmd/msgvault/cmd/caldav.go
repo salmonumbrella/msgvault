@@ -140,7 +140,7 @@ func printCalDAVSummary(out io.Writer, name string, sum *caldav.Summary) {
 		_, _ = fmt.Fprintf(out, "  Deleted:   %d\n", sum.Removed)
 	}
 	if sum.Skipped > 0 {
-		_, _ = fmt.Fprintf(out, "  Skipped:   %d (unreadable; deletions wait until they read)\n", sum.Skipped)
+		_, _ = fmt.Fprintf(out, "  Skipped:   %d (could not be fetched or parsed; deletions wait until they can be)\n", sum.Skipped)
 	}
 	_, _ = fmt.Fprintf(out, "  Duration:  %s\n", sum.Duration.Round(time.Second))
 }

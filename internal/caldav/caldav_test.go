@@ -53,6 +53,9 @@ type server struct {
 	listing string
 	// failRead fails every read of the calendar's events.
 	failRead bool
+	// A nonzero status makes multiget miss the encoded event and GET return this status.
+	getStatus int
+	redirect  string
 }
 
 func newServer(t *testing.T) (*server, *carddav.Client) {
@@ -129,10 +132,34 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 		var responses strings.Builder
 		for name, raw := range s.resources {
 			if strings.Contains(string(body), "/home/cal/"+name) {
+				if s.getStatus != 0 && name == encodedEvent {
+					responses.WriteString(`<D:response><D:href>/home/cal/` + name + `</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`)
+					continue
+				}
 				responses.WriteString(testutil.DAVPropResponse("/home/cal/"+name, `<D:getetag>"`+etag(raw)+`"</D:getetag><C:calendar-data><![CDATA[`+raw+`]]></C:calendar-data>`))
 			}
 		}
 		write(responses.String())
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/home/cal/"):
+		name := strings.TrimPrefix(r.URL.EscapedPath(), "/home/cal/")
+		status := http.StatusOK
+		if name == encodedEvent && s.getStatus != 0 {
+			status = s.getStatus
+		} else if name == "review@example.org.ics" {
+			name = encodedEvent
+		}
+		if status == http.StatusFound {
+			http.Redirect(w, r, s.redirect, status)
+			return
+		}
+		raw := s.resources[name]
+		w.Header().Set("ETag", `"`+etag(raw)+`"`)
+		w.WriteHeader(status)
+		if status == http.StatusOK || status == http.StatusPartialContent || status == http.StatusMultipleChoices {
+			_, _ = io.WriteString(w, raw)
+		}
+	case r.Method == http.MethodGet && r.URL.Path == "/login":
+		w.WriteHeader(http.StatusNotFound)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
@@ -244,6 +271,51 @@ func TestSyncMarksDeletedEventsAndRestoresReturnedOnes(t *testing.T) {
 	f.server.set("review.ics", fmt.Sprintf(review, "Review"))
 	f.sync()
 	assertions.Contains(f.occurrences(), "01-06 15:00 Review")
+}
+
+const encodedEvent = "review%40example.org.ics"
+
+func TestSyncChecksMultigetMissBeforeDeletion(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		redirect string
+		want     string
+	}{
+		{"found", http.StatusOK, "", "present"},
+		{"partial content", http.StatusPartialContent, "", "skipped"},
+		{"multiple choices", http.StatusMultipleChoices, "", "skipped"},
+		{"not found", http.StatusNotFound, "", "deleted"},
+		{"forbidden", http.StatusForbidden, "", "skipped"},
+		{"redirect to missing page", http.StatusFound, "/login", "skipped"},
+		{"redirect to another event", http.StatusFound, "/home/cal/standup.ics", "skipped"},
+		{"redirect to same event", http.StatusFound, "/home/cal/review@example.org.ics", "present"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.edit(func(s *server) {
+				s.resources[encodedEvent] = s.resources["review.ics"]
+				delete(s.resources, "review.ics")
+			})
+			f.sync()
+			f.edit(func(s *server) { s.getStatus, s.redirect = tc.status, tc.redirect })
+			sum := f.sync()
+			switch tc.want {
+			case "present":
+				assert.Zero(t, sum.Skipped)
+				assert.Zero(t, sum.Removed)
+				assert.Contains(t, f.occurrences(), "01-06 15:00 Review")
+			case "deleted":
+				assert.Zero(t, sum.Skipped)
+				assert.Equal(t, int64(1), sum.Removed)
+				assert.Contains(t, f.occurrences(), "01-06 15:00 Review (deleted)")
+			case "skipped":
+				assert.Equal(t, 1, sum.Skipped)
+			default:
+				assert.Fail(t, "unknown outcome", "%s", tc.want)
+			}
+		})
+	}
 }
 
 func TestSyncKeepsEventsWhileAResourceIsUnreadable(t *testing.T) {

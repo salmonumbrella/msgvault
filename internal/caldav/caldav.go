@@ -57,8 +57,8 @@ type Summary struct {
 	// Events counts the events the server holds; Changed the ones archived
 	// or replaced by this run.
 	Events, Changed int
-	// Skipped counts resources that could not be read as iCalendar. While
-	// any remain, events missing from the server are not marked deleted.
+	// Skipped counts resources that could not be fetched or parsed.
+	// A skip prevents marking events deleted in that calendar for this run.
 	Skipped  int
 	Removed  int64
 	Duration time.Duration
@@ -313,7 +313,7 @@ func syncCalendar(ctx context.Context, st *store.Store, client *carddav.Client, 
 		}
 		if err != nil {
 			skipped++
-			log.Warn("skip unreadable calendar resource", "calendar", cal.DisplayName, "href", member.Href, "error", err)
+			log.Warn("skip calendar resource that could not be fetched or parsed", "calendar", cal.DisplayName, "href", member.Href, "error", err)
 			continue
 		}
 		r := resource{href: member.Href}
@@ -391,7 +391,7 @@ func syncCalendar(ctx context.Context, st *store.Store, client *carddav.Client, 
 			return err
 		}
 	} else {
-		log.Warn("calendar has unreadable resources; events missing from the server are not marked deleted", "calendar", cal.DisplayName, "skipped", skipped)
+		log.Warn("calendar has resources that could not be fetched or parsed; events missing from the server are not marked deleted", "calendar", cal.DisplayName, "skipped", skipped)
 	}
 	sum.Events += len(seen)
 	sum.Changed += changed

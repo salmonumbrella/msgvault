@@ -285,6 +285,12 @@ func isGlobalSyncFailure(ctx context.Context, err error) bool {
 		errors.Is(err, ErrMicrosoftTokenUnavailable) {
 		return true
 	}
+	return isServerRefusal(err)
+}
+
+// isServerRefusal reports an answer that turns the client away, not only the
+// requested resource, so that further requests should not be sent.
+func isServerRefusal(err error) bool {
 	var status *StatusError
 	return errors.As(err, &status) &&
 		(status.StatusCode == http.StatusUnauthorized || status.StatusCode == http.StatusTooManyRequests || status.RetryAfter > 0)
