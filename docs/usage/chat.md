@@ -1329,8 +1329,9 @@ On unreleased `main`, ask an assistant connected as the owner:
   promises](open-loops.md#promises) is on.
 
 For both, the assistant reads the `people-review` guide from `msgvault_skills`.
-The guide tells it which tools to call and to name anything it couldn't check.
-If your assistant skips the guide, ask it to read `people-review` first.
+The guide tells it which tools to call and to name anything it couldn't check,
+except Kata tasks. If your assistant skips the guide, ask it to read
+`people-review` first.
 
 ## Open loops
 
