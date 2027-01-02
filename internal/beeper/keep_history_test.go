@@ -225,33 +225,57 @@ func TestReanchorKeepHistoryWalkResumesAfterChatReturns(t *testing.T) {
 		archivedSourceMessageIDs(t, imp, "new-0", "new-1", "new-2", "new-3"))
 }
 
-// Hidden events have no archived row, so each recheck of recent messages counts
-// them again. They must not hold back a walk that a limited run left behind.
-func TestReanchorKeepHistoryWalkAdvancesUnderSameLimit(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC().Truncate(time.Second)
+func startLimitedKeepHistoryWalk(t *testing.T, now time.Time, opts ImportOptions) (*beepertest.Server, *Importer, []string) {
+	t.Helper()
 	base := now.Add(-12 * 24 * time.Hour)
 	f, imp := newCursorlessKeepHistoryChat(t, base, []beepertest.Message{
 		keepHistoryTestEvent("event-0", 101, base.Add(2*time.Minute)),
 		keepHistoryTestEvent("event-1", 102, base.Add(3*time.Minute)),
 	})
-	want := make([]string, 0, 6)
-	for i := range 6 {
-		id := fmt.Sprintf("new-%d", i)
+	want := []string{"new-0", "new-1", "new-2", "new-3", "new-4", "new-5"}
+	for i, id := range want {
 		f.AppendMsg(keptChatID, keepHistoryTestMsg(id, 200+i, base.Add(time.Duration(10+i)*time.Minute)))
-		want = append(want, id)
 	}
-	opts := ImportOptions{AccountID: "signal", NoMedia: true, Limit: 3}
 	_, err := imp.Import(t.Context(), opts)
 	require.NoError(t, err)
+	return f, imp, want
+}
+
+// Recent hidden events must not hold back a walk that a limited run left behind.
+func TestReanchorKeepHistoryWalkAdvancesUnderSameLimit(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC().Truncate(time.Second)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true, Limit: 3}
+	f, imp, want := startLimitedKeepHistoryWalk(t, now, opts)
 	for i := range 4 {
 		f.AppendMsg(keptChatID, keepHistoryTestEvent(fmt.Sprintf("recent-%d", i), 300+i, now.Add(time.Duration(i-10)*time.Minute)))
 	}
 	for range 6 {
-		_, err = imp.Import(t.Context(), opts)
+		_, err := imp.Import(t.Context(), opts)
 		require.NoError(t, err)
 	}
 	require.Equal(t, want, archivedSourceMessageIDs(t, imp, want...))
+}
+
+// Repeated edits to recent messages must not hold back a resumed keep-history walk.
+func TestReanchorKeepHistoryWalkAdvancesDuringEdits(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC().Truncate(time.Second)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true, Limit: 3}
+	f, imp, want := startLimitedKeepHistoryWalk(t, now, opts)
+	for i := range opts.Limit {
+		f.AppendMsg(keptChatID, keepHistoryTestMsg(fmt.Sprintf("recent-%d", i), 300+i, now.Add(time.Duration(i-10)*time.Minute)))
+	}
+	msgs := f.Chat(keptChatID).Msgs
+	for run := range 6 {
+		for i := range opts.Limit {
+			msgs[len(msgs)-1-i].Text = fmt.Sprintf("edit %d", run)
+		}
+		_, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+	}
+	require.Equal(t, want, archivedSourceMessageIDs(t, imp, want...))
+	assert.False(t, latestBeeperState(t, imp).Chats[keptChatID].walkUnfinished())
 }
 
 // A keep-history walk leaves the chat Done, so a reply can wait for a parent

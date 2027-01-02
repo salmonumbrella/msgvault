@@ -1060,6 +1060,178 @@ func requireChatNotVisited(t *testing.T, f *beepertest.Server, imp *Importer, ch
 	}
 }
 
+func TestImportLimitedProgress(t *testing.T) {
+	t.Parallel()
+	const chatID = "!progress:example.test"
+	now := time.Now().UTC().Truncate(time.Second)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true, Limit: 2}
+
+	t.Run("stub", func(t *testing.T) {
+		f := beepertest.New(t)
+		f.PageSize = 2
+		ch := budgetTestChat(chatID, 5, now.Add(-time.Hour))
+		ch.Type = "group"
+		ch.Msgs[0].Mentions = []string{"@me:beeper.local"}
+		mine := &ch.Msgs[3]
+		mine.IsSender, mine.SenderID, mine.SenderName = true, "@me:beeper.local", "Test User"
+		imp, st := newStubImporter(t, f, ch)
+
+		for range 3 {
+			_, err := imp.Import(t.Context(), opts)
+			require.NoError(t, err)
+		}
+		requireArchivedSnippet(t, st, ch.Msgs[0].ID, ch.Msgs[0].Text)
+		require.Equal(t, 2, countBeeperMessages(t, imp))
+	})
+
+	t.Run("full", func(t *testing.T) {
+		f := beepertest.New(t)
+		f.PageSize = 20
+		ch := budgetTestChat(chatID, 101, now.Add(-2*time.Hour))
+		for i := 2; i < len(ch.Msgs); i += 3 {
+			ch.Msgs[i].Type = "REACTION"
+			ch.Msgs[i].LinkedMessageID = ch.Msgs[i-1].ID
+		}
+		f.AddChat(ch)
+		imp, _, done := newTestImporter(t, f)
+		defer done()
+
+		fullOpts := opts
+		fullOpts.Limit = 20
+		for range 15 {
+			sum, err := imp.Import(t.Context(), fullOpts)
+			require.NoError(t, err)
+			require.LessOrEqual(t, sum.MessagesAdded+sum.MessagesUpdated, int64(fullOpts.Limit+f.PageSize))
+		}
+		assert.Equal(t, 68, countBeeperMessages(t, imp))
+		cs := latestBeeperState(t, imp).Chats[chatID]
+		require.NotNil(t, cs)
+		assert.False(t, cs.walkUnfinished())
+		assert.Empty(t, cs.RecheckFrom)
+	})
+
+	t.Run("failed downloads", func(t *testing.T) {
+		f := beepertest.New(t)
+		f.PageSize = 2
+		ch := budgetTestChat(chatID, 5, now.Add(-time.Hour))
+		for i := 3; i < len(ch.Msgs); i++ {
+			id := fmt.Sprintf("mxc://beeper.local/photo%d", i)
+			ch.Msgs[i].Attachments = []map[string]any{{"id": id, "type": "img", "mimeType": "image/png", "fileName": "photo.png"}}
+			f.SetAssetError(id, http.StatusBadGateway, "Media not found")
+		}
+		f.AddChat(ch)
+		imp, _, done := newTestImporter(t, f)
+		defer done()
+		mediaOpts := mediaImportOptions(t)
+		mediaOpts.Limit = 2
+		for range 3 {
+			f.ResetRequests()
+			_, err := imp.Import(t.Context(), mediaOpts)
+			require.NoError(t, err)
+			require.Len(t, assetRequests(f), mediaOpts.Limit)
+		}
+		assert.Equal(t, len(ch.Msgs), countBeeperMessages(t, imp))
+	})
+
+	t.Run("deletions and restores", testLimitedDeletions)
+	t.Run("deferred downloads", testLimitedDeferredDownloads)
+
+	t.Run("edit behind reactions and unarchived deletions", func(t *testing.T) {
+		f := beepertest.New(t)
+		f.PageSize = 2
+		ch := budgetTestChat(chatID, 7, now.Add(-time.Hour))
+		for i := 1; i < len(ch.Msgs); i += 2 {
+			ch.Msgs[i+1].IsDeleted = true
+			ch.Msgs[i].Type = "REACTION"
+			ch.Msgs[i].LinkedMessageID = ch.Msgs[0].ID
+		}
+		f.AddChat(ch)
+		imp, st, done := newTestImporter(t, f)
+		defer done()
+		_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
+		require.NoError(t, err)
+		require.True(t, latestBeeperState(t, imp).Chats[chatID].Done)
+
+		ch.Msgs[0].Text = "edited"
+		for range 2 {
+			_, err := imp.Import(t.Context(), opts)
+			require.NoError(t, err)
+		}
+		requireArchivedSnippet(t, st, ch.Msgs[0].ID, "edited")
+	})
+}
+
+func testLimitedDeletions(t *testing.T) {
+	const chatID = "!progress:example.test"
+	f := beepertest.New(t)
+	f.PageSize = 2
+	ch := budgetTestChat(chatID, 7, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
+	f.AddChat(ch)
+	imp, st, done := newTestImporter(t, f)
+	defer done()
+	limited := ImportOptions{AccountID: "signal", NoMedia: true}
+	_, err := imp.Import(t.Context(), limited)
+	require.NoError(t, err)
+	ch.Msgs[0].Text = "edited"
+	for i := 1; i < len(ch.Msgs); i++ {
+		ch.Msgs[i].IsDeleted = true
+	}
+	deleted := func() int {
+		t.Helper()
+		var n int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(),
+			"SELECT COUNT(*) FROM messages WHERE deleted_from_source_at IS NOT NULL").Scan(&n))
+		return n
+	}
+	limited.Limit = 2
+	_, err = imp.Import(t.Context(), limited)
+	require.NoError(t, err)
+	require.LessOrEqual(t, deleted(), limited.Limit+f.PageSize)
+	for range 3 {
+		_, err := imp.Import(t.Context(), limited)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, len(ch.Msgs)-1, deleted())
+	requireArchivedSnippet(t, st, ch.Msgs[0].ID, "edited")
+
+	for i := range ch.Msgs {
+		ch.Msgs[i].IsDeleted = false
+	}
+	for range 4 {
+		before := deleted()
+		_, err := imp.Import(t.Context(), limited)
+		require.NoError(t, err)
+		require.LessOrEqual(t, before-deleted(), limited.Limit+f.PageSize)
+	}
+	assert.Zero(t, deleted())
+}
+
+func testLimitedDeferredDownloads(t *testing.T) {
+	f := beepertest.New(t)
+	f.PageSize = 2
+	ch := budgetTestChat("!progress:example.test", 6, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
+	for i := range ch.Msgs {
+		id := fmt.Sprintf("mxc://beeper.local/photo%d", i)
+		ch.Msgs[i].Attachments = []map[string]any{{"id": id, "type": "img", "mimeType": "image/png", "fileName": "photo.png"}}
+		f.SetAsset(id, []byte(id))
+	}
+	f.AddChat(ch)
+	imp, _, done := newTestImporter(t, f)
+	defer done()
+	_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
+	require.NoError(t, err)
+	opts := mediaImportOptions(t)
+	opts.Limit = 2
+	var downloaded int64
+	for range 3 {
+		sum, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+		require.LessOrEqual(t, sum.AttachmentsDownloaded, int64(opts.Limit+f.PageSize))
+		downloaded += sum.AttachmentsDownloaded
+	}
+	assert.EqualValues(t, len(ch.Msgs), downloaded)
+}
+
 func TestImportResumesLimitedRecheck(t *testing.T) {
 	t.Parallel()
 	const chatID = "!edit:example.test"
@@ -1512,7 +1684,7 @@ func TestImportReconcileRestoresReturningMessages(t *testing.T) {
 	assert.Equal(original["s1"].ID, rows["s1"].ID)
 	assert.Equal(original["s2"].ID, rows["s2"].ID)
 	assert.EqualValues(2, restored.MessagesUpdated)
-	assert.EqualValues(2, restored.MessagesUnchanged)
+	assert.EqualValues(3, restored.MessagesUnchanged, "s0 and s4 are unchanged and s3 is still deleted")
 }
 
 func TestImportReconcileSkipsUnchangedMessages(t *testing.T) {
