@@ -411,7 +411,7 @@ func (s *Service) futurePlan(ctx context.Context, cal gcal.Calendar, master gcal
 	if hasGuestRSVP(master.Attendees) {
 		return nil, invalid("future scope cannot preserve attendee RSVP state when splitting this series")
 	}
-	if err := validateSeriesClone(master); err != nil {
+	if err := validateSeriesClone(master, patch.Attendees == nil); err != nil {
 		return nil, err
 	}
 	summary, description, location := master.Summary, master.Description, master.Location
@@ -748,8 +748,8 @@ func seriesRule(option rrule.ROption, allDay bool) string {
 
 // A split creates a new event. Reject fields this client cannot copy rather
 // than silently stripping them after truncating the original series.
-func validateSeriesClone(event gcal.Event) error {
-	if event.AttendeesOmitted {
+func validateSeriesClone(event gcal.Event, copiesGuests bool) error {
+	if copiesGuests && event.AttendeesOmitted {
 		return invalid("future scope cannot copy an incomplete guest list; use a manual series edit")
 	}
 	if event.HangoutLink != "" || (event.Visibility != "" && event.Visibility != "default") || (event.Transparency != "" && event.Transparency != "opaque") {

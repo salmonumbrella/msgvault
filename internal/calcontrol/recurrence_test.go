@@ -360,6 +360,40 @@ func TestFutureSplitCopiesOnlyWritableAttendeeFields(t *testing.T) {
 	assertions.Empty(f.calls)
 }
 
+func TestFutureSplitReplacesIncompleteGuestList(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		attendees []gcal.Attendee
+	}{
+		{"replace", []gcal.Attendee{{Email: "new@example.com"}, {Email: "other@example.com"}}},
+		{"clear", []gcal.Attendee{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, r := fixture(t)
+			series, err := gcalmodel.DecodeEvent([]byte(`{
+				"id":"series", "summary":"Planning", "recurrence":["RRULE:FREQ=DAILY;COUNT=4"],
+				"attendeesOmitted":true, "attendees":[{"email":"guest@example.com"}]
+			}`))
+			require.NoError(t, err)
+			series.Start, series.End = *r.Event.Start, *r.Event.End
+			f.EventsByID["team@example.com"] = map[string]gcal.Event{series.ID: series}
+			start := gcal.EventDateTime{DateTime: series.Start.DateTime.Add(24 * time.Hour)}
+			f.instances = []gcal.Event{{
+				ID: "instance", RecurringEventID: series.ID, OriginalStartTime: start,
+				Start: start, End: gcal.EventDateTime{DateTime: series.End.DateTime.Add(24 * time.Hour)},
+			}}
+			r.Action, r.EventID, r.Scope, r.OriginalStart = "update", series.ID, "future", "2026-10-03T09:00:00Z"
+			r.Event = gcal.EventInput{Attendees: &tc.attendees}
+
+			_, err = s.Execute(t.Context(), r, nil)
+			require.NoError(t, err)
+			require.Equal(t, []string{"patch:series", "insert"}, f.calls)
+			require.NotNil(t, f.input.Attendees)
+			assert.Equal(t, tc.attendees, *f.input.Attendees)
+		})
+	}
+}
+
 func TestFutureSplitRejectsGuestRSVPStateBeforeWriting(t *testing.T) {
 	for _, responseStatus := range []string{"accepted", "declined", "tentative"} {
 		t.Run(responseStatus, func(t *testing.T) {
