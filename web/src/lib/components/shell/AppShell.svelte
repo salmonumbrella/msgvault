@@ -1491,7 +1491,8 @@
         <DeletionsWorkspace {client} controller={shellData.deletions} onChanged={() => void shellData.refreshDeletions()} />
       {:else if exploreState.current.workspace === 'map'}
         <MapWorkspace bind:this={mapPage} {client} query={exploreState.current.mapQuery} chosen={exploreState.current.mapPeople}
-          onOpenPerson={openDirectoryPerson} onShowEveryone={() => commitNavigation({ mapPeople: [] })} />
+          onOpenPerson={openDirectoryPerson} onShowEveryone={() => commitNavigation({ mapPeople: [] })}
+          onClearQuery={() => commitNavigation({ mapQuery: '' })} />
       {:else if exploreState.current.workspace === 'relationships'}
         <PeopleWorkspace
           onMessagesTableChange={(table) => personMessages = table}

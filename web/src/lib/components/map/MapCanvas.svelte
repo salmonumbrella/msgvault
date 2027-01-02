@@ -46,9 +46,12 @@
     onOpenPerson: (id: number) => void;
     onUnsupported: () => void;
     onFailed: () => void;
+    onReady?: (map: MapLibreMap) => void;
+    /** Without it a person's card has no Adjust pin. */
+    onAdjustPin?: (person: PlacedPerson) => void;
   }
 
-  let { world, people, camera, framed, ringID, onMove, onOpenPerson, onUnsupported, onFailed }: Props = $props();
+  let { world, people, camera, framed, ringID, onMove, onOpenPerson, onUnsupported, onFailed, onReady, onAdjustPin }: Props = $props();
 
   let host: HTMLDivElement;
   let pinLayer: HTMLDivElement;
@@ -242,6 +245,14 @@
     returningFocus = false;
   }
 
+  /** Closes the card first, so focus is on the pin when the dialog closes again. */
+  function adjustPin(person: PlacedPerson, button: EventTarget | null): void {
+    // Safari and Firefox on macOS don't focus a clicked button.
+    (button as HTMLElement).focus();
+    dismiss();
+    onAdjustPin!(person);
+  }
+
   /** Centers the map on a person and opens their card. */
   export function show(id: number): void {
     const person = byID.get(id);
@@ -354,6 +365,7 @@
     map = instance;
     if (!camera) fit(framed, false);
     report();
+    onReady?.(instance);
 
     return () => {
       sized.disconnect();
@@ -435,7 +447,8 @@
           {#if cardPerson.organizations.length}<span class="muted clamped">{cardPerson.organizations.join(', ')}</span>{/if}
           <span class="muted clamped">{placeName(cardPerson)}{#if cardPerson.pin_source === 'town_center'}{' · town center'}{/if}</span>
           <span class:overdue={cardPerson.days_overdue != null}>{urgentFact(cardPerson)}</span>
-          <div class="card-action"><Button size="sm" tone="info" surface="solid" label="Open person" onclick={() => onOpenPerson(cardPerson.id)} /></div>
+          <div class="card-action"><Button size="sm" tone="info" surface="solid" label="Open person" onclick={() => onOpenPerson(cardPerson.id)} />
+            {#if onAdjustPin}<Button size="sm" surface="outline" label="Adjust pin" onclick={(event) => adjustPin(cardPerson!, event.currentTarget)} />{/if}</div>
         </div>
       {:else if card && card.kind !== 'person'}
         <div class="card kit-popover-card" role="group" aria-label={`${cardMembers.length} people`} {@attach (node) => escapeLayer(dismiss, node)}>
@@ -629,6 +642,9 @@
   }
 
   .card-action {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--control-gap);
     margin-top: var(--space-2);
   }
 

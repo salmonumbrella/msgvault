@@ -6,6 +6,7 @@ import MapWorkspace from './MapWorkspace.svelte';
 import { placed } from './people.test-support';
 
 vi.mock('./MapCanvas.svelte', () => import('./MapCanvas.test-support.svelte'));
+vi.mock('./PinMap.svelte', () => import('./PinMap.test-support.svelte'));
 
 const people = [
   placed(1, 'Ana Example', -9.14, 38.72, {
@@ -15,9 +16,9 @@ const people = [
   placed(3, '', 178.44, -18.14, { address: '1 Example Road, Suva', pin_source: 'saved_point' }),
 ];
 
-function setup(props: { query?: string; chosen?: number[] } = {}, respond = () => Response.json({ people })) {
-  const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn() };
-  const client = createAPIClient(async () => respond());
+function setup(props: { query?: string; chosen?: number[] } = {}, respond: (request: Request) => Response = () => Response.json({ people, unplaced: [] })) {
+  const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn(), onClearQuery: vi.fn() };
+  const client = createAPIClient(async (input) => respond(input as Request));
   const view = render(MapWorkspace, { client, query: '', chosen: [], ...handlers, ...props });
   return { ...handlers, ...view };
 }
@@ -68,7 +69,7 @@ describe('MapWorkspace', () => {
     [{ query: 'harbour' }, '1 in view, of 1 on the map'],
     [{ query: 'lisbon' }, '2 in view, of 2 on the map'],
     [{ query: 'alfama' }, '1 in view, of 1 on the map'],
-    [{ query: 'nowhere' }, 'No one matches “nowhere”'],
+    [{ query: 'nowhere' }, 'No one on the map matches “nowhere”'],
     [{ chosen: [99] }, 'None of the chosen people are on the map'],
   ])('says what %o leaves on the map', async (props, expected) => {
     setup(props);
@@ -76,7 +77,7 @@ describe('MapWorkspace', () => {
   });
 
   it('names someone saved nearer a pole than the map reaches by their own coordinates', async () => {
-    setup({ query: '89, 12' }, () => Response.json({ people: [placed(4, 'Pole Example', 12, 89)] }));
+    setup({ query: '89, 12' }, () => Response.json({ people: [placed(4, 'Pole Example', 12, 89)], unplaced: [] }));
     expect(await status('No one in view')).toBeTruthy();
   });
 
@@ -122,7 +123,7 @@ describe('MapWorkspace', () => {
   });
 
   it('says how to place a person when no one is on the map', async () => {
-    setup({}, () => Response.json({ people: [] }));
+    setup({}, () => Response.json({ people: [], unplaced: [] }));
     expect(await screen.findByText('No one is on the map yet')).toBeTruthy();
     expect(screen.getByText(/add an address with a town/)).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
@@ -130,7 +131,7 @@ describe('MapWorkspace', () => {
 
   it('offers to try again when the people cannot be loaded or the map breaks', async () => {
     let failing = true;
-    setup({}, () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ people })));
+    setup({}, () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ people, unplaced: [] })));
     expect(await screen.findByText('Error code: 500')).toBeTruthy();
     expect(screen.getByText("Can't load the map")).toBeTruthy();
 
@@ -143,5 +144,80 @@ describe('MapWorkspace', () => {
     expect(screen.queryByRole('region', { name: 'World map' })).toBeNull();
     await press('Try again');
     await status('3 in view, of 3 on the map');
+  });
+
+  const unplaced = [
+    { id: 7, display_name: 'Sam Example', address: '14 Example Row, Nowhere', reason: 'town_not_found' },
+    { id: 8, display_name: '', address: 'PO Box 3', reason: 'no_town' },
+  ];
+
+  it.each([
+    [{ query: 'nowhere' }, '2 not on the map'],
+    [{ chosen: [1, 8] }, '1 not on the map'],
+  ])('counts the people %o leaves off the map', async (props, expected) => {
+    setup(props, () => Response.json({ people, unplaced }));
+    expect(await screen.findByRole('button', { name: expected })).toBeTruthy();
+  });
+
+  it('lists who is not on the map and why, even with nobody placed', async () => {
+    setup({}, () => Response.json({ people: [], unplaced }));
+    await screen.findByText('No one is on the map yet');
+    await press('2 not on the map');
+    const list = screen.getByRole('dialog', { name: 'Not on the map' });
+    expect([...list.querySelectorAll('li .text')].map((row) => [...row.children].map((line) => line.textContent))).toEqual([
+      ['Person 8', 'PO Box 3', 'This address names no town'],
+      ['Sam Example', '14 Example Row, Nowhere', "Can't match this address to one town"],
+    ]);
+    expect(within(list).getByRole('button', { name: 'Set location for Sam Example' })).toBeTruthy();
+  });
+
+  const profile = (id: number, extra: Record<string, unknown> = {}) => ({
+    addresses: [{
+      person_id: id, address_kind: 'postal', original_value: '1 Example Road, Suva', free_text: '1 Example Road, Suva',
+      envelope: { id: 9, ordinal: 0, source: 'user', vcard: {} }, ...extra,
+    }],
+  });
+
+  it('reloads after a location is set and shows the person', async () => {
+    let saved = false;
+    const { onClearQuery, rerender } = setup({ query: 'Harbour' }, (request) => {
+      if (request.url.includes('/profile')) {
+        saved ||= request.method === 'PATCH';
+        return Response.json(profile(7), { headers: { ETag: '"1"' } });
+      }
+      return Response.json(saved
+        ? { people: [...people, placed(7, 'Sam Example', -9.4, 38.8, { pin_source: 'saved_point' })], unplaced: [] }
+        : { people, unplaced: unplaced.slice(0, 1) });
+    });
+    onClearQuery.mockImplementation(() => rerender({ query: '' }));
+    await fireEvent.click(await screen.findByRole('button', { name: '1 not on the map' }));
+    await press('Set location for Sam Example');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Drag the pin' }));
+    await press('Save');
+
+    await vi.waitFor(() => expect(onClearQuery).toHaveBeenCalledOnce());
+    await status('4 in view, of 4 on the map');
+    await vi.waitFor(() => expect(canvas().textContent).toContain('show 7'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: /not on the map/ })).toBeNull();
+  });
+
+  it('moves focus to the count when the last pin is removed', async () => {
+    let removed = false;
+    setup({}, (request) => {
+      if (request.url.includes('/profile')) {
+        removed ||= request.method === 'PATCH';
+        return Response.json(profile(3, { geo_uri: 'geo:-18.14,178.44' }), { headers: { ETag: '"1"' } });
+      }
+      return Response.json(removed
+        ? { people: [], unplaced: [{ id: 3, display_name: 'Cy Example', address: '1 Example Road, Suva', reason: 'town_not_found' }] }
+        : { people: [people[2]], unplaced: [] });
+    });
+    await status('1 in view, of 1 on the map');
+    await press('Adjust pin from the map');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Use address again' }));
+
+    const count = await screen.findByRole('button', { name: '1 not on the map' });
+    await vi.waitFor(() => expect(document.activeElement).toBe(count));
   });
 });

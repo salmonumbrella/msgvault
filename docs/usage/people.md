@@ -702,9 +702,47 @@ Separate the town with commas, as in `Austin, TX` or
 other name, so write `Newcastle, England` to get Newcastle upon Tyne. Check the
 place on the person's card to spot a wrong guess.
 
-The page doesn't list people it couldn't place; the
-[map API](../api-server.md#get-apiv1mappeople) does, under `unplaced`. The usual
-causes are:
+### Move a pin
+
+If a pin is in the wrong place, open the person's card and choose **Adjust pin**.
+Move the pin in any of these ways, then choose **Save**:
+
+- Drag it, or click the map where it belongs.
+- Press `Tab` until you reach the pin, then use the arrow keys. Hold `Shift` for
+  bigger steps.
+- Type a town in **Find a place** and choose **Find**. The pin goes to the first
+  match in the built-in list, which has towns but no streets.
+
+msgvault saves the point with the address the map uses and leaves the rest of the
+address as it is. The profile's history keeps the earlier version. If the person
+changed elsewhere while the dialog was open, nothing is saved: close it and try
+again.
+
+To remove a saved point, open **Adjust pin** and choose **Use address again**. The
+map then uses the town in the address, or takes the person off the map if it can't
+find one.
+
+If you publish the person to a CardDAV address book, the next publication includes
+the change. If msgvault inferred the address,
+[review it](people-carddav.md#review-inferred-changes-before-they-are-exported) first.
+Address books that use vCard 3 don't receive the point.
+
+### People who aren't on the map
+
+If the map can't place someone's address, the page shows a count, such as
+**3 not on the map**. Choose it to see each person's name, address, and the reason.
+The count leaves out people without an address. **Filter people** doesn’t change the count or the list.
+
+**Set location** opens the same dialog as **Adjust pin**. **Find a place** starts
+with a guess at the town from the address. You can change it. Choose **Find** or
+click the map to add a pin, then choose **Save**. Saving clears **Filter people**
+if it would hide the person. If the browser can't draw the map, **Find a place**
+still works.
+
+The [map API](../api-server.md#get-apiv1mappeople) lists everyone it couldn't place
+under `unplaced`.
+
+You can also fix the address itself. The usual problems are:
 
 - **No region or country** (`12 Example Road, Lisbon`): add one, as in
   `12 Example Road, Lisbon, Portugal`.
@@ -712,9 +750,9 @@ causes are:
   as in `Marbella, Spain`.
 - **Only a town, whose name a larger city also uses** (`Roma`): add the region or
   country.
-- **A town missing from the built-in list**, such as a small village: unless the
-  address has saved coordinates, it stays unplaced or gets the pin of another
-  town named beside it.
+- **A town missing from the built-in list**, such as a small village: set the
+  location yourself. Without a saved point, the person stays off the map or gets
+  the pin of another town named in the address.
 
 Addresses synced from an address book don't reach profiles yet, so the map
 doesn't use them. Add an address with `msgvault person create --address` or

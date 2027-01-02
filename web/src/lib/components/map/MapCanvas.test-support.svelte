@@ -3,7 +3,7 @@
   import { onMount, untrack, type ComponentProps } from 'svelte';
   import type MapCanvas from './MapCanvas.svelte';
 
-  let { people, camera, onMove, onOpenPerson, onUnsupported, onFailed }: ComponentProps<typeof MapCanvas> = $props();
+  let { people, camera, onMove, onOpenPerson, onUnsupported, onFailed, onAdjustPin }: ComponentProps<typeof MapCanvas> = $props();
   const openedAt = untrack(() => camera);
   let asked = $state('');
 
@@ -18,6 +18,7 @@
   <button onclick={() => onMove([-10, 35, -8, 42], [-9, 38.7, 6])}>Look at Lisbon</button>
   <button onclick={() => onMove([-40, 0, -30, 10], [-35, 5, 6])}>Look at open sea</button>
   <button onclick={() => onOpenPerson(1)}>Open from the map</button>
+  <button onclick={() => onAdjustPin?.(people[0]!)}>Adjust pin from the map</button>
   <button onclick={onUnsupported}>Lose WebGL</button>
   <button onclick={onFailed}>Break the map</button>
 </section>
