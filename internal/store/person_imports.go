@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"regexp"
 	"slices"
@@ -304,6 +305,11 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 		}
 	}
 	err = write(nil, true)
+	if err == nil {
+		if _, scanErr := s.scanPersonDuplicates(ctx, report.ID); scanErr != nil {
+			slog.WarnContext(ctx, "Could not check saved people for duplicates", "error", scanErr)
+		}
+	}
 	return report, err
 }
 

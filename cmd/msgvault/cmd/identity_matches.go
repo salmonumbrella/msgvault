@@ -17,7 +17,21 @@ import (
 
 func newIdentityMatchesCommand() *cobra.Command {
 	command := &cobra.Command{Use: "matches", Short: "Review suggested identity matches", Args: cobra.NoArgs}
-	command.AddCommand(newIdentityMatchesListCommand())
+	scan := &cobra.Command{Use: "scan", Short: "Find possible duplicates among saved people", Args: cobra.NoArgs,
+		Long: `Compare all saved people by email, phone and name, and add likely copies for review.
+Nothing is merged. A contacts import checks only the people in its file.`}
+	clioutput.BindResult(scan, func(cmd *cobra.Command, _ []string) (*generated.PersonDuplicateScanResult, error) {
+		client, _, err := OpenHTTPStore(cmd.Context())
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = client.Close() }()
+		return client.ScanIdentityMatches(cmd.Context())
+	}, clioutput.WriteCompactJSON, func(w io.Writer, r *generated.PersonDuplicateScanResult) error {
+		_, _ = fmt.Fprintf(w, "Checked %d saved people. Possible duplicates: %d added.\n", r.PeopleChecked, r.CandidatesAdded)
+		return nil
+	})
+	command.AddCommand(scan, newIdentityMatchesListCommand())
 	command.AddCommand(newIdentityMatchesShowCommand())
 	command.AddCommand(newIdentityMatchesDecisionCommand("accept"))
 	command.AddCommand(newIdentityMatchesDecisionCommand("reject"))
@@ -171,11 +185,15 @@ func identityMatchDecisionView(response any, candidate *generated.IdentityMatchC
 
 func writeIdentityMatchesTable(w io.Writer, response *generated.IdentityMatchCandidatesResponse) error {
 	tw := newTableWriter(w)
-	_, _ = fmt.Fprintln(tw, "ID\tSTATE\tENDPOINTS\tBASIS\tEVIDENCE\tREVIEW TOKEN\tBLOCKER")
+	_, _ = fmt.Fprintln(tw, "ID\tSTATE\tENDPOINTS\tBASIS\tMATCH\tREASON\tEVIDENCE\tREVIEW TOKEN\tBLOCKER")
 	for _, candidate := range response.Candidates {
-		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s:%d → %s:%d\t%s\t%d\t%s\t%s\n",
+		var tier, reason string
+		if v := candidate.Review; v != nil {
+			tier, reason = string(v.Tier), v.Reason
+		}
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s:%d → %s:%d\t%s\t%s\t%s\t%d\t%s\t%s\n",
 			candidate.ID, candidate.State, candidate.LeftKind, candidate.LeftID,
-			candidate.RightKind, candidate.RightID, candidate.Basis,
+			candidate.RightKind, candidate.RightID, candidate.Basis, textutil.SanitizeTerminal(tier), textutil.SanitizeTerminal(reason),
 			len(candidate.Evidence), textutil.SanitizeTerminal(stringOrEmpty(candidate.ReviewToken)),
 			textutil.SanitizeTerminal(stringOrEmpty(candidate.Blocker)))
 	}
@@ -190,6 +208,22 @@ func writeIdentityMatchDetail(w io.Writer, c *generated.IdentityMatchCandidate) 
 		c.ID, c.LeftKind, c.LeftID, c.RightKind, c.RightID, c.State, c.Basis,
 		len(c.Evidence), textutil.SanitizeTerminal(stringOrEmpty(c.ReviewToken))); err != nil {
 		return fmt.Errorf("write identity match detail: %w", err)
+	}
+	if v := c.Review; v != nil {
+		side := func(p generated.PersonDuplicateSide) string {
+			if p.Detail != "" {
+				return textutil.SanitizeTerminal(p.Name + " (" + p.Detail + ")")
+			}
+			return textutil.SanitizeTerminal(p.Name)
+		}
+		if _, err := fmt.Fprintf(w, "Left: %s\nRight: %s\nMatch: %s. %s\n", side(v.Left), side(v.Right), v.Tier, textutil.SanitizeTerminal(v.Reason)); err != nil {
+			return fmt.Errorf("write identity match review: %w", err)
+		}
+		for _, caution := range v.Cautions {
+			if _, err := fmt.Fprintln(w, "Caution:", textutil.SanitizeTerminal(caution)); err != nil {
+				return fmt.Errorf("write identity match caution: %w", err)
+			}
+		}
 	}
 	for _, evidence := range c.Evidence {
 		if _, err := fmt.Fprintf(w, "  - %s (%s; %d archive source(s))",

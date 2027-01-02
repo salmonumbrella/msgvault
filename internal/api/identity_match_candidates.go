@@ -29,6 +29,7 @@ const (
 // IdentityMatchStore is the feature-local capability for reviewable identity
 // match candidates.
 type IdentityMatchStore interface {
+	ScanPersonDuplicatesContext(ctx context.Context) (store.PersonDuplicateScanResult, error)
 	ListIdentityMatchReviewsContext(
 		ctx context.Context, states []store.IdentityMatchState, limit, offset int,
 	) ([]store.IdentityMatchCandidate, error)
@@ -75,6 +76,12 @@ type IdentityMatchRejectResponse struct {
 }
 
 func registerIdentityMatchRoutes(api huma.API) {
+	scan := rawAPIV1Operation("scanIdentityMatchCandidates", http.MethodPost,
+		"/identity/match-candidates/scan", "Find possible duplicates among saved people")
+	scan.Responses = apiwire.JSONResponsesFor[store.PersonDuplicateScanResult](api)
+	apiwire.AddErrorResponses(api, scan.Responses, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, scan, withServer((*Server).handleScanIdentityMatchCandidates))
+
 	list := rawAPIV1Operation("listIdentityMatchCandidates", http.MethodGet,
 		"/identity/match-candidates", "List reviewable identity match candidates")
 	list.Description = "Candidates are evidence-backed suggestions, never applied links. " +
@@ -113,6 +120,19 @@ func registerIdentityMatchRoutes(api huma.API) {
 			apiwire.RegisterRawRoute(api, op, withServer((*Server).handleReviewedIdentityMatchReject))
 		}
 	}
+}
+
+func (s *Server) handleScanIdentityMatchCandidates(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.identityMatchStore(w)
+	if !ok {
+		return
+	}
+	result, err := st.ScanPersonDuplicatesContext(r.Context())
+	if err != nil {
+		s.writeIdentityMatchError(w, err)
+		return
+	}
+	apiwire.WriteJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleListIdentityMatchCandidates(w http.ResponseWriter, r *http.Request) {

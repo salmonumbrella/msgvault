@@ -3,6 +3,7 @@ package daemonclient
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	apiclient "go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -68,4 +69,22 @@ func (c *Client) RejectIdentityMatch(ctx context.Context, id int64, token string
 		return nil, errors.New("identity match rejection response was empty")
 	}
 	return response.JSON200, nil
+}
+
+func (c *Client) ScanIdentityMatches(ctx context.Context) (*generated.PersonDuplicateScanResult, error) {
+	scan := *c
+	scan.httpClient, scan.typedClient = httpClientWithoutTimeout(c.httpClient), nil
+	r, err := APIResponse(&scan, func(api *apiclient.Client) (*generated.ScanIdentityMatchCandidatesResp, error) {
+		return api.ScanIdentityMatchCandidatesWithResponse(ctx)
+	})
+	if e, ok := errors.AsType[*APIError](err); ok && e.Status == http.StatusNotFound {
+		return nil, errors.New("this server can't check saved people for duplicates yet. Update the daemon and try again")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if r.JSON200 == nil {
+		return nil, errors.New("identity match scan response was empty")
+	}
+	return r.JSON200, nil
 }

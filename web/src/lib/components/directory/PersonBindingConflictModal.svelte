@@ -32,11 +32,13 @@
   interface Props {
     client: APIClient;
     conflict: ValidatedPersonMergeRequired;
+    /** What tells the people apart, such as an email address, keyed by person ID. */
+    details?: Record<number, string>;
     onOpenProfile: (personID: number) => void;
     onSuccess: (success: PersonMergeSuccess) => void | Promise<void>;
     onClose: () => void;
   }
-  let { client, conflict, onOpenProfile, onSuccess, onClose }: Props = $props();
+  let { client, conflict, details = {}, onOpenProfile, onSuccess, onClose }: Props = $props();
   let profiles = $state<[Profile, Profile]>(untrack(() => [conflict.profiles[0], conflict.profiles[1]]));
   let survivorID = $state<number | null>(null);
   let confirmed = $state(false);
@@ -247,8 +249,10 @@
 
     <div class="profiles">
       {#each profiles as profile (profile.person.id)}
+        {@const detail = details[profile.person.id]}
         <article>
           <strong>{profileName(profile)}</strong>
+          {#if detail && detail !== profileName(profile)}<span>{detail}</span>{/if}
           <span>Person {profile.person.id}, revision {profile.person.revision}</span>
           <Button
             surface="soft"
@@ -334,6 +338,7 @@
   article span {
     color: var(--text-muted);
     font-size: var(--font-size-sm);
+    overflow-wrap: anywhere;
   }
   .feedback {
     display: grid;

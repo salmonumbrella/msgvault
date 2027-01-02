@@ -4,6 +4,7 @@
 import type { IdentityMatchEvidence } from "./identityMatchEvidence";
 import type { IdentityMatchPersonBinding } from "./identityMatchPersonBinding";
 import type { IdentityMatchSourceSupport } from "./identityMatchSourceSupport";
+import type { PersonDuplicateReview } from "./personDuplicateReview";
 
 export interface IdentityMatchCandidate {
   actionable: boolean;
@@ -21,6 +22,7 @@ export interface IdentityMatchCandidate {
   left_person?: IdentityMatchPersonBinding;
   normalized_value?: string;
   notes?: string;
+  review?: PersonDuplicateReview;
   review_token?: string;
   right_id: number;
   right_kind: string;

@@ -18,13 +18,13 @@
     return parts.filter(Boolean).join(' · ');
   }
 
+  const tierLabel = { very_likely: 'Very likely', likely: 'Likely', check_carefully: 'Check carefully' };
+
   /** The reason and matched value on a pair card. */
-  function basisLine(candidate: {
-    basis: string;
-    normalized_value?: string;
-  }): string {
+  function basisLine(candidate: IdentityMatchCandidate): string {
     const basis = identityBasisLabel(candidate.basis);
-    const label = basis.replace(/^./, letter => letter.toUpperCase());
+    const { review } = candidate;
+    const label = review ? `${tierLabel[review.tier]} · ${review.reason}` : basis.replace(/^./, letter => letter.toUpperCase());
     return candidate.normalized_value ? `${label}: ${candidate.normalized_value}` : label;
   }
 
@@ -108,14 +108,16 @@
         {@const decided = history || candidate.state in decidedLabel}
         <li id={`duplicate-${candidate.id}`} class="card" tabindex="-1" aria-label={`${nameOf(pair[0])} and ${nameOf(pair[1])}`}>
           <div class="people">
-            {#each pair as id (id)}
+            {#each pair as id, index (id)}
               {@const summary = summaryOf(id)}
               <div class="person">
                 {#if summary && summary !== 'failed'}<IdentityAvatar label={summary.name} seed={id} size={32} />{:else}<span class="avatar-placeholder" aria-hidden="true"></span>{/if}
                 <div class="text">
                   {#if summary && summary !== 'failed'}
+                    {@const saved = id.startsWith('person:') ? candidate.review?.[index === 0 ? 'left' : 'right'].detail : ''}
+                    {@const detail = saved || summary.address}
                     <span class="name">{summary.name}</span>
-                    {#if summary.address !== summary.name}<span class="detail">{summary.address}</span>{/if}
+                    {#if detail !== summary.name}<span class="detail">{detail}</span>{/if}
                     <span class="detail" data-mono>{joinParts([summary.lastAt ? formatRelativeTime(summary.lastAt) : '', summary.count === undefined ? '' : messageCount(summary.count)])}</span>
                   {:else}
                     <span class="name placeholder" aria-hidden="true">&nbsp;</span>
@@ -130,10 +132,13 @@
             <span class="basis">
               {#if decided}
                 {candidate.application_pending ? 'Merge pending' : decidedLabel[candidate.state] ?? candidate.state} · {formatRelativeTime(candidate.decided_at ?? candidate.updated_at)}
-              {:else if conflicted(candidate)}
-                {basisLine(candidate)}. {blockerLine(candidate.blocker)}
+              {:else if candidate.review}
+                {@const blocker = conflicted(candidate) ? blockerLine(candidate.blocker) : ''}
+                <span class="reason">{basisLine(candidate)}</span>
+                {#if candidate.review.cautions.length}<span class="cautions">{candidate.review.cautions.join(' · ')}</span>{/if}
+                {#if blocker}<span class="blocker">{blocker}</span>{/if}
               {:else}
-                {basisLine(candidate)}
+                {basisLine(candidate)}{conflicted(candidate) ? `. ${blockerLine(candidate.blocker)}` : ''}
               {/if}
             </span>
             {#if !decided}
@@ -256,6 +261,10 @@
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
   }
+
+  .reason, .cautions, .blocker { display: block; }
+  .reason { color: var(--text-primary); }
+  .blocker { color: var(--text-muted); }
 
   .status {
     margin: 0;

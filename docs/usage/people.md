@@ -83,7 +83,8 @@ completed save with the same token, it gets the original report, even if
 you’ve since edited, merged or split a profile.
 
 **A newer Facebook export adds every friend again.** Facebook supplies
-names without addresses. Check **New** before saving.
+names without addresses. Check **New** before saving. Copies of
+anyone listed with a first and last name then wait in **Possible duplicates**.
 
 Each file can contain up to 5,000 named entries and weigh up to 10 MiB.
 For a large address book, export smaller selections or turn off photo export
@@ -134,7 +135,8 @@ stay saved. Identical bytes let msgvault find each saved entry by its position,
 even after a merge. If an address has moved to someone else, the entry goes
 to review without creating another person. Any change to the file starts a
 fresh comparison by address. Contacts with no address or only a shared one
-can appear twice.
+can appear twice. Each completed import
+[checks the people in the file for duplicates](#review-identity-matches).
 
 ## Create a person
 
@@ -332,6 +334,47 @@ attendee email and a proposed phone already exists in the archive; see
 [duplicate Contacts review](/docs/usage/meetings/#review-duplicate-contacts-cards).
 Inspect the endpoints, archive evidence, and blockers before deciding.
 
+msgvault also looks for the same person saved twice. Each completed contacts
+file import compares the people in that file with everyone you have saved.
+Previews, CardDAV syncs and edits don't check. To check everyone, run:
+
+```bash
+msgvault identity matches scan
+```
+
+If this check fails after an import, the import still succeeds and msgvault logs a warning; run `msgvault identity matches scan` to check again.
+
+Two saved people become a pair when they share a current email or phone, on
+the profile or a linked account, or when their names match:
+
+- the same name
+- the same first and last name, with a middle name added to one
+- the same last name, with first names of at least four letters that differ by
+  one small spelling change
+
+These never make a pair:
+
+- a matching name that is only one word, or an email address used as a name
+- matching names where one has Jr., Sr., II, III or IV and the other doesn't, or
+  has a different one, unless they share an email or phone
+- an email or phone found on more than 20 saved people, unless their names match
+- people you already chose to keep separate, or split after a merge
+
+The check only adds pairs and never merges anyone. Each pair shows a reason, any
+cautions and one of three levels:
+
+| Level | Meaning |
+|---|---|
+| **Very likely** | Same email, phone or account ID, with no cautions |
+| **Likely** | Two saved people with the same name, or a middle name added, with no cautions |
+| **Check carefully** | Any caution, an address-book card that fits several saved people, an email or phone no longer on both saved people, or a weaker reason such as a similar spelling, username or shared conversation |
+
+Cautions point out different first names, Jr. and Sr., an email or phone shared
+by more than two saved people, a shared inbox such as `info@example.com`, and,
+for name matches, different employers or places. If the email or phone behind a
+pair is no longer on both saved people, the pair stays and its reason reads
+**Email not on both people** or **Phone not on both people**.
+
 The archive-observation seeder skips email addresses seen on more than 20
 participants because they create too many low-value pairs.
 
@@ -348,7 +391,7 @@ evidence changes before you submit, msgvault rejects the decision as stale; run
 `show` again and use its current token. Accepting a candidate applies the
 participant link in the same guarded operation. A link into one saved profile
 extends its participant bindings, while a candidate spanning two different saved
-profiles requires a separate person merge review.
+profiles requires a separate [person merge](#merge-duplicate-profiles-and-reverse-a-merge).
 
 In the Web UI, open **People → Filter → Possible duplicates**. A stale decision
 refreshes the pair. Review the changed evidence before choosing **Merge** or

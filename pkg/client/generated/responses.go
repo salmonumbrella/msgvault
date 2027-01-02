@@ -1671,6 +1671,12 @@ type ListIdentityMatchCandidatesErrorResponse = ErrorResponse
 
 type ListIdentityMatchCandidatesErrorResponseJSON = ErrorResponse
 
+type ScanIdentityMatchCandidatesResponse = PersonDuplicateScanResult
+
+type ScanIdentityMatchCandidatesErrorResponse = ErrorResponse
+
+type ScanIdentityMatchCandidatesErrorResponseJSON = ErrorResponse
+
 type GetIdentityMatchCandidateResponse = IdentityMatchCandidate
 
 type GetIdentityMatchCandidateErrorResponse = ErrorResponse
@@ -6098,6 +6104,15 @@ type ListIdentityMatchCandidatesResp struct {
 	JSON200      *ListIdentityMatchCandidatesResponse
 	JSON503      *ListIdentityMatchCandidatesErrorResponse
 	JSONDefault  *ListIdentityMatchCandidatesErrorResponseJSON
+}
+
+type ScanIdentityMatchCandidatesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ScanIdentityMatchCandidatesResponse
+	JSON503      *ScanIdentityMatchCandidatesErrorResponse
+	JSONDefault  *ScanIdentityMatchCandidatesErrorResponseJSON
 }
 
 type GetIdentityMatchCandidateResp struct {

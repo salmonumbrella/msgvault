@@ -583,7 +583,11 @@ You can manage organizations, connection types, and field definitions under
 **Settings → People**, where catalog edits save immediately.
 
 To review potential merges, choose **Filter → Possible duplicates** and compare
-names, addresses, activity, and evidence. The People badge counts waiting pairs
+names, addresses, activity, and evidence. Each pair reads **Very likely**,
+**Likely** or **Check carefully**, with the reason and any cautions. Saved people
+show an email or phone, or else their employer; both may show the same one. See
+[what makes a pair and what each level means](/docs/usage/people/#review-identity-matches).
+The People badge counts waiting pairs
 and displays **500+** once it reaches 500. Both **Merge** and **Keep separate**
 offer **Undo** before recording your decision, and **History** lists earlier
 decisions. Merging two saved profiles requires choosing a survivor and then

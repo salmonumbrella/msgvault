@@ -216,6 +216,26 @@ describe('DirectoryReviewController', () => {
     expect(controller.mergeRequired).toBeNull();
   });
 
+  it('keeps what each card side showed for the survivor choice', async () => {
+    const controller = new DirectoryReviewController(createAPIClient(async () => Response.json({
+      error: 'person_merge_required', message: 'Choose a survivor',
+      profiles: [{ person: person(7), etag: '"person-7-r4"' }, { person: person(9), etag: '"person-9-r2"' }],
+    }, { status: 409 })));
+    const row = {
+      ...candidate(17), left_kind: 'person', left_id: 7, right_kind: 'participant', right_id: 2, right_person: { person_id: 9, revision: 2 },
+      review: { tier: 'likely' as const, reason: 'Same name', cautions: [], left: { name: 'Ben Sample', detail: 'North Co' }, right: { name: 'Ben Sample', detail: '' } },
+    };
+    controller.rows = [row];
+    controller.summaries.set('person:7', { id: 7, name: 'Ben Sample', address: 'Saved person', lastAt: null });
+    controller.summaries.set('participant:2', { id: 2, name: 'Ben Sample', address: 'ben@example.com', lastAt: null });
+    try {
+      await controller.queueDecision(row, 'accept');
+      controller.rows = [];
+      await controller.settleDecision();
+      expect(controller.mergeRequired?.details).toEqual({ 7: 'North Co', 9: 'ben@example.com' });
+    } finally { controller.destroy(); }
+  });
+
   it('finishes a saved pair when the merge removes it from review', async () => {
     const controller = new DirectoryReviewController(createAPIClient(async () => page([])));
     controller.rows = [candidate(17)];

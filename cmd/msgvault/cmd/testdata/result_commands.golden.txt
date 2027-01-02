@@ -612,9 +612,13 @@ ATTACHMENT  MESSAGE  CONVERSATION  SOURCE  DATE                  FILE      MIME 
 Candidate limit reached; suggestions may be incomplete.
 $ msgvault person files 7 --fuzzy-filename --filename menu --json
 {"candidate_limit_reached":true,"index_revision":"r1","suggestions":[{"content_available":true,"content_state":"available","conversation_id":33,"filename":"menu.pdf","filename_match":"substring","id":31,"message_id":32,"mime_family":"pdf","mime_type":"application/pdf","occurred_at":"2026-08-20T12:30:00Z","person_provenance":{"directions":["from_person"],"participant_ids":[1],"roles":["from"]},"size_bytes":10,"source_id":34}]}
+$ msgvault identity matches scan
+Checked 4 saved people. Possible duplicates: 1 added.
+$ msgvault identity matches scan --json
+{"candidates_added":1,"people_checked":4}
 $ msgvault identity matches list
-ID  STATE      ENDPOINTS                      BASIS        EVIDENCE  REVIEW TOKEN  BLOCKER
-21  candidate  participant:1 → participant:2  exact_email  1         token-21      shared_address
+ID  STATE      ENDPOINTS                      BASIS        MATCH  REASON  EVIDENCE  REVIEW TOKEN  BLOCKER
+21  candidate  participant:1 → participant:2  exact_email                 1         token-21      shared_address
 $ msgvault identity matches list --json
 {"candidates":[{"actionable":true,"application_pending":false,"basis":"exact_email","blocker":"shared_address","created_at":"2026-07-30T12:00:00Z","evidence":[{"candidate_id":0,"created_at":"0001-01-01T00:00:00Z","detail":"alex@example.com","evidence_kind":"email","id":0,"source":"archive"}],"id":21,"left_id":1,"left_kind":"participant","review_token":"token-21","right_id":2,"right_kind":"participant","source":"archive","state":"candidate","updated_at":"2026-07-30T12:00:00Z"}],"limit":100,"offset":0}
 $ msgvault identity matches show 21

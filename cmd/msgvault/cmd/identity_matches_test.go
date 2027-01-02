@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/msgvault/internal/daemonclient"
 )
 
-const identityMatchesCLICandidate = `{"id":17,"left_kind":"participant","left_id":7,"right_kind":"participant","right_id":8,"basis":"email","source":"archive_observation","state":"candidate","review_token":"review-token-17","actionable":true,"application_pending":false,"evidence":[{"id":4,"candidate_id":17,"evidence_kind":"email","source":"archive_observation","created_at":"2026-01-01T00:00:00Z"}],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
+const identityMatchesCLICandidate = `{"id":17,"review":{"tier":"check_carefully","reason":"Same email address","cautions":["A shared inbox"],"left":{"name":"Ada","detail":"North Co"},"right":{"name":"Ben","detail":""}},"left_kind":"participant","left_id":7,"right_kind":"participant","right_id":8,"basis":"email","source":"archive_observation","state":"candidate","review_token":"review-token-17","actionable":true,"application_pending":false,"evidence":[{"id":4,"candidate_id":17,"evidence_kind":"email","source":"archive_observation","created_at":"2026-01-01T00:00:00Z"}],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
 
 func runIdentityMatchesCLI(ctx context.Context, t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
@@ -75,7 +75,15 @@ func TestIdentityMatchesCLIReviewUsesDaemonRoutes(t *testing.T) {
 	t.Cleanup(server.Close)
 	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
 
-	out, err := runIdentityMatchesCLI(ctx, t, "", "list", "--state", "candidate", "--limit", "2", "--offset", "3", "--json")
+	_, err := runIdentityMatchesCLI(ctx, t, "", "scan")
+	require.ErrorContains(err, "Update the daemon")
+	assert.Equal("POST", (<-requests).method)
+	out, err := runIdentityMatchesCLI(ctx, t, "", "list")
+	require.NoError(err)
+	assert.Contains(out, "check_carefully")
+	assert.Contains(out, "Same email address")
+	<-requests
+	out, err = runIdentityMatchesCLI(ctx, t, "", "list", "--state", "candidate", "--limit", "2", "--offset", "3", "--json")
 	require.NoError(err)
 	assert.Contains(out, `"review_token":"review-token-17"`)
 	list := <-requests
@@ -91,6 +99,10 @@ func TestIdentityMatchesCLIReviewUsesDaemonRoutes(t *testing.T) {
 	require.NoError(err)
 	assert.Contains(out, "Review token: review-token-17")
 	assert.Contains(out, "- email")
+	assert.Contains(out, "Left: Ada (North Co)")
+	assert.Contains(out, "Right: Ben")
+	assert.Contains(out, "Match: check_carefully. Same email address")
+	assert.Contains(out, "Caution: A shared inbox")
 	assert.Equal("/api/v1/identity/match-candidates/17", (<-requests).path)
 
 	out, err = runIdentityMatchesCLI(ctx, t, "", "accept", "17", "--review-token", "review-token-17", "--json")

@@ -144,23 +144,41 @@ func cardDAVIMessageCloudPhone(user string) string {
 }
 
 func (s *Store) normalizedMemberContacts(ctx context.Context, q *loggedTx, members []int64) ([]personCreateContactPoint, error) {
-	placeholders, args := sortedIDPlaceholders(members)
-	rows, err := q.QueryContext(ctx, `SELECT kind, value, CAST(NULL AS TEXT) FROM (`+s.observedContacts(true)+`) o
-		WHERE participant_id IN (`+placeholders+`)
-		UNION ALL SELECT 'phone', '', `+s.cardDAVIMessageCloudUserSQL()+` FROM participant_identifiers pi
-		WHERE pi.participant_id IN (`+placeholders+`) AND pi.identifier_type = 'beeper'
-		AND pi.scope_kind IS NULL AND pi.scope_value IS NULL`, slices.Concat(args, args)...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
 	var points []personCreateContactPoint
 	seen := make(map[string]bool)
+	err := s.eachMemberContact(ctx, q, members, "", nil, func(_ int64, point personCreateContactPoint) {
+		if key := serviceFormattedContactKey(point.kind, point.normalized); !seen[key] {
+			seen[key] = true
+			points = append(points, point)
+		}
+	})
+	return points, err
+}
+
+func (s *Store) eachMemberContact(ctx context.Context, q *loggedTx, members []int64, where string, params []any, visit func(int64, personCreateContactPoint)) error {
+	if len(members) == 0 {
+		return nil
+	}
+	filter, args, err := s.meetingIDsMembership("participant_id", members)
+	if err != nil {
+		return err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT participant_id,kind,value,bridge FROM (
+ SELECT participant_id, kind, value, CAST(NULL AS TEXT) AS bridge FROM (`+s.observedContacts(true)+`) o
+ UNION ALL SELECT pi.participant_id, 'phone', '', `+s.cardDAVIMessageCloudUserSQL()+` FROM participant_identifiers pi
+ WHERE pi.identifier_type = 'beeper' AND pi.scope_kind IS NULL AND pi.scope_value IS NULL
+ ) contacts WHERE `+filter+where, append(args, params...)...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
 	for rows.Next() {
 		var point personCreateContactPoint
+		var id int64
 		var user *string
-		if err := rows.Scan(&point.kind, &point.value, &user); err != nil {
-			return nil, err
+		if err := rows.Scan(&id, &point.kind, &point.value, &user); err != nil {
+			return err
 		}
 		if user != nil {
 			point.value = cardDAVIMessageCloudPhone(*user)
@@ -170,14 +188,11 @@ func (s *Store) normalizedMemberContacts(ctx context.Context, q *loggedTx, membe
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if key := serviceFormattedContactKey(point.kind, point.normalized); !seen[key] {
-			seen[key] = true
-			points = append(points, point)
-		}
+		visit(id, point)
 	}
-	return points, rows.Err()
+	return rows.Err()
 }
 
 // loadSaved reads the holders of each kind in points once, so a pass with no

@@ -39,11 +39,24 @@ func (s *Store) GetIdentityMatchReviewContext(
 		if err := populateIdentityMatchReviewContext(ctx, tx, candidate); err != nil {
 			return err
 		}
-		result = candidate
-		return nil
+		page := []IdentityMatchCandidate{*candidate}
+		result = &page[0]
+		return s.annotateMatches(ctx, tx, page)
 	})
 	return result, err
 }
+
+const matchBasisRank = ` WHEN 'stable_provider_id' THEN 1 WHEN 'email' THEN 2 WHEN 'phone' THEN 3
+ WHEN 'service_scope_username' THEN 4 WHEN 'conversation_membership' THEN 5 ELSE 6 END`
+const reviewOrder = `CASE c.basis` + matchBasisRank + `, c.id`
+
+// A merge can leave several matches for two saved people. Show only the
+// strongest open match, and none if the pair was kept separate.
+const visibleMatches = ` WHERE NOT (c.state = 'candidate' AND c.left_kind = 'person' AND c.right_kind = 'person'
+	AND EXISTS (SELECT 1 FROM identity_match_candidates k
+	WHERE k.left_kind = c.left_kind AND k.left_id = c.left_id AND k.right_kind = c.right_kind AND k.right_id = c.right_id
+	AND (k.state = 'rejected' OR (k.state = 'candidate'
+		AND (CASE k.basis` + matchBasisRank + `, k.id) < (` + reviewOrder + `)))))`
 
 func (s *Store) ListIdentityMatchReviewsContext(
 	ctx context.Context, states []IdentityMatchState, limit, offset int,
@@ -58,7 +71,7 @@ func (s *Store) ListIdentityMatchReviewsContext(
 		offset = 0
 	}
 	args := make([]any, 0, len(states)+2)
-	query := identityMatchCandidateSelect
+	query := identityMatchCandidateSelect + visibleMatches
 	if len(states) > 0 {
 		placeholders := make([]string, len(states))
 		for i, state := range states {
@@ -68,9 +81,9 @@ func (s *Store) ListIdentityMatchReviewsContext(
 			placeholders[i] = "?"
 			args = append(args, state)
 		}
-		query += ` WHERE c.state IN (` + strings.Join(placeholders, ",") + `)`
+		query += ` AND c.state IN (` + strings.Join(placeholders, ",") + `)`
 	}
-	query += ` ORDER BY c.id LIMIT ? OFFSET ?`
+	query += ` ORDER BY ` + reviewOrder + ` LIMIT ? OFFSET ?`
 	args = append(args, limit, offset)
 	result := make([]IdentityMatchCandidate, 0, limit)
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
@@ -100,7 +113,7 @@ func (s *Store) ListIdentityMatchReviewsContext(
 		if err := populateIdentityMatchReviewTokensContext(ctx, tx, result); err != nil {
 			return err
 		}
-		return nil
+		return s.annotateMatches(ctx, tx, result)
 	})
 	return result, err
 }

@@ -518,3 +518,31 @@ func identityDecisionBody(t *testing.T, srv *Server, id int64, notes string) []b
 	require.NoError(t, err)
 	return body
 }
+
+func TestDuplicateScanHTTP(t *testing.T) {
+	srv, st := newIdentityLinkTestServer(t)
+	for range 2 {
+		_, err := st.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Ben Sample"})
+		require.NoError(t, err)
+	}
+	const path = "/api/v1/identity/match-candidates"
+	assert.False(t, delegatedOperationAllowed("scanIdentityMatchCandidates"))
+	assert.False(t, remoteClientOperationAllowed("scanIdentityMatchCandidates", true))
+	assert.True(t, isLongDaemonRequest(path+"/scan"))
+	scan := personRequest(t, srv, http.MethodPost, path+"/scan", nil, "")
+	require.Equal(t, http.StatusOK, scan.Code, scan.Body.String())
+	assert.JSONEq(t, `{"people_checked":2,"candidates_added":1}`, scan.Body.String())
+	list := personRequest(t, srv, http.MethodGet, path, nil, "")
+	require.Equal(t, http.StatusOK, list.Code, list.Body.String())
+	var page IdentityMatchCandidatesResponse
+	require.NoError(t, json.Unmarshal(list.Body.Bytes(), &page))
+	require.Len(t, page.Candidates, 1)
+	pair := page.Candidates[0]
+	require.NotNil(t, pair.Review)
+	assert.Equal(t, "Same name", pair.Review.Reason)
+	show := personRequest(t, srv, http.MethodGet, fmt.Sprintf("%s/%d", path, pair.ID), nil, "")
+	require.Equal(t, http.StatusOK, show.Code, show.Body.String())
+	var got store.IdentityMatchCandidate
+	require.NoError(t, json.Unmarshal(show.Body.Bytes(), &got))
+	assert.Equal(t, pair.Review, got.Review)
+}

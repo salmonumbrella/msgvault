@@ -357,6 +357,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"retryVisualAttachmentOwner":         {},
 	"reviewAcceptIdentityMatchCandidate": {},
 	"reviewRejectIdentityMatchCandidate": {},
+	"scanIdentityMatchCandidates":        {},
 	"revokeAgentToken":                   {},
 	"runArchiveQuery":                    {},
 	"runCLI":                             {Delegated: true},

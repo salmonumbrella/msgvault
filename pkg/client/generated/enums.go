@@ -2697,6 +2697,24 @@ func (p PersonCreateInputSource) Validate() error {
 	}
 }
 
+type PersonDuplicateReviewTier string
+
+const (
+	CheckCarefully PersonDuplicateReviewTier = "check_carefully"
+	Likely         PersonDuplicateReviewTier = "likely"
+	VeryLikely     PersonDuplicateReviewTier = "very_likely"
+)
+
+// Validate checks if the PersonDuplicateReviewTier value is valid
+func (p PersonDuplicateReviewTier) Validate() error {
+	switch p {
+	case CheckCarefully, Likely, VeryLikely:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid PersonDuplicateReviewTier value, got: %v", p))
+	}
+}
+
 type PersonEnrichmentProviderSettingKind string
 
 const (

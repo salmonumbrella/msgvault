@@ -4946,13 +4946,14 @@ below takes the ID named in its arguments.
 
 ### identity matches
 
-Review archive-derived identity suggestions using a token from the current
-review snapshot:
+Find possible duplicates among saved people, and review identity suggestions
+using a token from the current review snapshot:
 
 | Command | Purpose |
 |---|---|
-| `identity matches list [--state candidate] [--limit 100] [--offset 0] [--json]` | List candidate, accepted, rejected, conflict, or all match records |
-| `identity matches show <id> [--json]` | Inspect evidence, blockers, and the current review token |
+| `identity matches scan [--json]` | Compare all saved people and report how many were checked and how many pairs were added; merges nothing |
+| `identity matches list [--state candidate] [--limit 100] [--offset 0] [--json]` | List candidate, accepted, rejected, conflict, or all match records, with each pair's level and reason; strongest kind of match first. Two saved people show only their strongest open match, and no open match once kept separate |
+| `identity matches show <id> [--json]` | Inspect both names, the level, reason, cautions, evidence, blockers, and the current review token |
 | `identity matches accept <id> --review-token <token> [--notes-file <path> | --notes-stdin] [--json]` | Accept the reviewed suggestion and apply its participant link |
 | `identity matches reject <id> --review-token <token> [--notes-file <path> | --notes-stdin] [--json]` | Reject the reviewed suggestion while retaining its record |
 
@@ -4960,8 +4961,8 @@ Always inspect a match before deciding. If evidence or endpoints change, the
 review token becomes stale, and you must fetch the match again to get a fresh
 token. A successful acceptance records your decision and applies the link. Review
 notes are private data. See
-[people and profiles](/docs/usage/people/#review-identity-matches) for safe
-review steps.
+[people and profiles](/docs/usage/people/#review-identity-matches) for what
+makes a pair, what each level means, and safe review steps.
 
 ### person scoring
 

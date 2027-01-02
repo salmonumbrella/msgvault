@@ -78,6 +78,38 @@ it.each(['observed@example.com', 'Observed example'])('shows an address once whe
   } finally { view.unmount(); controller.destroy(); }
 });
 
+it('tells two saved people apart and explains why they are listed', () => {
+  const saved = { ...pair, left_kind: 'person', right_kind: 'person', basis: 'display_name' };
+  const ada = { name: 'Ada Sample', detail: 'ada@example.com' };
+  const ben = { name: 'Ben Sample', detail: 'ben@example.com' };
+  const controller = new DirectoryReviewController(createAPIClient(async () => { throw new Error('Unexpected request'); }));
+  controller.rows = [
+    { ...saved, basis: 'email', normalized_value: 'sample.family@example.com', blocker: 'person_merge_required',
+      review: { tier: 'check_carefully', reason: 'Same email address', cautions: ['First names differ: Ada and Ben', 'A shared inbox'], left: ada, right: ben } },
+    { ...saved, id: 18, left_id: 3, right_id: 4,
+      review: { tier: 'likely', reason: 'Same name', cautions: [], left: { ...ben, detail: 'North Co' }, right: { name: ben.name, detail: '' } } },
+  ];
+  for (const id of [1, 2, 3, 4]) controller.summaries.set(`person:${id}`, { id, name: id === 1 ? ada.name : ben.name, address: 'Saved person', lastAt: null });
+  const view = render(PossibleDuplicates, { controller, onDecide: vi.fn() });
+  try {
+    const card = (id: number) => within(document.getElementById(`duplicate-${id}`)!);
+    const footer = (id: number) => document.querySelector(`#duplicate-${id} .basis`)!;
+    expect(card(17).getByText('ben@example.com')).toBeDefined();
+    expect(card(17).getByText('ada@example.com')).toBeDefined();
+    expect(card(17).queryByText('Saved person')).toBeNull();
+    const lines = (id: number) => Array.from(footer(id).children, line => line.textContent);
+    expect(lines(17)).toEqual([
+      'Check carefully · Same email address: sample.family@example.com',
+      'First names differ: Ada and Ben · A shared inbox',
+      'Both are saved as different people, so merging needs a choice of which to keep.',
+    ]);
+
+    expect(card(18).getByText('North Co')).toBeDefined();
+    expect(card(18).getAllByText('Saved person')).toHaveLength(1);
+    expect(lines(18)).toEqual(['Likely · Same name']);
+  } finally { view.unmount(); controller.destroy(); }
+});
+
 it.each([
   { state: 'rejected', pending: false, label: /^Kept separate ·/ },
   { state: 'accepted', pending: false, label: /^Merged ·/ },

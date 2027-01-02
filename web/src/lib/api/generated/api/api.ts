@@ -401,6 +401,7 @@ import type {
   PersonCreateInput,
   PersonDayPage,
   PersonDaysPage,
+  PersonDuplicateScanResult,
   PersonEnrichmentProviderUpdate,
   PersonFactClaimsResponse,
   PersonFactDecisionsResponse,
@@ -2038,6 +2039,17 @@ export const listIdentityMatchCandidates = (
 ) => {
   return orvalFetch<IdentityMatchCandidatesResponse>(
     { url: `/api/v1/identity/match-candidates`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary Find possible duplicates among saved people
+ */
+export const scanIdentityMatchCandidates = (
+  options?: SecondParameter<typeof orvalFetch<PersonDuplicateScanResult>>,
+) => {
+  return orvalFetch<PersonDuplicateScanResult>(
+    { url: `/api/v1/identity/match-candidates/scan`, method: "POST" },
     options,
   );
 };

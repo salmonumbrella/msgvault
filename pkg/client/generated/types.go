@@ -7344,6 +7344,7 @@ type IdentityMatchCandidate struct {
 	LeftPerson         *IdentityMatchPersonBinding  `json:"left_person,omitempty"`
 	NormalizedValue    *string                      `json:"normalized_value,omitzero"`
 	Notes              *string                      `json:"notes,omitzero"`
+	Review             *PersonDuplicateReview       `json:"review,omitempty"`
 	ReviewToken        *string                      `json:"review_token,omitzero"`
 	RightID            int64                        `json:"right_id"`
 	RightKind          string                       `json:"right_kind" validate:"required"`
@@ -7383,6 +7384,13 @@ func (i IdentityMatchCandidate) Validate() error {
 		if v, ok := any(i.LeftPerson).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("LeftPerson", err)
+			}
+		}
+	}
+	if i.Review != nil {
+		if v, ok := any(i.Review).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Review", err)
 			}
 		}
 	}
@@ -13683,6 +13691,57 @@ func (p PersonDaysPage) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type PersonDuplicateReview struct {
+	Cautions []string                  `json:"cautions" validate:"required"`
+	Left     PersonDuplicateSide       `json:"left"`
+	Reason   string                    `json:"reason" validate:"required"`
+	Right    PersonDuplicateSide       `json:"right"`
+	Tier     PersonDuplicateReviewTier `json:"tier" validate:"required"`
+}
+
+func (p PersonDuplicateReview) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Cautions, "required"); err != nil {
+		errors = errors.Append("Cautions", err)
+	}
+	if v, ok := any(p.Left).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Left", err)
+		}
+	}
+	if err := typesValidator.Var(p.Reason, "required"); err != nil {
+		errors = errors.Append("Reason", err)
+	}
+	if v, ok := any(p.Right).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Right", err)
+		}
+	}
+	if v, ok := any(p.Tier).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Tier", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PersonDuplicateScanResult struct {
+	CandidatesAdded int64 `json:"candidates_added"`
+	PeopleChecked   int64 `json:"people_checked"`
+}
+
+type PersonDuplicateSide struct {
+	Detail string `json:"detail" validate:"required"`
+	Name   string `json:"name" validate:"required"`
+}
+
+func (p PersonDuplicateSide) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
 type PersonEnrichmentProviderSetting struct {

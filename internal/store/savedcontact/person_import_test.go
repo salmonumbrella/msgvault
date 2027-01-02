@@ -563,7 +563,7 @@ Alex,Example,https://www.linkedin.com/in/alex-two,alex@example.com
 		counts     store.PersonImportCounts
 		pairs      int
 	}{
-		{"saved owner last", "Sam,+12025550100,,\nRobin,+12025550100,robin@example.com,\n", true, store.PersonImportCounts{Created: 1, Matched: 1}, 0},
+		{"saved owner last", "Sam,+12025550100,,\nRobin,+12025550100,robin@example.com,\n", true, store.PersonImportCounts{Created: 1, Matched: 1}, 1},
 		{"two owners", "Ada,,a@example.com,\nBen,,b@example.com,\nBoth,,a@example.com,b@example.com\n", false, store.PersonImportCounts{Created: 2, Review: 1}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

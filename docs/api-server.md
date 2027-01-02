@@ -870,6 +870,11 @@ PostgreSQL returns HTTP 503 with `identity_cache_unsupported` because it has
 no Parquet cache. Other build failures return HTTP 500, and a missing refresh
 capability returns HTTP 503.
 
+To find possible duplicates among all saved people, call
+`POST /api/v1/identity/match-candidates/scan` without a body. It requires owner
+access, only adds pairs, and returns `people_checked` and `candidates_added`
+when the scan finishes. Older daemons return 404.
+
 To review identity suggestions, call `GET /api/v1/identity/match-candidates`
 and `GET /api/v1/identity/match-candidates/{id}`. Each response includes the
 evidence, blockers, and a `review_token` tied to that exact snapshot. Accept or
@@ -879,7 +884,18 @@ reject a candidate by posting that token to
 candidate, the API returns `409 identity_match_review_stale`; fetch the
 candidate again and make a fresh decision. Other conflicts keep their own error
 codes, including `person_merge_required` when separate profiles need a merge
-review. The older `.../{id}/accept` and `.../{id}/reject` routes are gone, so
+review.
+
+Each candidate also has a `review` object with a `tier` (`very_likely`, `likely`
+or `check_carefully`), a `reason`, a `cautions` array, and a `name` and `detail`
+for `left` and `right`. For a saved person, `detail` is an email or phone,
+otherwise the current primary employer. It is empty when neither is known, and
+for anyone not saved. The list puts the strongest kind of match first: account
+ID, email, phone, username, shared conversation, then name. See
+[Review identity matches](/docs/usage/people/#review-identity-matches) for what
+makes a pair and what each tier means.
+
+The older `.../{id}/accept` and `.../{id}/reject` routes are gone, so
 clients must use the reviewed routes with a token.
 
 Identity scoring runs only when you request it. Call

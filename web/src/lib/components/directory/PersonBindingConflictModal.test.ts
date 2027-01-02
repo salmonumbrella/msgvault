@@ -33,6 +33,7 @@ function renderModal(
     onOpenProfile: (personID: number) => void;
     onSuccess: (success: PersonMergeSuccess) => void | Promise<void>;
     onClose: () => void;
+    details: Record<number, string>;
   }> = {},
 ) {
   const onOpenProfile = overrides.onOpenProfile ?? vi.fn();
@@ -41,6 +42,7 @@ function renderModal(
   const rendered = render(PersonBindingConflictModal, {
     client: createAPIClient(fetchFn),
     conflict: conflict(),
+    details: overrides.details,
     onOpenProfile,
     onSuccess,
     onClose,
@@ -54,6 +56,16 @@ async function selectSurvivor(label = 'Synthetic One (Person 7)'): Promise<void>
 }
 
 describe('PersonBindingConflictModal', () => {
+  it.each([
+    { details: { 7: 'one@example.com', 9: 'North Co' } as Record<number, string>, left: ['one@example.com'], right: ['North Co'] },
+    { details: { 9: 'Synthetic Two' }, left: [], right: [] },
+  ])('shows what tells the people apart from $details', ({ details, left, right }) => {
+    renderModal(vi.fn(), { details });
+
+    const lines = screen.getAllByRole('article').map(side => Array.from(side.querySelectorAll(':scope > span'), line => line.textContent));
+    expect(lines).toEqual([[...left, 'Person 7, revision 4'], [...right, 'Person 9, revision 2']]);
+  });
+
   it('sends the exact survivor-first merge request and reports operation-result metadata once', async () => {
     const requests: Request[] = [];
     const merged = person(7, 5, [70], 'Synthetic One');
