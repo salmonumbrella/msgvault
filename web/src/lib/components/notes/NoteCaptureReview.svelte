@@ -227,7 +227,7 @@
       case 'date': return proposal.year ? readablePartialDate(proposal) : monthDayText(dateString(proposal));
       case 'reminder': return `${proposal.title} · ${readablePartialDate(proposal.due_date)}`;
       case 'contact_frequency': return `Every ${proposal.days} ${proposal.days === 1 ? 'day' : 'days'}`;
-      default: return proposal.value ?? '';
+      default: return proposal.kind === 'category' ? proposal.value ?? '' : '';
     }
   }
 
@@ -323,10 +323,8 @@
           <NumberInput ariaLabel={`${name} year`} ariaDescribedby={described} placeholder="Year" min={0} size="lg" block disabled={saving}
             value={proposal.year ?? null} oninput={(value) => proposal.year = value ?? undefined} />
         </div>
-        {#if proposal.date_kind === 'custom'}
-          <TextInput ariaLabel={`${name} label`} ariaDescribedby={described} placeholder="Label" size="lg" block disabled={saving}
-            bind:value={() => proposal.date_label ?? '', (value) => proposal.date_label = value} />
-        {/if}
+        <TextInput ariaLabel={`${name} label`} ariaDescribedby={described} placeholder="Label" size="lg" block disabled={saving}
+          bind:value={() => proposal.date_label ?? '', (value) => proposal.date_label = value} />
       {:else if proposal.kind === 'category'}
         <TextInput ariaLabel={name} ariaDescribedby={described} size="lg" block disabled={saving}
           bind:value={() => proposal.value ?? '', (value) => proposal.value = value} />

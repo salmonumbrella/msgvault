@@ -193,7 +193,7 @@ it.each([
   } finally { view.unmount(); controller.destroy(); }
 });
 
-it('keeps the loaded People pages after captured details are saved', async () => {
+it('refreshes the ranked list and keeps the loaded People pages after captured details are saved', async () => {
   const person = { id: 7, revision: 1, display_name: 'Saved Person', participant_ids: [], vcard_uid: 'saved-7', created_at: when, updated_at: when };
   const item = { id: 1, decision: 'pending', proposal: { kind: 'category', value: 'Wine', quote: 'wine', quote_start: 0, quote_end: 4 } };
   const capture = { id: 5, person_id: 7, entry_id: 2, status: 'proposed', dropped_count: 0, created_at: when, items: [item] };
@@ -231,7 +231,7 @@ it('keeps the loaded People pages after captured details are saved', async () =>
 
     await waitFor(() => expect(profileReads).toBe(before + 1));
     expect(directory.rows.map(row => row.id)).toEqual([7, 8]);
-    expect(refreshList).not.toHaveBeenCalled();
+    expect(refreshList).toHaveBeenCalledOnce();
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
 

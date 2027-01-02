@@ -327,8 +327,9 @@ Each read is one request to your provider, or two if its first answer is
 invalid. Both count toward your
 [people budgets](../configuration.md#peoplesweepbudgets), and a failed read can
 count too. On the page, suggestions you haven't decided on reopen without a new
-read, unless the note changed. After you save or dismiss them, **Capture
-details** reads the note again.
+read unless the note changed, as long as they are among that person's latest 100
+undecided captures. After you save or dismiss them, **Capture details** reads the
+note again.
 
 ### Use the command line
 

@@ -99,9 +99,9 @@
     if (outcome.ok) await Promise.all([savedProfile ? directory.refreshSelectedPerson() : undefined, onIdentityChange?.()]);
     return outcome;
   }
-  // Captured details can change the profile. An open edit stays.
+  // Captured details can change the profile and the ranked list. An open edit stays.
   function refreshProfile(): void {
-    void savedProfile?.reload(false);
+    void Promise.all([savedProfile?.reload(false), controller.refreshList()]);
   }
 </script>
 

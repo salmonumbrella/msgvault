@@ -105,23 +105,26 @@ describe('NoteCaptureReview', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('sends an edited birthday without a year and a picked person, and hides a sensitive value', async () => {
+  it('sends an edited birthday without a year, a corrected date label and a picked person, and hides a sensitive value', async () => {
     const health = item(5, { kind: 'attribute', slug: 'health', value: 'Nut allergy' }, { current_value: 'Private words' });
-    const { calls } = open([birthday, mention, health], undefined, [field('health', 'Health', { is_sensitive: true })]);
+    const anniversary = item(6, { kind: 'date', date_kind: 'anniversary', date_label: 'Wedding', month: 6, day: 2 });
+    const { calls } = open([birthday, mention, health, anniversary], undefined, [field('health', 'Health', { is_sensitive: true })]);
     await ready();
 
     expect(within(dialog()).getByText('Replaces a hidden value')).toBeDefined();
     expect(dialog().textContent).not.toContain('Private words');
     await type('Birthday year', '');
+    await type('Anniversary label', 'Engagement');
     await fireEvent.click(button(/Who is Sam\?/));
     await fireEvent.mouseDown(await screen.findByRole('option', { name: /Sam Rivers/ }));
     expect(box('Sam').checked).toBe(true);
-    await fireEvent.click(button('Save selected (3)'));
+    await fireEvent.click(button('Save selected (4)'));
 
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     const { year: _year, ...yearless } = birthday.proposal;
     expect(posts(calls)[0]!.body).toEqual({ decisions: [
       { item_id: 3, accept: true, proposal: yearless }, { item_id: 4, accept: true, person_id: 9 }, { item_id: 5, accept: true },
+      { item_id: 6, accept: true, proposal: { ...anniversary.proposal, date_label: 'Engagement' } },
     ] });
   });
 
@@ -253,8 +256,7 @@ describe('NoteCaptureReview', () => {
     await fireEvent.click(button('Save selected (1)'));
 
     expect(await within(dialog()).findByText('Saved')).toBeDefined();
-    // The row's label and its value.
-    expect(within(dialog()).getAllByText('Sam')).toHaveLength(2);
+    expect(within(dialog()).getAllByText('Sam')).toHaveLength(1);
     expect(within(dialog()).queryByText('Sam Rivers')).toBeNull();
   });
 
