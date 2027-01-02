@@ -330,6 +330,44 @@ func personAddressOriginalValue(input PersonAddressInput) string {
 	return ""
 }
 
+const personAddressOrder = `CASE WHEN pref IS NULL THEN 1 ELSE 0 END, pref, ordinal, id`
+
+type MapPersonRow struct {
+	DisplayName string
+	Address     PersonAddress
+}
+
+// MapPeopleContext returns the first current postal address of each saved person.
+func (s *Store) MapPeopleContext(ctx context.Context) ([]MapPersonRow, error) {
+	const query = `WITH ranked AS (
+		SELECT id, ROW_NUMBER() OVER (
+			PARTITION BY person_id ORDER BY ` + personAddressOrder + `
+		) AS position
+		FROM person_addresses
+		WHERE address_kind = ? AND active_until IS NULL AND superseded_at IS NULL
+	)
+	SELECT a.*, COALESCE(p.display_name, '')
+	FROM (` + personAddressSelect + `) a
+	JOIN ranked r ON r.id = a.id AND r.position = 1
+	JOIN persons p ON p.id = a.person_id
+	ORDER BY a.person_id`
+	var people []MapPersonRow
+	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		var err error
+		people, err = queryProfileRowsTx(ctx, tx, query, func(row scanner) (*MapPersonRow, error) {
+			var person MapPersonRow
+			address, err := scanPersonAddressWithName(row, &person.DisplayName)
+			if err != nil {
+				return nil, err
+			}
+			person.Address = *address
+			return &person, nil
+		}, PersonAddressPostal)
+		return err
+	})
+	return people, err
+}
+
 func (s *Store) listPersonAddressesTx(
 	ctx context.Context, tx *loggedTx, personID int64, currentOnly bool,
 ) ([]PersonAddress, error) {
@@ -337,8 +375,7 @@ func (s *Store) listPersonAddressesTx(
 	if currentOnly {
 		query += ` AND active_until IS NULL AND superseded_at IS NULL`
 	}
-	query += ` ORDER BY address_kind,
-		CASE WHEN pref IS NULL THEN 1 ELSE 0 END, pref, ordinal, id`
+	query += ` ORDER BY address_kind, ` + personAddressOrder
 	return queryProfileRowsTx(ctx, tx, query, scanPersonAddress, personID)
 }
 
@@ -394,6 +431,10 @@ func getPersonAddressTx(
 }
 
 func scanPersonAddress(row scanner) (*PersonAddress, error) {
+	return scanPersonAddressWithName(row, nil)
+}
+
+func scanPersonAddressWithName(row scanner, name *string) (*PersonAddress, error) {
 	var address PersonAddress
 	var postOfficeBox, extendedAddress, streetAddress, locality sql.NullString
 	var region, postalCode, countryName, extendedComponents sql.NullString
@@ -406,6 +447,9 @@ func scanPersonAddress(row scanner) (*PersonAddress, error) {
 		&geoURI, &timezone, &countryCode, &placeURI, &address.OriginalValue,
 	}
 	dest = append(dest, env.destinations()...)
+	if name != nil {
+		dest = append(dest, name)
+	}
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
 	}

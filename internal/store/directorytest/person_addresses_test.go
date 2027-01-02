@@ -2,6 +2,7 @@ package directorytest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -207,4 +208,39 @@ func TestPersonAddressValidationAndSupersession(t *testing.T) {
 	profile, err := st.GetPersonProfileContext(ctx, personID)
 	require.NoError(err)
 	assert.Empty(profile.Addresses)
+}
+
+func TestMapPeopleCurrentPostalAddress(t *testing.T) {
+	require := require.New(t)
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	create := func(name string) int64 {
+		t.Helper()
+		person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
+		require.NoError(err)
+		return person.ID
+	}
+	add := func(id int64, kind store.PersonAddressKind, pref *int, end *time.Time) int64 {
+		t.Helper()
+		a, err := st.AddPersonAddressContext(ctx, id, store.PersonAddressInput{
+			AddressKind: kind, Locality: new("Lisbon"),
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser, Pref: pref, ActiveUntil: end},
+		})
+		require.NoError(err)
+		return a.Envelope.ID
+	}
+	id := create("Preferred Example")
+	add(id, store.PersonAddressPostal, nil, nil)
+	add(id, store.PersonAddressPostal, new(3), nil)
+	want := add(id, store.PersonAddressPostal, new(2), nil)
+	old := add(id, store.PersonAddressPostal, new(1), nil)
+	require.NoError(st.SupersedePersonAddressContext(ctx, id, old, nil))
+	add(create("Ended Example"), store.PersonAddressPostal, nil, new(time.Now().UTC()))
+	add(create("Birth Example"), store.PersonAddressBirthPlace, nil, nil)
+	rows, err := st.MapPeopleContext(ctx)
+	require.NoError(err)
+	require.Len(rows, 1)
+	assert.Equal(t, "Preferred Example", rows[0].DisplayName)
+	assert.Equal(t, id, rows[0].Address.PersonID)
+	assert.Equal(t, want, rows[0].Address.Envelope.ID)
 }

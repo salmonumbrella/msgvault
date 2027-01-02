@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -1273,6 +1273,65 @@ sorted `candidates`), `observed_only` (`participant_id` plus gap
 `not_a_saved_profile`), or `unknown` (gap `not_in_archive`). A missing durable
 person ID returns `404` / `person_not_found`. Private notes, sensitive
 attributes, and media are always excluded (`excluded: ["sensitive_attributes", "notes", "media"]`).
+
+---
+
+### People map {#get-apiv1mappeople}
+
+**Endpoint:** `GET /api/v1/map/people`
+
+On unreleased `main`, looks up a map location for each saved person with a
+current postal address. Each person appears once, at their preferred address
+or the first one on their profile if none is preferred. The lookup uses a
+built-in town list and makes no outside requests. The route is owner-only, so
+restricted agent tokens cannot use it.
+
+```json
+{
+  "people": [
+    {"id": 1, "display_name": "Town Example", "address": "King City, ON", "latitude": 43.92856, "longitude": -79.52694, "pin_source": "town_center", "matched_place": "King City, Ontario, Canada"},
+    {"id": 2, "display_name": "Saved Example", "address": "Toronto, CA", "latitude": 1.25, "longitude": -2.5, "pin_source": "saved_point"}
+  ],
+  "unplaced": [
+    {"id": 3, "display_name": "Unknown Example", "address": "Remote", "reason": "town_not_found"}
+  ]
+}
+```
+
+| Field | Value | Meaning |
+| --- | --- | --- |
+| `pin_source` | `saved_point` | The coordinates come from the address's `geo_uri`. |
+| `pin_source` | `town_center` | The coordinates are the center of the town in `matched_place`. |
+| `reason` | `no_town` | The address has no town or address text to read, such as one with only a region. |
+| `reason` | `town_not_found` | No single town could be matched. A one-line address needs its region or country at the end or in its own field. |
+
+People without a current postal address appear in neither list. See
+[where saved people live](usage/people.md#see-where-saved-people-live) for which
+addresses count and the town data credit.
+
+---
+
+### Town search {#get-apiv1mapplaces}
+
+**Endpoint:** `GET /api/v1/map/places`
+
+On unreleased `main`, finds up to five towns in the same built-in list, without
+outside requests. The route is owner-only, so restricted agent tokens cannot use
+it. `q` is required: pass a town name or the start of one. To narrow the search,
+add a region, a country, or both after commas. For example,
+`GET /api/v1/map/places?q=king%20city%2C%20ontario` returns:
+
+```json
+{
+  "places": [
+    {"label": "King City, Ontario, Canada", "latitude": 43.92856, "longitude": -79.52694}
+  ]
+}
+```
+
+Exact names come before names that only start with `q`, and larger towns come
+first within each group. No match returns an empty `places` array. A missing or
+blank `q`, or one longer than 120 characters, returns `400` / `invalid_q`.
 
 ---
 

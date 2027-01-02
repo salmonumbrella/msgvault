@@ -3074,6 +3074,24 @@ func (p PersonSummarySenderClassCeilingBasis) Validate() error {
 	}
 }
 
+// PlacedPersonPinSource saved_point uses coordinates saved with the address; town_center uses the center of the matched town
+type PlacedPersonPinSource string
+
+const (
+	SavedPoint PlacedPersonPinSource = "saved_point"
+	TownCenter PlacedPersonPinSource = "town_center"
+)
+
+// Validate checks if the PlacedPersonPinSource value is valid
+func (p PlacedPersonPinSource) Validate() error {
+	switch p {
+	case SavedPoint, TownCenter:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid PlacedPersonPinSource value, got: %v", p))
+	}
+}
+
 type ProvenanceDirections string
 
 const (
@@ -3682,6 +3700,24 @@ func (t TelemetryEventResponseStatus) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid TelemetryEventResponseStatus value, got: %v", t))
+	}
+}
+
+// UnplacedPersonReason no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field
+type UnplacedPersonReason string
+
+const (
+	NoTown       UnplacedPersonReason = "no_town"
+	TownNotFound UnplacedPersonReason = "town_not_found"
+)
+
+// Validate checks if the UnplacedPersonReason value is valid
+func (u UnplacedPersonReason) Validate() error {
+	switch u {
+	case NoTown, TownNotFound:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid UnplacedPersonReason value, got: %v", u))
 	}
 }
 

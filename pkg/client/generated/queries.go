@@ -670,6 +670,15 @@ type SnoozeLoopQuery struct {
 	QuestionMessageIds []int64 `json:"question_message_ids,omitempty"`
 }
 
+type SearchMapPlacesQuery struct {
+	// Q Town name or the start of one. Add a region, a country, or both after commas to narrow the search, as in King City, Ontario, Canada.
+	Q string `json:"q" validate:"required"`
+}
+
+func (s SearchMapPlacesQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
 type SearchMediaQuery struct {
 	// Q Words to find in recordings and attachments
 	Q string `json:"q" validate:"required"`
