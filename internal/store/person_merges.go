@@ -388,16 +388,8 @@ func (s *Store) mergePersonsOnce(
 		}
 		// A declared value can pin a field without an event. Give it one
 		// before capture so both the merge and its undo carry the pin.
-		pins, err := s.listPersonFactPinsTx(ctx, tx, absorbed.ID)
-		if err != nil {
+		if err := s.appendDeclaredPersonFactPinsTx(ctx, tx, absorbed.ID, request.Actor); err != nil {
 			return err
-		}
-		for _, pin := range pins {
-			if pin.Pinned && pin.EventID == nil {
-				if _, err := s.appendPersonFactPinEventTx(ctx, tx, absorbed.ID, pin.Target, true, request.Actor); err != nil {
-					return err
-				}
-			}
 		}
 		snapshot, err := personmerge.Capture(ctx, tx, survivor.ID, absorbed.ID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -599,6 +591,52 @@ func (s *Store) linkSeparateParticipantsTx(ctx context.Context, tx *loggedTx, a,
 	lo, hi := normalizeEdge(a, b)
 	_, err = tx.ExecContext(ctx, `INSERT INTO participant_links (participant_a, participant_b) VALUES (?, ?)`, lo, hi)
 	return err
+}
+
+func (s *Store) appendDeclaredPersonFactPinsTx(
+	ctx context.Context, tx *loggedTx, personID int64, actor string,
+) error {
+	var declared []Provenance
+	for _, source := range AllProvenances {
+		if source.IsDeclared() {
+			declared = append(declared, source)
+		}
+	}
+	condition, sources := dbcore.InClause("source", declared)
+	args := append([]any{personID}, sources...)
+	args = append(args, personID)
+	definitions, err := queryProfileRowsTx(ctx, tx, `SELECT `+attributeDefinitionColumns+`
+		FROM attribute_definitions d
+		WHERE d.id IN (
+			SELECT definition_id FROM person_attribute_values
+			WHERE person_id = ? AND active_until IS NULL AND superseded_at IS NULL AND `+condition+`
+		) AND NOT EXISTS (
+			SELECT 1 FROM person_fact_pin_events
+			WHERE person_id = ? AND target_kind = 'attribute' AND target_key = d.universal_id
+		) ORDER BY d.id`, scanAttributeDefinition, args...)
+	if err != nil {
+		return fmt.Errorf("load declared attributes without pin events: %w", err)
+	}
+	for _, definition := range definitions {
+		if personFactAttributeEligible(definition, true) {
+			if err := s.appendManualPersonFactAttributePinTx(ctx, tx, definition, personID, actor); err != nil {
+				return err
+			}
+		}
+	}
+	var employment bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM employments WHERE person_id = ? AND `+condition+`
+	) AND NOT EXISTS (
+		SELECT 1 FROM person_fact_pin_events
+		WHERE person_id = ? AND target_kind = 'employment' AND target_key = 'system:employment'
+	)`, args...).Scan(&employment); err != nil {
+		return fmt.Errorf("load declared employment without pin events: %w", err)
+	}
+	if employment {
+		return s.appendManualPersonFactEmploymentPinTx(ctx, tx, personID, actor)
+	}
+	return nil
 }
 
 func (s *Store) mergePersonFactPinEventsTx(

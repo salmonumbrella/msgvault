@@ -228,138 +228,129 @@ const personFactPinEmploymentTargetCandidateSQL = `
 func (s *Store) ListPersonFactPinsContext(
 	ctx context.Context, personID int64,
 ) ([]personfacts.PinState, error) {
-	var states []personfacts.PinState
+	states := make([]personfacts.PinState, 0)
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
-		var err error
-		states, err = s.listPersonFactPinsTx(ctx, tx, personID)
-		return err
+		var personExists int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM persons WHERE id = ?`, personID).Scan(&personExists); err != nil {
+			return fmt.Errorf("verify person %d for fact pins: %w", personID, err)
+		}
+		if personExists == 0 {
+			return ErrPersonNotFound
+		}
+		targetKeys := make(map[string]personFactTouchedTarget)
+		latestEvents := make(map[string]personfacts.PinState)
+		rows, err := tx.QueryContext(ctx, `
+			SELECT latest.id, latest.target_kind, latest.target_key,
+			       latest.target_revision, latest.pinned, latest.actor
+			FROM person_fact_pin_events latest
+			WHERE latest.person_id = ? AND latest.id = (
+				SELECT MAX(candidate.id) FROM person_fact_pin_events candidate
+				WHERE candidate.person_id = latest.person_id
+				  AND candidate.target_kind = latest.target_kind
+				  AND candidate.target_key = latest.target_key)
+			ORDER BY latest.target_kind, latest.target_key`, personID)
+		if err != nil {
+			return fmt.Errorf("list person fact pin targets: %w", err)
+		}
+		for rows.Next() {
+			var target personFactTouchedTarget
+			var state personfacts.PinState
+			var eventID int64
+			if scanErr := rows.Scan(&eventID, &target.Kind, &target.Key,
+				&state.Target.Revision, &state.Pinned, &state.Actor); scanErr != nil {
+				_ = rows.Close()
+				return fmt.Errorf("scan person fact pin target: %w", scanErr)
+			}
+			state.Target.Kind = target.Kind
+			state.Target.Key = target.Key
+			state.EventID = &eventID
+			mapKey := personFactTargetMapKey(target.Kind, target.Key)
+			targetKeys[mapKey] = target
+			latestEvents[mapKey] = state
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			_ = rows.Close()
+			return fmt.Errorf("iterate person fact pin targets: %w", rowsErr)
+		}
+		if closeErr := rows.Close(); closeErr != nil {
+			return fmt.Errorf("close person fact pin targets: %w", closeErr)
+		}
+
+		attributeRows, err := tx.QueryContext(ctx, personFactPinAttributeTargetCandidatesSQL, personID,
+			ProvenanceUser, ProvenanceCardDAVImport, ProvenanceVCardImport, "person_attribute")
+		if err != nil {
+			return fmt.Errorf("list protected person fact pin targets: %w", err)
+		}
+		for attributeRows.Next() {
+			var key string
+			if scanErr := attributeRows.Scan(&key); scanErr != nil {
+				_ = attributeRows.Close()
+				return fmt.Errorf("scan protected person fact pin target: %w", scanErr)
+			}
+			mapKey := personFactTargetMapKey(personfacts.TargetAttribute, key)
+			if _, exists := targetKeys[mapKey]; !exists {
+				targetKeys[mapKey] = personFactTouchedTarget{Kind: personfacts.TargetAttribute, Key: key}
+			}
+		}
+		if rowsErr := attributeRows.Err(); rowsErr != nil {
+			_ = attributeRows.Close()
+			return fmt.Errorf("iterate protected person fact pin targets: %w", rowsErr)
+		}
+		if closeErr := attributeRows.Close(); closeErr != nil {
+			return fmt.Errorf("close protected person fact pin targets: %w", closeErr)
+		}
+		var hasProtectedEmployment bool
+		if err := tx.QueryRowContext(ctx, personFactPinEmploymentTargetCandidateSQL,
+			personID, ProvenanceUser, ProvenanceCardDAVImport, ProvenanceVCardImport,
+			personID, "employment", personFactDecisionSourceRefPrefix,
+		).Scan(&hasProtectedEmployment); err != nil {
+			return fmt.Errorf("list protected employment fact pin target: %w", err)
+		}
+		if hasProtectedEmployment {
+			target := personFactTouchedTarget{
+				Kind: personfacts.TargetEmployment, Key: "system:employment",
+			}
+			targetKeys[personFactTargetMapKey(target.Kind, target.Key)] = target
+		}
+
+		for _, target := range targetKeys {
+			descriptor, _, loadErr := s.loadPersonFactTargetDescriptorSnapshotTx(
+				ctx, tx, target.Kind, target.Key, nil, true)
+			if loadErr != nil {
+				return loadErr
+			}
+			projector, loadErr := s.personFactProjectorSnapshotTx(ctx, tx, descriptor)
+			if errors.Is(loadErr, ErrAttributeDefinitionNotFound) {
+				if state, exists := latestEvents[personFactTargetMapKey(target.Kind, target.Key)]; exists {
+					states = append(states, state)
+					continue
+				}
+			}
+			if loadErr != nil {
+				return loadErr
+			}
+			current, loadErr := projector.loadCurrent(ctx, personID, descriptor)
+			if loadErr != nil {
+				return loadErr
+			}
+			state, loadErr := s.effectivePersonFactPinTx(ctx, tx, personID, descriptor, current)
+			if loadErr != nil {
+				return loadErr
+			}
+			states = append(states, state)
+		}
+		sort.Slice(states, func(i, j int) bool {
+			if states[i].Target.Kind != states[j].Target.Kind {
+				return states[i].Target.Kind < states[j].Target.Kind
+			}
+			return states[i].Target.Key < states[j].Target.Key
+		})
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return states, nil
-}
-
-func (s *Store) listPersonFactPinsTx(
-	ctx context.Context, tx *loggedTx, personID int64,
-) ([]personfacts.PinState, error) {
-	states := make([]personfacts.PinState, 0)
-	var personExists int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM persons WHERE id = ?`, personID).Scan(&personExists); err != nil {
-		return nil, fmt.Errorf("verify person %d for fact pins: %w", personID, err)
-	}
-	if personExists == 0 {
-		return nil, ErrPersonNotFound
-	}
-	targetKeys := make(map[string]personFactTouchedTarget)
-	latestEvents := make(map[string]personfacts.PinState)
-	rows, err := tx.QueryContext(ctx, `
-		SELECT latest.id, latest.target_kind, latest.target_key,
-		       latest.target_revision, latest.pinned, latest.actor
-		FROM person_fact_pin_events latest
-		WHERE latest.person_id = ? AND latest.id = (
-			SELECT MAX(candidate.id) FROM person_fact_pin_events candidate
-			WHERE candidate.person_id = latest.person_id
-			  AND candidate.target_kind = latest.target_kind
-			  AND candidate.target_key = latest.target_key)
-		ORDER BY latest.target_kind, latest.target_key`, personID)
-	if err != nil {
-		return nil, fmt.Errorf("list person fact pin targets: %w", err)
-	}
-	for rows.Next() {
-		var target personFactTouchedTarget
-		var state personfacts.PinState
-		var eventID int64
-		if scanErr := rows.Scan(&eventID, &target.Kind, &target.Key,
-			&state.Target.Revision, &state.Pinned, &state.Actor); scanErr != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("scan person fact pin target: %w", scanErr)
-		}
-		state.Target.Kind = target.Kind
-		state.Target.Key = target.Key
-		state.EventID = &eventID
-		mapKey := personFactTargetMapKey(target.Kind, target.Key)
-		targetKeys[mapKey] = target
-		latestEvents[mapKey] = state
-	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("iterate person fact pin targets: %w", rowsErr)
-	}
-	if closeErr := rows.Close(); closeErr != nil {
-		return nil, fmt.Errorf("close person fact pin targets: %w", closeErr)
-	}
-
-	attributeRows, err := tx.QueryContext(ctx, personFactPinAttributeTargetCandidatesSQL, personID,
-		ProvenanceUser, ProvenanceCardDAVImport, ProvenanceVCardImport, "person_attribute")
-	if err != nil {
-		return nil, fmt.Errorf("list protected person fact pin targets: %w", err)
-	}
-	for attributeRows.Next() {
-		var key string
-		if scanErr := attributeRows.Scan(&key); scanErr != nil {
-			_ = attributeRows.Close()
-			return nil, fmt.Errorf("scan protected person fact pin target: %w", scanErr)
-		}
-		mapKey := personFactTargetMapKey(personfacts.TargetAttribute, key)
-		if _, exists := targetKeys[mapKey]; !exists {
-			targetKeys[mapKey] = personFactTouchedTarget{Kind: personfacts.TargetAttribute, Key: key}
-		}
-	}
-	if rowsErr := attributeRows.Err(); rowsErr != nil {
-		_ = attributeRows.Close()
-		return nil, fmt.Errorf("iterate protected person fact pin targets: %w", rowsErr)
-	}
-	if closeErr := attributeRows.Close(); closeErr != nil {
-		return nil, fmt.Errorf("close protected person fact pin targets: %w", closeErr)
-	}
-	var hasProtectedEmployment bool
-	if err := tx.QueryRowContext(ctx, personFactPinEmploymentTargetCandidateSQL,
-		personID, ProvenanceUser, ProvenanceCardDAVImport, ProvenanceVCardImport,
-		personID, "employment", personFactDecisionSourceRefPrefix,
-	).Scan(&hasProtectedEmployment); err != nil {
-		return nil, fmt.Errorf("list protected employment fact pin target: %w", err)
-	}
-	if hasProtectedEmployment {
-		target := personFactTouchedTarget{
-			Kind: personfacts.TargetEmployment, Key: "system:employment",
-		}
-		targetKeys[personFactTargetMapKey(target.Kind, target.Key)] = target
-	}
-
-	for _, target := range targetKeys {
-		descriptor, _, loadErr := s.loadPersonFactTargetDescriptorSnapshotTx(
-			ctx, tx, target.Kind, target.Key, nil, true)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		projector, loadErr := s.personFactProjectorSnapshotTx(ctx, tx, descriptor)
-		if errors.Is(loadErr, ErrAttributeDefinitionNotFound) {
-			if state, exists := latestEvents[personFactTargetMapKey(target.Kind, target.Key)]; exists {
-				states = append(states, state)
-				continue
-			}
-		}
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		current, loadErr := projector.loadCurrent(ctx, personID, descriptor)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		state, loadErr := s.effectivePersonFactPinTx(ctx, tx, personID, descriptor, current)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		states = append(states, state)
-	}
-	sort.Slice(states, func(i, j int) bool {
-		if states[i].Target.Kind != states[j].Target.Kind {
-			return states[i].Target.Kind < states[j].Target.Kind
-		}
-		return states[i].Target.Key < states[j].Target.Key
-	})
 	return states, nil
 }
 
