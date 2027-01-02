@@ -1513,7 +1513,7 @@ func TestGmailDraftPendingEditReconciles(t *testing.T) {
 				current, err := f.store.GetMessageRawContext(t.Context(), draft.CurrentMessageID)
 				require.NoError(err)
 				if observed == "strict accepted same" {
-					current = append([]byte("X-Custom: bad\x00value\r\n"), current...)
+					current = append([]byte("X-Custom: bad\xffvalue\r\n"), current...)
 					require.NoError(f.store.UpsertMessageRaw(draft.CurrentMessageID, current))
 				}
 				candidate, err := imap.BuildDraftReplacement(current, "FIRST_NAME", time.Now(), "candidate@example.test")

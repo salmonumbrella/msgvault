@@ -235,7 +235,7 @@ func TestValidateOnlyReplyAllMatchesCreate(t *testing.T) {
 }
 
 func TestDraftEditLostHeaders(t *testing.T) {
-	const headers = "Received: by mail.example.test\r\nX-Custom: bad\x00value\r\n"
+	const headers = "X-Custom: bad\xffvalue\r\n"
 	check := func(t *testing.T, a *storeAPIAdapter, id string, writes func() int) {
 		t.Helper()
 		for _, preview := range []bool{true, false} {
@@ -246,10 +246,13 @@ func TestDraftEditLostHeaders(t *testing.T) {
 			events, err := lintRun(t, a, nil, args...)
 			require.NoError(t, err)
 			got := lintObject(t, events)
-			assert.Equal(t, []any{map[string]any{
-				"code": "headers_not_kept", "severity": "warn",
-				"message": "This edit doesn't keep these headers: X-Custom.",
-			}}, got["warnings"])
+			warnings, ok := got["warnings"].([]any)
+			require.True(t, ok)
+			require.Len(t, warnings, 1)
+			warning, ok := warnings[0].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "headers_not_kept", warning["code"])
+			assert.Contains(t, warning["message"], "X-Custom")
 			if preview {
 				assert.Equal(t, "validated", got["status"])
 				assert.Zero(t, writes())

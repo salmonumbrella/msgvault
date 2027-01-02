@@ -1027,7 +1027,10 @@ func TestDraftLifecycleCleanup(t *testing.T) {
 			assertions := assert.New(t)
 			barrier := &reviewCmdStoreBarrier{stored: make(chan struct{}), release: make(chan struct{})}
 			addr, user := startReviewCmdStoreBarrierServer(t, barrier)
-			raw := []byte("X-Custom: bad\x00value\r\nFrom: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n")
+			raw := []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n")
+			if operation == api.DraftEdit {
+				raw = append([]byte("X-Custom: bad\xffvalue\r\n"), raw...)
+			}
 			fixture := newReviewManagedLifecycleFixtureOnServer(t, addr, func() {
 				testutil.AppendIMAPRawMessage(t, user, "Drafts", raw)
 			})
