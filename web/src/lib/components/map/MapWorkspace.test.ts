@@ -1,4 +1,4 @@
-import { dismissFlash, FlashBanner, getFlashes, MEDIA } from '@kenn-io/kit-ui';
+import { MEDIA } from '@kenn-io/kit-ui';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -254,11 +254,7 @@ function daemon({ listed = people, groups = [group(7, 'Investors'), group(8, 'Li
 const refuse = (status: number, error: string) => Response.json({ error, message: 'Refused.' }, { status });
 
 describe('MapWorkspace: Add to group', () => {
-  beforeEach(() => {
-    vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] }));
-    dismissFlash();
-    render(FlashBanner);
-  });
+  beforeEach(() => vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] })));
 
   /** The map with these people, all selected. */
   async function selectEveryone(server: ReturnType<typeof daemon>) {
@@ -289,12 +285,11 @@ describe('MapWorkspace: Add to group', () => {
     await openList();
     await choose('Lisbon');
     expect(await screen.findByText('Added 9 people to Lisbon (3 were already in it)')).toBeTruthy();
-    expect(screen.queryByRole('dialog')).toBeNull();
-    // It stays until used or closed, however long it takes to reach Undo.
-    expect(getFlashes()).toMatchObject([{ durationMs: 2_147_483_647 }]);
+    expect(screen.getByRole('dialog', { name: 'Add to group' })).toBe(dialog);
 
     await press('Undo');
-    expect(await screen.findByText('Removed 9 people from Lisbon')).toBeTruthy();
+    expect(await within(dialog).findByText('Removed 9 people from Lisbon')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     expect(server.writes).toEqual([
       ['/8/members', { person_ids: from(1, 12) }],
       ['/8/members/remove', { person_ids: from(4, 12) }],
@@ -347,6 +342,8 @@ describe('MapWorkspace: Add to group', () => {
     ['Lisbon', 'Lis', [group(7, 'Investors'), group(8, 'Lisbon')]],
     ['Lisbon', 'lisbon', [group(7, 'Lisbon friends'), group(8, 'Lisbon')]],
     ['Café', 'café', [group(7, 'Cafe'), group(8, 'Café')]],
+    // Typed as an e and a combining accent, which some keyboards and a paste send.
+    ['Café', 'Cafe\u0301', [group(7, 'Cafe'), group(8, 'Café')]],
   ])('takes %s on Enter after "%s"', async (taken, typed, groups) => {
     const server = daemon({ groups });
     await selectEveryone(server);
@@ -469,7 +466,44 @@ describe('MapWorkspace: Add to group', () => {
     expect(server.writes).toHaveLength(1);
   });
 
-  /** Adds everyone to Lisbon, leaves the page and presses Undo, which the daemon refuses once. */
+  it('keeps every Undo, and the oldest takes out only its own people from its own group', async () => {
+    const groups = from(1, 6).map((id) => group(id, `Group ${id}`));
+    const server = daemon({ groups, answer: (path) => path === '/1/members' ? Response.json({ added_person_ids: [1] }) : undefined });
+    await selectEveryone(server);
+    await press('Add to group');
+    for (const { name } of groups) {
+      await openList();
+      await choose(name);
+      await screen.findByText(new RegExp(`^Added .* to ${name}\\b`));
+    }
+    const undos = screen.getAllByRole('button', { name: 'Undo' });
+    expect(undos).toHaveLength(6);
+
+    // The newest is first.
+    await fireEvent.click(undos[5]!);
+    expect(await screen.findByText('Removed 1 person from Group 1')).toBeTruthy();
+    expect(server.writes.at(-1)).toEqual(['/1/members/remove', { person_ids: [1] }]);
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(5);
+  });
+
+  it('adds to a group it made, after Undo, without making it again', async () => {
+    const server = daemon({ groups: [] });
+    await selectEveryone(server);
+    await press('Add to group');
+    const field = await openList();
+    await screen.findByText('Type a name for a new group');
+    await fireEvent.input(field, { target: { value: 'Porto' } });
+    await choose('Create group "Porto"');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await screen.findByText('Removed 3 people from Porto');
+
+    await openList();
+    await choose('Porto');
+    expect(await screen.findByText('Added 3 people to Porto')).toBeTruthy();
+    expect(server.writes.filter(([path]) => path === '')).toHaveLength(1);
+  });
+
+  /** Adds everyone to Lisbon and presses Undo, which the daemon refuses once. */
   async function undoRefused(code: number, error: string) {
     let failing = true;
     const server = daemon({ answer: (path) => {
@@ -478,21 +512,20 @@ describe('MapWorkspace: Add to group', () => {
       failing = false;
       return refuse(code, error);
     } });
-    const view = await selectEveryone(server);
+    await selectEveryone(server);
     await press('Add to group');
     await openList();
     await choose('Lisbon');
-    await screen.findByText('Added 3 people to Lisbon');
-    view.unmount();
-    await press('Undo');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     return server;
   }
 
-  it('undoes after the page is left, and offers Undo again when it fails', async () => {
+  it('names the group when Undo fails, and sends the same people on the next try', async () => {
     const server = await undoRefused(500, 'internal_error');
-    expect(await screen.findByText("Couldn't undo.")).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't undo adding to Lisbon.");
     await press('Undo');
     expect(await screen.findByText('No one was removed from Lisbon')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     expect(server.writes.slice(1)).toEqual([
       ['/8/members/remove', { person_ids: [1, 2, 3] }],
       ['/8/members/remove', { person_ids: [1, 2, 3] }],
@@ -501,7 +534,7 @@ describe('MapWorkspace: Add to group', () => {
 
   it('offers no second Undo for a group that is gone', async () => {
     await undoRefused(404, 'person_group_not_found');
-    expect(await screen.findByText('This group no longer exists.')).toBeTruthy();
+    expect(await screen.findByText('The group Lisbon no longer exists.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 });

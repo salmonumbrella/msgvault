@@ -1,45 +1,9 @@
-<script module lang="ts">
-  import { showFlash, type FlashTone } from '@kenn-io/kit-ui';
-  import { removePersonGroupMembers } from '../../api/generated/api/api';
-  import type { APIClient } from '../../api/client';
-  import type { PersonGroup } from '../../api/generated/models';
-
-  const GONE_GROUP = 'This group no longer exists.';
-  const count = (people: number) => `${people.toLocaleString()} ${people === 1 ? 'person' : 'people'}`;
-
-  // Module code, so Undo still works once the dialog and the Map are gone.
-  function offerUndo(message: string, client: APIClient, group: PersonGroup, added: number[], tone?: FlashTone): void {
-    // Stays until used or closed: this is the longest a timer can wait.
-    const durationMs = 2_147_483_647;
-    showFlash(message, { tone, durationMs, action: { label: 'Undo', onclick: () => void undo(client, group, added) } });
-  }
-
-  /** Takes out the people one addition put in, and nobody who was there before. */
-  async function undo(client: APIClient, group: PersonGroup, added: number[]): Promise<void> {
-    try {
-      const { data, error } = await removePersonGroupMembers({ groupId: group.id }, { person_ids: added }, client);
-      if (data) {
-        const removed = data.removed_person_ids.length;
-        showFlash(removed ? `Removed ${count(removed)} from ${group.name}` : `No one was removed from ${group.name}`);
-        return;
-      }
-      if (error?.error === 'person_group_not_found') {
-        // Group IDs are never reused, so no later try could succeed.
-        showFlash(GONE_GROUP, { tone: 'danger' });
-        return;
-      }
-    } catch {
-      // No answer reads as any other failure.
-    }
-    offerUndo("Couldn't undo.", client, group, added, 'danger');
-  }
-</script>
-
 <script lang="ts">
-  import { foldText, matchesWords } from '@kenn-io/kit-ui';
+  import { foldText, matchesWords, type NoticeTone } from '@kenn-io/kit-ui';
   import { onMount } from 'svelte';
-  import { addPersonGroupMembers, createPersonGroup, listPersonGroups } from '../../api/generated/api/api';
-  import type { PlacedPerson } from '../../api/generated/models';
+  import type { APIClient } from '../../api/client';
+  import { addPersonGroupMembers, createPersonGroup, listPersonGroups, removePersonGroupMembers } from '../../api/generated/api/api';
+  import type { PersonGroup, PlacedPerson } from '../../api/generated/models';
   import Dialog from '../common/Dialog.svelte';
   import FieldPicker from '../common/FieldPicker.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
@@ -56,10 +20,14 @@
 
   let { client, people, label, onstale, onclose }: Props = $props();
 
+  /** What one addition did, or what its Undo has since done. Undo is offered while `added` names anyone. */
+  type Result = { group: PersonGroup; added: number[]; tone: NoticeTone; message: string };
+
   const FIELD = 'Find or create a group';
+  const count = (people: number) => `${people.toLocaleString()} ${people === 1 ? 'person' : 'people'}`;
   const REFUSALS: Record<string, string> = {
     person_group_name_taken: 'A group with this name exists. Choose it from the list.',
-    person_group_not_found: GONE_GROUP,
+    person_group_not_found: 'This group no longer exists.',
     person_profile_not_found: 'No one was added: a person was deleted or merged.',
   };
 
@@ -68,15 +36,18 @@
   let failed = $state(false);
   let query = $state('');
   let refused = $state('');
-  let writing = $state(false);
+  let writing = $state<'' | 'Adding…' | 'Removing…'>('');
+  /** Newest first, and gone with the dialog. */
+  let results = $state<Result[]>([]);
 
   // Filtered here: with kit's own filtering, Enter would create the typed text before it took the first match.
   const options = $derived.by(() => {
     // Both read the query even with no groups: kit takes Enter only once an edit brings a new list.
     const matches = matchesWords(query);
     const typed = foldText(query.trim());
-    const exact = query.trim().toLowerCase();
-    const rank = (name: string) => Number(foldText(name) === typed) + Number(name.toLowerCase() === exact);
+    // NFC, as an accented letter can also arrive as the letter and a combining accent.
+    const exact = query.trim().normalize('NFC').toLowerCase();
+    const rank = (name: string) => Number(foldText(name) === typed) + Number(name.normalize('NFC').toLowerCase() === exact);
     return groups
       .filter((group) => matches([group.name]))
       // The group with the typed name comes first, so that Enter takes it, and accents count before they are dropped.
@@ -100,7 +71,7 @@
   /** Adds the people to the group with this name, which is made first if it isn't there. */
   async function add(name: string): Promise<void> {
     if (writing) return;
-    writing = true;
+    writing = 'Adding…';
     refused = '';
     // Who was chosen, whatever becomes of the page while the requests are out.
     const ids = people.map((person) => person.id);
@@ -120,8 +91,10 @@
         refusal = "Couldn't add to the group.";
         const { data, error } = await addPersonGroupMembers({ groupId: group.id }, { person_ids: ids }, client);
         if (data) {
-          report(group, data.added_person_ids, ids.length);
-          onclose();
+          results.unshift(report(group, data.added_person_ids, ids.length));
+          writing = '';
+          // So that a group just made is in the list.
+          void load();
           return;
         }
         code = error?.error;
@@ -132,19 +105,42 @@
       // No answer reads as any other failure.
     }
     refused = made + refusal;
-    writing = false;
+    writing = '';
     // The group may have just been made, or deleted elsewhere.
     void load();
   }
 
-  function report(group: PersonGroup, added: number[], sent: number): void {
+  function report(group: PersonGroup, added: number[], sent: number): Result {
     const already = sent - added.length;
-    if (!added.length) {
-      showFlash(`${count(already)} ${already === 1 ? 'is' : 'are'} already in ${group.name}`);
-      return;
-    }
     const were = already ? ` (${already.toLocaleString()} ${already === 1 ? 'was' : 'were'} already in it)` : '';
-    offerUndo(`Added ${count(added.length)} to ${group.name}${were}`, client, group, added);
+    return added.length
+      ? { group, added, tone: 'success', message: `Added ${count(added.length)} to ${group.name}${were}` }
+      : { group, added, tone: 'info', message: `${count(already)} ${already === 1 ? 'is' : 'are'} already in ${group.name}` };
+  }
+
+  /** Takes out the people one addition put in, and nobody who was there before. */
+  async function undo(result: Result): Promise<void> {
+    if (writing) return;
+    writing = 'Removing…';
+    refused = '';
+    const { id, name } = result.group;
+    // What stands if the answer is no, or never comes.
+    let change: Partial<Result> = { tone: 'error', message: `Couldn't undo adding to ${name}.` };
+    try {
+      const { data, error } = await removePersonGroupMembers({ groupId: id }, { person_ids: result.added }, client);
+      if (data) {
+        const removed = data.removed_person_ids.length;
+        const message = removed ? `Removed ${count(removed)} from ${name}` : `No one was removed from ${name}`;
+        change = { added: [], tone: 'success', message };
+      } else if (error?.error === 'person_group_not_found') {
+        // Group IDs are never reused, so no later try could succeed.
+        change = { added: [], tone: 'error', message: `The group ${name} no longer exists.` };
+      }
+    } catch {
+      // No answer reads as any other failure.
+    }
+    Object.assign(result, change);
+    writing = '';
   }
 
   // Focus on the closed field lets typing start a search, and raises no touch keyboard.
@@ -153,20 +149,35 @@
   onMount(() => void load());
 </script>
 
-<Dialog title="Add to group" width="small" busy={writing} {onclose}>
+<Dialog title="Add to group" width="small" busy={!!writing} {onclose}>
   <p class="who">{label}</p>
   <div class="field" {@attach focusField}>
-    <FieldPicker remote placeholder={FIELD} fallbackLabel={writing ? 'Adding…' : FIELD} value="" {options}
+    <FieldPicker remote placeholder={FIELD} fallbackLabel={writing || FIELD} value="" {options}
       disabled={!people.length} {loading} loadingLabel="Loading groups…" error={failed ? "Couldn't load groups." : ''}
       onretry={() => void load()} emptyLabel="Type a name for a new group" createLabel={'Create group "{query}"'}
       onquery={(text) => (query = text)} onselect={(name) => void add(name)} oncreate={(name) => void add(name)} />
   </div>
-  {#snippet notice()}{#if refused}<InlineNotice message={refused} />{/if}{/snippet}
+  {#snippet notice()}
+    {#if refused || results.length}
+      <div class="notices">
+        {#if refused}<InlineNotice message={refused} />{/if}
+        {#each results as result (result)}
+          <InlineNotice tone={result.tone} message={result.message}
+            actionLabel={result.added.length ? 'Undo' : undefined} onaction={() => void undo(result)} />
+        {/each}
+      </div>
+    {/if}
+  {/snippet}
 </Dialog>
 
 <style>
   .who {
     margin: 0 0 var(--space-group);
+  }
+
+  .notices {
+    display: grid;
+    gap: var(--space-group);
   }
 
   /* Long names wrap. */

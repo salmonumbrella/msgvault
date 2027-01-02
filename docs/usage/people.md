@@ -741,15 +741,16 @@ people, or **Clear selection** to start over.
 2. Choose one of [your groups of people](#group-people), or type a new name and
    choose **Create group**.
 
-From the bar, this adds everyone selected, including people the filter hides. A
-message says how many were added and how many were already in the group. It stays
-until you use or close it, and its **Undo** takes out only the people just added.
-If you merge someone else into a person you just added, Undo takes out the merged
-person. A group you made stays, even if Undo leaves it empty.
+From the bar, this adds everyone selected, including people the filter hides. The
+dialog then says how many were added and how many were already in the group. Until
+you close it, **Undo** takes out only the people that step added. If you merge
+someone else into one of them first, Undo takes out the merged person. If you merge
+one of them into someone else, the merged person stays in the group. A group you
+made stays, even if Undo leaves it empty.
 
-The selection stays, so you can add the same people to another group. You can add
-up to 500 people at once. Above that, the bar shows "Select up to 500 people to add
-them to a group." in place of the button.
+The dialog and the selection stay, so you can add the same people to another group.
+You can add up to 500 people at once. Above that, the bar shows "Select up to 500
+people to add them to a group." in place of the button.
 
 ### How a person gets a pin
 
