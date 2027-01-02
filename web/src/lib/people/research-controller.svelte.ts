@@ -75,8 +75,10 @@ export class ResearchController {
     } catch {
       if (!signal.aborted) this.error = 'Unable to load lookups.';
     } finally {
-      if (!signal.aborted && Date.now() < until && (this.error || this.data?.providers.some(p => p.waiting))) {
-        this.timer = setTimeout(() => void this.refresh(until), 5000);
+      const waiting = this.data?.providers.some(p => p.waiting);
+      if (!signal.aborted && (this.error || waiting)) {
+        if (Date.now() < until) this.timer = setTimeout(() => void this.refresh(until), 5000);
+        else if (waiting) this.error = 'Stopped checking for results.';
       }
     }
   }
@@ -139,7 +141,9 @@ export class ResearchController {
         this.actionError = sentence(error?.message || 'Unable to update lookups');
       }
     } catch {
-      if (!signal.aborted) this.actionError = 'Unable to update lookups.';
+      if (signal.aborted) return;
+      this.actionError = 'Unable to update lookups.';
+      this.onChanged(); // The server may have committed the write.
     } finally {
       if (!signal.aborted) {
         this.pending = false;

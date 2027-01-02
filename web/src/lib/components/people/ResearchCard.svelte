@@ -79,7 +79,7 @@
   }
 
   function note(item: PersonResearchAttempt, finding: PersonResearchFinding, noneSaved: boolean): string {
-    const saved = finding.action !== 'applied' ? (noneSaved ? '' : 'Not saved from this lookup')
+    const saved = finding.action !== 'applied' ? (noneSaved && !item.attempt.taken_back_at ? '' : 'Not saved from this lookup')
       : finding.still_current ? 'Saved'
       : item.attempt.taken_back_at ? 'Was saved' : 'Saved at the time, updated since';
     const numbers = finding.citation_ids.map(id => item.citations.findIndex(citation => citation.id === id) + 1).filter(Boolean);
@@ -157,8 +157,12 @@
   {/if}
 {/snippet}
 
+{#snippet spinner()}
+  {#if !controller.error}<span class="spinner" aria-hidden="true"><Spinner size={14} /></span>{/if}
+{/snippet}
+
 {#snippet outcome(item: PersonResearchAttempt)}
-  {#if unfinished(item) && providers.some(provider => provider.waiting && provider.fingerprint === item.attempt.profile_fingerprint)}<span class="spinner" aria-hidden="true"><Spinner size={14} /></span>{/if}{outcomeText(item)}
+  {#if unfinished(item) && providers.some(provider => provider.waiting && provider.fingerprint === item.attempt.profile_fingerprint)}{@render spinner()}{/if}{outcomeText(item)}
 {/snippet}
 
 {#snippet lookup(item: PersonResearchAttempt)}
@@ -230,7 +234,7 @@
         {#each notices as provider (provider.fingerprint)}
           <p class="muted">{providers.length > 1 ? `${provider.name}: ` : ''}{provider.notice}</p>
         {/each}
-        {#if controller.needsTracking}
+        {#if controller.needsTracking && consented.some(provider => provider.fingerprint === controller.needsTracking)}
           <InlineNotice tone="warning" message="msgvault looks up only people it keeps updated. Turning that on also allows scheduled lookups and, if set up, AI updates from your messages. Both can cost money.">
             <div class="buttons"><Button size="sm" label="Keep updated and look up" onclick={() => void lookUp(controller.needsTracking!, true)} /></div>
           </InlineNotice>
@@ -242,7 +246,7 @@
             {#each waiting as provider (provider.fingerprint)}
               <DetailRow>
                 <!-- The notice sits in the text column, not under the spinner. -->
-                <div class="pending"><span class="spinner" aria-hidden="true"><Spinner size={14} /></span><div>
+                <div class="pending">{@render spinner()}<div>
                   {provider.name} · {attempts.find(item => unfinished(item) && item.attempt.profile_fingerprint === provider.fingerprint)?.outcome ?? 'Waiting to start'}
                   {#if provider.notice}<p class="muted">{provider.notice}</p>{/if}
                 </div></div>

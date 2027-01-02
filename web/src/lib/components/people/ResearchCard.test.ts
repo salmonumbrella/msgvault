@@ -75,6 +75,22 @@ it('shows a lookup waiting after start, then its result, and stops reading', asy
   expect(calls).toHaveLength(reads);
 });
 
+it('stops both waiting spinners after five minutes until Retry', async () => {
+  vi.useFakeTimers();
+  const pending = attempt(1, { outcome: 'Waiting for the provider', findings: [], citations: [] }, { state: 'pending' });
+  const waiting = { ...provider, waiting: true };
+  mount([page([pending], [waiting, { ...waiting, name: 'Second', fingerprint: 'def' }])]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.querySelectorAll('.kit-spinner')).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(300000);
+  expect(screen.queryByText('Stopped checking for results.')).not.toBeNull();
+  expect(document.querySelector('.kit-spinner')).toBeNull();
+  await fireEvent.click(button('Retry'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.querySelectorAll('.kit-spinner')).toHaveLength(2);
+  expect(screen.queryByText('Stopped checking for results.')).toBeNull();
+});
+
 it('shows an unfinished lookup and its reason even when another provider finished later', async () => {
   const notice = 'Lookups wait because there is no API key for exa-default.';
   const pending = attempt(1, { outcome: 'Waiting for the provider', findings: [], citations: [] }, { state: 'pending' });
@@ -92,7 +108,7 @@ it('shows an unfinished lookup and its reason even when another provider finishe
 
 it('suggests details only after a lookup that was sent', async () => {
   const unsent = attempt(1, { outcome: 'Not sent: needs a name and a current company', findings: [], citations: [] },
-    { state: 'suppressed', failure_class: 'missing_identity' });
+    { state: 'terminal', failure_class: 'missing_identity' });
   mount([page([unsent])], { onAddJob: vi.fn(), onAddWebsite: vi.fn() });
   expect(await screen.findByText('Not sent: needs a name and a current company')).toBeDefined();
   expect(screen.queryByText(/helps the next lookup/)).toBeNull();
@@ -185,6 +201,14 @@ it('shows the server refusal once', async () => {
   expect(screen.getAllByRole('alert')).toHaveLength(1);
 });
 
+it('withdraws the tracking offer when the chosen provider loses consent', async () => {
+  mount([page(), Response.json({ error: 'research_not_tracked' }, { status: 409 }),
+    page([], [{ ...provider, consent: false }, { ...provider, name: 'Second', fingerprint: 'def', notice: 'Second ready.' }])]);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Look up' }));
+  expect(await screen.findByText(/Second ready/)).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Keep updated and look up' })).toBeNull();
+});
+
 it('offers to keep an untracked person updated, then starts the lookup', async () => {
   const { onAnnounce } = mount([
     page(), Response.json({ error: 'research_not_tracked' }, { status: 409 }), page(),
@@ -223,6 +247,7 @@ it.each([
   expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
   await fireEvent.click(button('Details'));
   expect(screen.getByText('Example City')).toBeDefined();
+  expect(screen.queryByText('Not saved from this lookup · Source 1')).not.toBeNull();
   expect(screen.queryByText(/Details are saved only when/)).toBeNull();
 });
 

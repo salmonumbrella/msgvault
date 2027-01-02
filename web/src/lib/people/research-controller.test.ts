@@ -64,6 +64,14 @@ it('stops polling after five minutes and restarts the window on retry', async ()
   controller.destroy();
 });
 
+it('refreshes the person when a link save response is lost', async () => {
+  const { controller, changed } = harness(Response.json(page), new Error('Connection lost'), Response.json(page));
+  await controller.setPerson(7);
+  await controller.saveLink(9);
+  expect(controller.actionError).toBe('Unable to update lookups.');
+  expect(changed).toHaveBeenCalledOnce();
+});
+
 it('uses a new key after a lost response when history shows the finished lookup', async () => {
   const finished = { ...page, attempts: [succeeded(1)] };
   const { controller, calls } = harness(Response.json(page), new Error('Connection lost'), Response.json(finished),
