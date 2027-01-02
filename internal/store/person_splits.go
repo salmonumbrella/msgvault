@@ -2381,10 +2381,7 @@ func priorPersonMergeJournalMatchesSplitOriginal(
 }
 
 func (s *Store) preparePersonSplitDeduplicatedRowTx(
-	ctx context.Context,
-	tx *loggedTx,
-	journal personSplitJournalRow,
-	original personmerge.Row,
+	ctx context.Context, tx *loggedTx, journal personSplitJournalRow, original personmerge.Row,
 ) (personmerge.Row, bool, error) {
 	spec, ok := personmerge.Lookup(journal.tableName)
 	if !ok {
@@ -2396,8 +2393,7 @@ func (s *Store) preparePersonSplitDeduplicatedRowTx(
 		return original, false, err
 	}
 	currentRows, err := personmerge.CaptureQuery(ctx, tx, spec,
-		`SELECT * FROM `+dbschema.QuoteIdentifier(journal.tableName)+` WHERE `+where,
-		args, 0)
+		`SELECT * FROM `+dbschema.QuoteIdentifier(journal.tableName)+` WHERE `+where, args, 0)
 	if err != nil {
 		return original, false, err
 	}
@@ -2432,11 +2428,15 @@ func (s *Store) preparePersonSplitDeduplicatedRowTx(
 			return original, false, nil
 		}
 	}
+	// The kept job's decision refers to its own row.
+	automaticJob := journal.tableName == "employments" &&
+		strings.HasPrefix(personmerge.RowText(currentRows[0], "source_ref"), personFactDecisionSourceRefPrefix)
 	reconciled := original
 	reconciled.Columns = slices.Clone(original.Columns)
 	for index := range reconciled.Columns {
 		name := reconciled.Columns[index].Name
-		if _, fixed := protected[name]; fixed || name == "updated_at" {
+		if _, fixed := protected[name]; fixed || name == "updated_at" ||
+			automaticJob && (name == "source" || name == "source_ref" || name == "confidence") {
 			continue
 		}
 		currentValue, hasCurrent := currentByName[name]

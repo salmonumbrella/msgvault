@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/beeperidentity"
+	"go.kenn.io/msgvault/internal/peoplesweep"
 	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/store"
@@ -3198,4 +3199,44 @@ func TestMergePersonsFactEvidenceSharedValue(t *testing.T) {
 	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
 	runFreshnessSweep(t, f.worker, f.personID)
 	assert.Empty(t, parityCurrentValues(t, f))
+}
+
+func TestMergePersonsFactEvidenceEdit(t *testing.T) {
+	for _, order := range []string{"before merge", "after merge", "unchanged"} {
+		t.Run(order, func(t *testing.T) {
+			f := newMergeFactFixture(t, false)
+			f.provider.calls = 4 // No new claims from the replacement text.
+			first := newSweepSurvivor(t, f, "first")
+			if order == "before merge" {
+				parityEditMessage(t, f, "See you tomorrow.")
+			}
+			mergeSweepPerson(t, f, first)
+			if order == "after merge" {
+				parityEditMessage(t, f, "See you tomorrow.")
+			}
+			require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+			for pass := range 2 {
+				if pass == 0 {
+					runFreshnessSweep(t, f.worker, first)
+				} else {
+					require.Equal(t, 1, parityRunWholeWorker(t, f, peoplesweep.RunBackstop).PeopleSucceeded)
+				}
+				evidence, err := f.store.ListPersonFactEvidenceContext(t.Context(), first, personfacts.EvidenceFilter{})
+				require.NoError(t, err)
+				require.Len(t, evidence, 1)
+				old := evidence[0]
+				assert.Equal(t, f.initialItem.SourceVersion, old.Input.SourceVersion)
+				if order == "unchanged" {
+					assert.True(t, old.Supported)
+					assert.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+					continue
+				}
+				assert.Empty(t, parityCurrentValues(t, f))
+				assert.False(t, old.Supported)
+				if assert.NotNil(t, old.LatestStatus) {
+					assert.Equal(t, personfacts.EvidenceStatusSourceEdited, old.LatestStatus.Reason)
+				}
+			}
+		})
+	}
 }

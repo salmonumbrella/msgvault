@@ -305,10 +305,9 @@ var registry = map[string]TableSpec{
 		PersonReferences: []Reference{directPersonReference("person_id")},
 	},
 	// Brief enrollment is profile state, like tracking, and moves to the
-	// survivor. Brief versions belong to the fact generation that produced
-	// them, so they cascade with an absorbed root exactly as the ledger does;
-	// person_brief_evidence has no person reference and cascades with its
-	// version.
+	// survivor. Brief versions are deleted with the absorbed person even
+	// though their fact generations move. Each version's evidence links
+	// are deleted with it.
 	"person_brief_enrollments": {
 		TableName: "person_brief_enrollments", KeyColumn: PersonIDColumn, Snapshot: true,
 		PersonReferences: []Reference{directPersonReference(PersonIDColumn)},

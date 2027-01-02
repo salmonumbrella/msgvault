@@ -31,12 +31,9 @@ func movePersonFactLedgerTx(ctx context.Context, tx *loggedTx, survivorID, absor
 func (s *Store) returnPersonFactLedgerTx(
 	ctx context.Context, tx *loggedTx, sourceID, newID int64, survivorJobs []int64,
 ) error {
-	for _, query := range []string{
-		`UPDATE person_fact_claims SET person_id = ? WHERE person_id = ?
-			AND generation_id IN (SELECT id FROM person_fact_generations WHERE person_id = ?)`,
-		`UPDATE person_fact_resolutions SET person_id = ? WHERE person_id = ?
-			AND generation_id IN (SELECT id FROM person_fact_generations WHERE person_id = ?)`,
-	} {
+	const generation = ` SET person_id = ? WHERE person_id = ?
+		AND generation_id IN (SELECT id FROM person_fact_generations WHERE person_id = ?)`
+	for _, query := range []string{"UPDATE person_fact_claims" + generation, "UPDATE person_fact_resolutions" + generation} {
 		if _, err := tx.ExecContext(ctx, query, newID, sourceID, newID); err != nil {
 			return fmt.Errorf("return person fact generation rows: %w", err)
 		}
@@ -51,8 +48,7 @@ func (s *Store) returnPersonFactLedgerTx(
 		newID, sourceID, newID); err != nil {
 		return fmt.Errorf("return person fact evidence statuses: %w", err)
 	}
-	// The journal has returned the original rows. Later sweeps may have
-	// written new values backed by the same claims.
+	// Later sweeps may have written new values backed by the restored claims.
 	const returning = `person_id = ?
 		AND (resolution_id IN (SELECT id FROM person_fact_resolutions WHERE person_id = ?)
 			OR claim_id IN (SELECT id FROM person_fact_claims WHERE person_id = ?))`
@@ -68,8 +64,7 @@ func (s *Store) returnPersonFactLedgerTx(
 		AND `+current, append([]any{newID, newID}, args...)...); err != nil {
 		return fmt.Errorf("return split person fact attributes: %w", err)
 	}
-	// Close only conflicts with a restored value, even if the database
-	// clock has lower precision than the value's start time.
+	// Close conflicts no earlier than the value's start time.
 	now := s.dialect.Now()
 	if _, err := tx.ExecContext(ctx, `UPDATE person_attribute_values SET
 		active_until = CASE WHEN `+now+` < active_from THEN active_from ELSE `+now+` END,
@@ -89,7 +84,12 @@ func (s *Store) returnPersonFactLedgerTx(
 	if _, err := tx.ExecContext(ctx, jobs, append([]any{newID, newID}, args...)...); err != nil {
 		return fmt.Errorf("return split person fact jobs: %w", err)
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE person_fact_decisions SET person_id = ? WHERE `+returning,
-		newID, sourceID, newID, newID)
+	// A later resolution can disappear when the survivor is deleted.
+	_, err := tx.ExecContext(ctx, `UPDATE person_fact_decisions SET person_id = ?,
+		resolution_id = COALESCE((SELECT MAX(r.id) FROM person_fact_claims c
+			JOIN person_fact_resolutions r ON r.generation_id = c.generation_id
+				AND r.target_kind = c.target_kind AND r.target_key = c.target_key
+			WHERE c.id = person_fact_decisions.claim_id AND c.person_id = ?), resolution_id)
+		WHERE `+returning, newID, newID, sourceID, newID, newID)
 	return err
 }

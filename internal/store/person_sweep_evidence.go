@@ -59,19 +59,15 @@ func (s *Store) LoadPersonSweepWindow(ctx context.Context, request peoplesweep.W
 		if upper == "" {
 			upper = "00000000000000000000"
 		}
-		request.AfterSequence = 0
-		request.ThroughSequence = 0
 		request.ReconcileUpper = upper
 		window.NextSequence = 0
-		window.NextReconcileKey = request.ReconcileAfter
 		window.CapturedUpperKey = upper
 		window.ReconciliationDone = request.ReconcileAfter == upper
 	} else if request.BackstopUpper != "" {
 		return window, errors.New("load person sweep window: captured backstop upper requires backstop mode")
 	}
 	loadOptimistic := request.Mode == "" || request.Mode == peoplesweep.GenerationCursorOptimistic
-	loadReconciliation := request.Mode == "" || request.Mode == peoplesweep.GenerationCursorReconciliation ||
-		request.Mode == peoplesweep.GenerationCursorBackstop
+	loadReconciliation := request.Mode != peoplesweep.GenerationCursorOptimistic
 	var changes []peoplesweep.ArchiveChange
 	var err error
 	if loadOptimistic {
@@ -105,7 +101,7 @@ func (s *Store) LoadPersonSweepWindow(ctx context.Context, request peoplesweep.W
 		if hydrateErr != nil {
 			return window, hydrateErr
 		}
-		window.Seeds = append(window.Seeds, items...)
+		window.Seeds = items
 		var stored []personfacts.Evidence
 		if len(found) < len(messageIDs) {
 			if stored, err = s.personSweepStoredEvidence(ctx, request.PersonID); err != nil {
@@ -113,7 +109,7 @@ func (s *Store) LoadPersonSweepWindow(ctx context.Context, request peoplesweep.W
 			}
 		}
 		for _, id := range messageIDs {
-			if found[id] {
+			if _, ok := found[id]; ok {
 				continue
 			}
 			for _, v := range slices.Backward(window.Changes) {
@@ -130,22 +126,25 @@ func (s *Store) LoadPersonSweepWindow(ctx context.Context, request peoplesweep.W
 	} else {
 		return window, peoplesweep.ErrSourceTextUnavailable
 	}
-	if loadReconciliation && request.ReconcileUpper != "" && len(window.Changes) == 0 &&
-		request.ReconcileAfter != request.ReconcileUpper && len(window.Seeds) < limit {
-		reconcileLimit := limit - len(window.Seeds)
-		reconcileChanges, next, done, scanErr := s.personSweepReconcileChanges(ctx, request, reconcileLimit)
-		if scanErr != nil {
-			return window, scanErr
+	if loadReconciliation && request.ReconcileUpper != "" && !window.ReconciliationDone && len(window.Changes) == 0 {
+		ids, next, done, err := s.personSweepReconcileIDs(ctx, request, limit-len(window.Seeds))
+		if err != nil {
+			return window, err
 		}
-		ids := make([]int64, 0, len(reconcileChanges))
-		for _, change := range reconcileChanges {
-			ids = append(ids, change.MessageID)
-		}
-		reconcile, _, err := s.hydratePersonSweepMessageSet(ctx, request.PersonID, request.Lane, ids, 0)
+		reconcile, comparableText, err := s.hydratePersonSweepMessageSet(ctx, request.PersonID, request.Lane, ids, 0)
 		if err != nil {
 			return window, err
 		}
 		window.Seeds = appendUniqueSweepEvidence(window.Seeds, reconcile)
+		// A new owner's cursor may start after an edit. Compare only readable message versions.
+		for _, item := range reconcile {
+			if !comparableText[item.Ref.MessageID] {
+				continue
+			}
+			window.Changes = append(window.Changes, peoplesweep.ArchiveChange{
+				PersonID: item.PersonID, SourceLane: item.SourceClass, SourceID: item.Ref.SourceID, MessageID: item.Ref.MessageID,
+				EvidenceEffect: peoplesweep.EvidenceEffectSourceEdited, CurrentVersion: item.SourceVersion})
+		}
 		window.NextReconcileKey, window.ReconciliationDone = next, done
 	}
 	sort.SliceStable(window.Seeds, func(i, j int) bool { return window.Seeds[i].Ref.MessageID < window.Seeds[j].Ref.MessageID })
@@ -229,7 +228,7 @@ func sweepEvidenceCoordinate(ref peoplesweep.EvidenceRef) string {
 		ref.MessageID, ref.AttachmentID, ref.OccurrenceKey, ref.ChunkKey, ref.SpanStart, ref.SpanEnd)
 }
 
-func (s *Store) personSweepReconcileChanges(ctx context.Context, request peoplesweep.WindowRequest, limit int) ([]peoplesweep.ArchiveChange, string, bool, error) {
+func (s *Store) personSweepReconcileIDs(ctx context.Context, request peoplesweep.WindowRequest, limit int) ([]int64, string, bool, error) {
 	after, err := parsePersonSweepNumericKey(request.ReconcileAfter)
 	if err != nil {
 		return nil, request.ReconcileAfter, false, err
@@ -239,7 +238,7 @@ func (s *Store) personSweepReconcileChanges(ctx context.Context, request peoples
 		return nil, request.ReconcileAfter, false, err
 	}
 	if after >= upper || limit <= 0 {
-		return []peoplesweep.ArchiveChange{}, request.ReconcileUpper, true, nil
+		return []int64{}, request.ReconcileUpper, true, nil
 	}
 	resolution, err := resolvePersonSweepScope(ctx, s, request.PersonID)
 	if err != nil {
@@ -251,7 +250,7 @@ func (s *Store) personSweepReconcileChanges(ctx context.Context, request peoples
 		lane = "m.message_type = 'meeting_transcript'"
 	}
 	if request.Lane != peoplesweep.SourceConversationText && request.Lane != peoplesweep.SourceMeetingText {
-		return []peoplesweep.ArchiveChange{}, request.ReconcileUpper, true, nil
+		return []int64{}, request.ReconcileUpper, true, nil
 	}
 	eligible, args := s.personSweepEligibleSQL(ctx)
 	args = append(args, after, upper)
@@ -265,26 +264,26 @@ func (s *Store) personSweepReconcileChanges(ctx context.Context, request peoples
 		return nil, request.ReconcileAfter, false, fmt.Errorf("scan person sweep reconciliation: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	changes := make([]peoplesweep.ArchiveChange, 0, limit)
+	ids := make([]int64, 0, limit)
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
 			return nil, "", false, err
 		}
-		changes = append(changes, peoplesweep.ArchiveChange{PersonID: request.PersonID, SourceLane: request.Lane, MessageID: id})
+		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", false, err
 	}
 	next := request.ReconcileUpper
-	if len(changes) > 0 {
-		next = fmt.Sprintf("%020d", changes[len(changes)-1].MessageID)
+	if len(ids) > 0 {
+		next = fmt.Sprintf("%020d", ids[len(ids)-1])
 	}
-	done := len(changes) < limit || (len(changes) > 0 && changes[len(changes)-1].MessageID >= upper)
+	done := len(ids) < limit || (len(ids) > 0 && ids[len(ids)-1] >= upper)
 	if done {
 		next = request.ReconcileUpper
 	}
-	return changes, next, done, nil
+	return ids, next, done, nil
 }
 
 func parsePersonSweepNumericKey(value string) (int64, error) {
@@ -339,6 +338,7 @@ func personSweepJournalBoundPredicate(personID, throughSequence int64) (string, 
 }
 
 // hydratePersonSweepMessageSet reads the requested messages in one lane.
+// Map membership marks hydrated IDs. Only unmasked message bodies can be compared for edits.
 // throughSequence, when positive, drops messages the person's journal first
 // saw after that sequence; see personSweepJournalBoundPredicate.
 func (s *Store) hydratePersonSweepMessageSet(
@@ -346,10 +346,7 @@ func (s *Store) hydratePersonSweepMessageSet(
 	throughSequence int64,
 ) ([]peoplesweep.EvidenceItem, map[int64]bool, error) {
 	found := make(map[int64]bool)
-	if len(ids) == 0 {
-		return []peoplesweep.EvidenceItem{}, found, nil
-	}
-	if lane != peoplesweep.SourceConversationText && lane != peoplesweep.SourceMeetingText {
+	if len(ids) == 0 || lane != peoplesweep.SourceConversationText && lane != peoplesweep.SourceMeetingText {
 		return []peoplesweep.EvidenceItem{}, found, nil
 	}
 	requestedIDs := uniquePersonSweepMessageIDs(ids)
@@ -447,7 +444,7 @@ func (s *Store) hydratePersonSweepMessageSet(
 			row.snippet = ""
 		}
 		authenticated := personSweepSourceAuthenticatesSender(row.sourceType)
-		versionPrefix := "message/v1:"
+		versionPrefix := messageVersionPrefix
 		if trusted := pins[row.sourceID]; !authenticated && len(trusted) > 0 && row.from != "" &&
 			slices.Contains(prov.ParticipantIDs, row.senderID) {
 			if mime.IsRecoveryPlaceholder(row.body) {
@@ -493,7 +490,8 @@ func (s *Store) hydratePersonSweepMessageSet(
 			IdentityBasisPoints: 1000, Directness: directness, Authority: personfacts.AuthorityOrdinary,
 		}
 		items = append(items, item)
-		found[row.id] = true
+		found[row.id] = !row.hiddenText && versionPrefix == messageVersionPrefix &&
+			strings.TrimSpace(row.body) != "" && !mime.IsRecoveryPlaceholder(row.body)
 	}
 	return items, found, nil
 }
@@ -516,6 +514,8 @@ func (s *Store) personSweepBody(ctx context.Context, messageID int64, hiddenText
 	}
 	return body, nil
 }
+
+const messageVersionPrefix = "message/v1:"
 
 // Keep email citations identifiable for pin revalidation without putting the
 // receiver configuration into a packet or a saved brief.
@@ -675,8 +675,7 @@ func personSweepHistoricalLanePredicate(ctx context.Context, classes []peopleswe
 func (s *Store) HydratePersonSweepMessages(
 	ctx context.Context, personID int64, messageIDs []int64, throughSequence int64,
 ) ([]peoplesweep.EvidenceItem, error) {
-	conversation, foundConversation, err := s.hydratePersonSweepMessageSet(
-		ctx, personID, peoplesweep.SourceConversationText, messageIDs, throughSequence)
+	conversation, found, err := s.hydratePersonSweepMessageSet(ctx, personID, peoplesweep.SourceConversationText, messageIDs, throughSequence)
 	if err != nil {
 		return nil, err
 	}
@@ -685,8 +684,9 @@ func (s *Store) HydratePersonSweepMessages(
 	if err != nil {
 		return nil, err
 	}
+	maps.Copy(found, foundMeeting)
 	for _, id := range messageIDs {
-		if !foundConversation[id] && !foundMeeting[id] {
+		if _, ok := found[id]; !ok {
 			return nil, fmt.Errorf("message %d at sequence %d: %w",
 				id, throughSequence, peoplesweep.ErrPersonSweepMessageUnavailable)
 		}
@@ -922,6 +922,12 @@ func (s *Store) BuildPersonSweepEvidenceStatusChanges(ctx context.Context, perso
 			if !personSweepChangeMatchesRef(personID, change, ref) {
 				continue
 			}
+			// Rediscovery after status apply must produce the same retractions.
+			if change.CurrentVersion != "" && (!strings.HasPrefix(stored.Input.SourceVersion, messageVersionPrefix) ||
+				stored.Input.SourceVersion == change.CurrentVersion ||
+				!stored.Supported && (stored.LatestStatus == nil || stored.LatestStatus.Reason != personfacts.EvidenceStatusSourceEdited)) {
+				continue
+			}
 			supported, reason, ok := personSweepStatusEffect(change.EvidenceEffect)
 			if ok {
 				key := evidenceVersion{stored.Key, stored.Input.SourceVersion}
@@ -951,13 +957,7 @@ func (s *Store) BuildPersonSweepEvidenceStatusChanges(ctx context.Context, perso
 		if out[i].EvidenceKey != out[j].EvidenceKey {
 			return out[i].EvidenceKey < out[j].EvidenceKey
 		}
-		if out[i].SourceVersion != out[j].SourceVersion {
-			return out[i].SourceVersion < out[j].SourceVersion
-		}
-		if out[i].Supported != out[j].Supported {
-			return !out[i].Supported
-		}
-		return out[i].Reason < out[j].Reason
+		return out[i].SourceVersion < out[j].SourceVersion
 	})
 	return out, nil
 }

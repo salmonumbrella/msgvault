@@ -3719,6 +3719,29 @@ func TestSplitPersonMergeSweepThenDelete(t *testing.T) {
 	}
 }
 
+func TestSplitPersonMergeDeleteSurvivor(t *testing.T) {
+	ctx := t.Context()
+	f := newMergeFactFixture(t, false)
+	first := newSweepSurvivor(t, f, "first")
+	merged := mergeSweepPerson(t, f, first)
+	f.provider.calls = 4 // Restore the original claim under a new resolution.
+	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+	runFreshnessSweep(t, f.worker, first)
+	require.Empty(t, parityCurrentValues(t, f))
+	require.NoError(t, f.store.ClearMessageDeletedFromSource(f.sourceID, "parity-late-old"))
+	runFreshnessSweep(t, f.worker, first)
+	require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+
+	f.personID = splitSweepPerson(t, f, merged)
+	survivor, err := f.store.GetPersonContext(ctx, first)
+	require.NoError(t, err)
+	require.NoError(t, f.store.DeletePersonContext(ctx, first, survivor.Revision))
+	require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+	runFreshnessSweep(t, f.worker, f.personID)
+	assert.Empty(t, parityCurrentValues(t, f))
+}
+
 func TestSplitPersonMergeOccupiedLocation(t *testing.T) {
 	ctx := t.Context()
 	f := newMergeFactFixture(t, false)
@@ -3760,14 +3783,24 @@ func TestSplitPersonMergeSharedJob(t *testing.T) {
 	require.Len(t, revised, 1)
 	require.NotEqual(t, original[0].SourceRef, revised[0].SourceRef)
 	second := splitSweepPerson(t, f, merged)
+	require.Len(t, sweepJobs(t, f, second), 1)
+	checkKeptSweepJob(t, f, first, original[0].ID)
+	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+	runFreshnessSweep(t, f.worker, second)
+	runFreshnessSweep(t, f.worker, first)
+	assert.Empty(t, sweepJobs(t, f, second))
+	checkKeptSweepJob(t, f, first, original[0].ID)
+}
+
+func checkKeptSweepJob(t *testing.T, f *personSweepParityFixture, first, jobID int64) {
+	t.Helper()
 	jobs := sweepJobs(t, f, first)
 	require.Len(t, jobs, 1)
-	assert.Equal(t, original[0].ID, jobs[0].ID)
-	require.Len(t, sweepJobs(t, f, second), 1)
+	assert.Equal(t, jobID, jobs[0].ID)
 	missing, err := f.store.ListPersonFactsWithoutEvidenceContext(t.Context())
 	require.NoError(t, err)
 	require.Len(t, missing, 1)
-	assert.Equal(t, original[0].ID, missing[0].RowID)
+	assert.Equal(t, jobID, missing[0].RowID)
 	assert.Equal(t, first, missing[0].PersonID)
 }
 
