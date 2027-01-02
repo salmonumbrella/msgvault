@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -750,6 +750,13 @@ msgvault person merge-candidate 18 \
   --person-id 7 --revision 5 --decision accepted
 ```
 
+The evidence and decisions behind the second person's automatic facts move too.
+If you later delete a message, the next sweep removes the automatic values that
+only that message supported. When both people have automatic values for the same
+field, later sweeps weigh the evidence from both. Values left without evidence
+by older merges need a
+[manual check](people-automation.md#find-automatic-values-without-evidence).
+
 A split creates a new person and a new vCard UID. Select absorbed participant
 lineage with repeated `--participant` flags, and omit `--participant` only when
 the absorbed profile had no participants:
@@ -763,10 +770,29 @@ msgvault person split 7 \
 ```
 
 An exact reversal restores the two pre-merge profiles when their lineage and
-dependencies are still intact. A partial split moves participant-attributable
+dependencies are still intact, and returns the evidence and decisions behind
+the second person's automatic facts to the new person. A partial split moves participant-attributable
 data instead of guessing; pass `--json` to inspect ambiguous or unrestored rows.
 An active merge prevents deletion of its current person; complete the split
 first.
+
+When a split returns a decision to the second person, the current automatic
+value or job tied to it goes back too. If the second person already has a value
+in that position, the split keeps it and closes the extra value on the first
+profile. If the second person already has a primary job, it stays primary.
+
+- If a sweep replaced the first person's automatic value with the second
+  person's, the field on the first profile stays empty until a later sweep
+  checks it again.
+- A job the first person had before the merge stays with them, even if a sweep
+  later tied it to the second person's message. In that case,
+  `person facts without-evidence` lists the first person's job.
+
+A sweep may also have saved values on the first person using new evidence of
+its own between the merge and the split. Those values stay there. If the first
+person is untracked, deleting the message won't remove them and
+`person facts without-evidence` may miss them. Check the first person's
+automatic values after a split.
 
 Profiles with an active CardDAV publication cannot be merged. This keeps a local
 merge from silently reassigning a UID that an external address book is already

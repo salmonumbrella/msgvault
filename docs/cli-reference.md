@@ -5109,6 +5109,7 @@ grant provider consent or enroll a person in briefs.
 | `person facts catalog [--include-sensitive]` | List eligible fields, their keys, and revisions |
 | `person facts evidence <person-id>` | Inspect saved supporting evidence |
 | `person facts evidence-status <person-id>` | Inspect changes to evidence support |
+| `person facts without-evidence` | List current automatic attributes and both current and past automatic jobs, across all people, whose evidence and decision history is missing. Changes nothing |
 | `person facts claims <person-id>` | Inspect proposed values, kind, and freshness |
 | `person facts decisions <person-id>` | Inspect resolver decisions |
 | `person facts pins <person-id>` | List fields protected from automatic replacement |
@@ -5132,7 +5133,7 @@ inference packets.
 
 All of these commands accept `--json`. Pass catalog keys, not slugs, for fact
 pins. Evidence, claims, and decisions accept an exact `--target`, and
-fact-history commands accept `--limit` (1 to 200) and `--offset`. Run
+fact-history commands that take a person ID accept `--limit` (1 to 200) and `--offset`. Run
 `sweep run --backstop` to revisit older evidence in a bounded pass. `sweep run
 --if-fingerprint` refuses before any work unless the configured provider still
 has the fingerprint `sweep status` reported.

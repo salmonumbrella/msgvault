@@ -45,6 +45,8 @@ type ArchiveChange struct {
 	AttachmentID   int64
 	OccurrenceKey  string
 	RecordedAt     time.Time
+	// CurrentVersion is filled during hydration only, never journaled.
+	CurrentVersion string
 }
 
 // CursorKey identifies one independent source/program/catalog progress lane

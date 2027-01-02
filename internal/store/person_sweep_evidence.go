@@ -113,7 +113,7 @@ func (s *Store) LoadPersonSweepWindow(ctx context.Context, request peoplesweep.W
 			}
 		}
 		for _, id := range messageIDs {
-			if found[id] {
+			if _, ok := found[id]; ok {
 				continue
 			}
 			for _, v := range slices.Backward(window.Changes) {
@@ -141,11 +141,20 @@ func (s *Store) LoadPersonSweepWindow(ctx context.Context, request peoplesweep.W
 		for _, change := range reconcileChanges {
 			ids = append(ids, change.MessageID)
 		}
-		reconcile, _, err := s.hydratePersonSweepMessageSet(ctx, request.PersonID, request.Lane, ids, 0)
+		reconcile, comparableText, err := s.hydratePersonSweepMessageSet(ctx, request.PersonID, request.Lane, ids, 0)
 		if err != nil {
 			return window, err
 		}
 		window.Seeds = appendUniqueSweepEvidence(window.Seeds, reconcile)
+		// A new owner's cursor may start after an edit. Compare only readable message versions.
+		for _, item := range reconcile {
+			if !comparableText[item.Ref.MessageID] {
+				continue
+			}
+			window.Changes = append(window.Changes, peoplesweep.ArchiveChange{
+				PersonID: item.PersonID, SourceLane: item.SourceClass, SourceID: item.Ref.SourceID, MessageID: item.Ref.MessageID,
+				EvidenceEffect: peoplesweep.EvidenceEffectSourceEdited, CurrentVersion: item.SourceVersion})
+		}
 		window.NextReconcileKey, window.ReconciliationDone = next, done
 	}
 	sort.SliceStable(window.Seeds, func(i, j int) bool { return window.Seeds[i].Ref.MessageID < window.Seeds[j].Ref.MessageID })
@@ -339,6 +348,7 @@ func personSweepJournalBoundPredicate(personID, throughSequence int64) (string, 
 }
 
 // hydratePersonSweepMessageSet reads the requested messages in one lane.
+// Map membership marks hydrated IDs. Only unmasked message bodies can be compared for edits.
 // throughSequence, when positive, drops messages the person's journal first
 // saw after that sequence; see personSweepJournalBoundPredicate.
 func (s *Store) hydratePersonSweepMessageSet(
@@ -447,7 +457,7 @@ func (s *Store) hydratePersonSweepMessageSet(
 			row.snippet = ""
 		}
 		authenticated := personSweepSourceAuthenticatesSender(row.sourceType)
-		versionPrefix := "message/v1:"
+		versionPrefix := messageVersionPrefix
 		if trusted := pins[row.sourceID]; !authenticated && len(trusted) > 0 && row.from != "" &&
 			slices.Contains(prov.ParticipantIDs, row.senderID) {
 			if mime.IsRecoveryPlaceholder(row.body) {
@@ -493,7 +503,8 @@ func (s *Store) hydratePersonSweepMessageSet(
 			IdentityBasisPoints: 1000, Directness: directness, Authority: personfacts.AuthorityOrdinary,
 		}
 		items = append(items, item)
-		found[row.id] = true
+		found[row.id] = !row.hiddenText && versionPrefix == messageVersionPrefix &&
+			strings.TrimSpace(row.body) != "" && !mime.IsRecoveryPlaceholder(row.body)
 	}
 	return items, found, nil
 }
@@ -516,6 +527,8 @@ func (s *Store) personSweepBody(ctx context.Context, messageID int64, hiddenText
 	}
 	return body, nil
 }
+
+const messageVersionPrefix = "message/v1:"
 
 // Keep email citations identifiable for pin revalidation without putting the
 // receiver configuration into a packet or a saved brief.
@@ -686,7 +699,9 @@ func (s *Store) HydratePersonSweepMessages(
 		return nil, err
 	}
 	for _, id := range messageIDs {
-		if !foundConversation[id] && !foundMeeting[id] {
+		_, inConversation := foundConversation[id]
+		_, inMeeting := foundMeeting[id]
+		if !inConversation && !inMeeting {
 			return nil, fmt.Errorf("message %d at sequence %d: %w",
 				id, throughSequence, peoplesweep.ErrPersonSweepMessageUnavailable)
 		}
@@ -922,18 +937,23 @@ func (s *Store) BuildPersonSweepEvidenceStatusChanges(ctx context.Context, perso
 			if !personSweepChangeMatchesRef(personID, change, ref) {
 				continue
 			}
+			// Rediscovery after status apply must produce the same retractions.
+			if change.CurrentVersion != "" && (!strings.HasPrefix(stored.Input.SourceVersion, messageVersionPrefix) ||
+				stored.Input.SourceVersion == change.CurrentVersion ||
+				!stored.Supported && (stored.LatestStatus == nil || stored.LatestStatus.Reason != personfacts.EvidenceStatusSourceEdited)) {
+				continue
+			}
 			supported, reason, ok := personSweepStatusEffect(change.EvidenceEffect)
 			if ok {
 				key := evidenceVersion{stored.Key, stored.Input.SourceVersion}
-				if supported {
+				if supported || reason == personfacts.EvidenceStatusIdentityReassigned {
+					// A merge rebinds participants but their messages can still
+					// support the same evidence under its new owner.
 					alignment, alignErr := (PersonSweepEvidenceAligner{Store: s}).Align(ctx, stored.Input)
-					if errors.Is(alignErr, peoplesweep.ErrSourceTextUnavailable) {
-						continue
+					if alignErr != nil && !errors.Is(alignErr, peoplesweep.ErrSourceTextUnavailable) {
+						return nil, fmt.Errorf("verify person sweep evidence %s: %w", stored.Key, alignErr)
 					}
-					if alignErr != nil {
-						return nil, fmt.Errorf("verify reactivated person sweep evidence %s: %w", stored.Key, alignErr)
-					}
-					if !alignment.Accepted {
+					if supported != alignment.Accepted {
 						continue
 					}
 				}

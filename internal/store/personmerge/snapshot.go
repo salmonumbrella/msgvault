@@ -273,11 +273,11 @@ var registry = map[string]TableSpec{
 		TableName: "person_enrichment_person_day_counters", KeyColumn: PersonIDColumn, Snapshot: false,
 		PersonReferences: []Reference{directPersonReference(PersonIDColumn)},
 	},
-	// Fact-ledger history remains scoped to the person whose identity produced
-	// it, so an absorbed person's ledger cascades with that root. Explicit pin
-	// events are profile state, however, and must survive an exact split.
+	// Snapshot generations only. Claims, resolutions, decisions and cited
+	// evidence with its status events move with them. Copying those rows
+	// into immutable snapshots could retain deleted message text.
 	"person_fact_generations": {
-		TableName: "person_fact_generations", KeyColumn: "id", Snapshot: false,
+		TableName: "person_fact_generations", KeyColumn: "id", Snapshot: true,
 		PersonReferences: []Reference{directPersonReference("person_id")},
 	},
 	"person_fact_evidence": {
@@ -305,10 +305,9 @@ var registry = map[string]TableSpec{
 		PersonReferences: []Reference{directPersonReference("person_id")},
 	},
 	// Brief enrollment is profile state, like tracking, and moves to the
-	// survivor. Brief versions belong to the fact generation that produced
-	// them, so they cascade with an absorbed root exactly as the ledger does;
-	// person_brief_evidence has no person reference and cascades with its
-	// version.
+	// survivor. Brief versions are deleted with the absorbed person even
+	// though their fact generations move. Each version's evidence links
+	// are deleted with it.
 	"person_brief_enrollments": {
 		TableName: "person_brief_enrollments", KeyColumn: PersonIDColumn, Snapshot: true,
 		PersonReferences: []Reference{directPersonReference(PersonIDColumn)},

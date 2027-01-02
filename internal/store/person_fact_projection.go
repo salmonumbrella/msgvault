@@ -3315,3 +3315,49 @@ func copyPersonFactFailure(value *personfacts.ValidationFailure) *personfacts.Va
 	copyValue := *value
 	return &copyValue
 }
+
+// PersonFactWithoutEvidence identifies a current attribute or a current or past
+// job whose automatic decision is missing from its owner's ledger.
+type PersonFactWithoutEvidence struct {
+	PersonID int64  `json:"person_id"`
+	Name     string `json:"name"`
+	Field    string `json:"field"`
+	RowID    int64  `json:"row_id"`
+	Value    string `json:"value"`
+}
+
+func (s *Store) ListPersonFactsWithoutEvidenceContext(ctx context.Context) ([]PersonFactWithoutEvidence, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		WITH profile_facts AS (
+			SELECT v.person_id, d.slug AS field, v.id AS row_id, v.source_ref,
+				COALESCE(v.value_text, CAST(v.value_integer AS TEXT), CAST(v.value_real AS TEXT),
+					CAST(v.value_boolean AS TEXT), v.value_date, CAST(v.value_timestamp AS TEXT), CAST(v.value_json AS TEXT), '') AS value
+			FROM person_attribute_values v JOIN attribute_definitions d ON d.id = v.definition_id
+			WHERE v.active_until IS NULL AND v.superseded_at IS NULL
+			UNION ALL
+			SELECT e.person_id, 'employment', e.id, e.source_ref,
+				COALESCE(NULLIF(e.title, '') || ', ', '') || o.name
+			FROM employments e JOIN organizations o ON o.id = e.organization_id
+		)
+		SELECT f.person_id, COALESCE(p.display_name, ''), f.field, f.row_id, f.value
+		FROM profile_facts f JOIN persons p ON p.id = f.person_id
+		WHERE substr(f.source_ref, 1, ?) = ? AND NOT EXISTS (
+			SELECT 1 FROM person_fact_decisions d
+			WHERE d.person_id = f.person_id AND d.decision_key = substr(f.source_ref, ?)
+		)
+		ORDER BY f.person_id, f.field, f.row_id`,
+		len(personFactDecisionSourceRefPrefix), personFactDecisionSourceRefPrefix, len(personFactDecisionSourceRefPrefix)+1)
+	if err != nil {
+		return nil, fmt.Errorf("list person facts without evidence: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	facts := make([]PersonFactWithoutEvidence, 0)
+	for rows.Next() {
+		var fact PersonFactWithoutEvidence
+		if err := rows.Scan(&fact.PersonID, &fact.Name, &fact.Field, &fact.RowID, &fact.Value); err != nil {
+			return nil, err
+		}
+		facts = append(facts, fact)
+	}
+	return facts, rows.Err()
+}

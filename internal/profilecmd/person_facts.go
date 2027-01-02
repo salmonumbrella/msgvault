@@ -62,6 +62,42 @@ func (r Runtime) FactCommands() []*cobra.Command {
 	catalog.Flags().BoolVar(&options.includeSensitive, "include-sensitive", false,
 		"Include sensitive targets")
 
+	withoutEvidence := &cobra.Command{
+		Use:   "without-evidence",
+		Short: "List automatic values with no saved evidence history",
+		Long: `List automatic values with missing decisions across all people, including
+current attribute values and both current and past jobs. Older merges can
+leave these values behind even after you delete their source messages.
+
+This command changes nothing. To clear an attribute, find the ordinal for
+the listed ROW and pass both numbers to clear. A wrong ordinal fails without
+changing anything.
+
+  msgvault person attributes list <person-id> --slug <field>
+  msgvault person attributes clear <person-id> <field> --ordinal <n> --expected-value-id <ROW>
+
+To remove a job, run 'msgvault employment delete <ROW>'.`,
+		Args: cobra.NoArgs,
+	}
+	clioutput.BindResult(withoutEvidence, func(cmd *cobra.Command, _ []string) ([]generated.PersonFactWithoutEvidence, error) {
+		client, err := r.Open(cmd.Context())
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = client.Close() }()
+		response, err := daemonclient.APIResponse(client,
+			func(api *apiclient.Client) (*generated.ListPersonFactsWithoutEvidenceResp, error) {
+				return api.ListPersonFactsWithoutEvidenceWithResponse(cmd.Context())
+			})
+		if err != nil {
+			return nil, err
+		}
+		if response.JSON200 == nil {
+			return nil, errors.New("person facts without evidence response was empty")
+		}
+		return response.JSON200.Facts, nil
+	}, clioutput.WriteCompactJSON, writePersonFactsWithoutEvidence)
+
 	evidence := &cobra.Command{
 		Use:   "evidence <person-id>",
 		Short: "List immutable person fact evidence",
@@ -253,7 +289,7 @@ func (r Runtime) FactCommands() []*cobra.Command {
 		addPersonFactCLIPageFlags(command, options)
 	}
 	addPersonFactCLIPageFlags(status, options)
-	return []*cobra.Command{catalog, evidence, status, claims, decisions, pins, pin, unpin}
+	return []*cobra.Command{catalog, evidence, status, withoutEvidence, claims, decisions, pins, pin, unpin}
 }
 
 func (r Runtime) newPersonFactPinCommand(pinned bool) *cobra.Command {
@@ -403,6 +439,16 @@ func writePersonFactCatalog(w io.Writer, response *generated.ListPersonFactTarge
 		_, _ = fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\t%t\n",
 			target.Kind, target.Slug, target.Key, target.Revision,
 			target.ValueType, target.Cardinality, target.Sensitive)
+	}
+	return writer.Flush()
+}
+
+func writePersonFactsWithoutEvidence(w io.Writer, facts []generated.PersonFactWithoutEvidence) error {
+	writer := textutil.NewTableWriter(w)
+	_, _ = fmt.Fprintln(writer, "PERSON\tNAME\tFIELD\tROW\tVALUE")
+	for _, fact := range facts {
+		_, _ = fmt.Fprintf(writer, "%d\t%s\t%s\t%d\t%s\n",
+			fact.PersonID, fact.Name, fact.Field, fact.RowID, fact.Value)
 	}
 	return writer.Flush()
 }

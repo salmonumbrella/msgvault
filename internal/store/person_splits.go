@@ -348,6 +348,15 @@ func (s *Store) splitPersonMergeOnce(
 					personmerge.ErrSplitParticipants)
 			}
 		}
+		var survivorJobs []int64
+		for _, row := range snapshot.Rows {
+			if row.TableName == "employments" && row.OriginSide == personmerge.Survivor {
+				survivorJobs = append(survivorJobs, row.RowID)
+			}
+		}
+		if err := s.returnPersonFactLedgerTx(ctx, tx, request.SourcePersonID, newPersonID, survivorJobs); err != nil {
+			return err
+		}
 		var ownershipQuery strings.Builder
 		ownershipQuery.WriteString(`UPDATE carddav_resources SET owns_display_name = FALSE WHERE person_id = ?`)
 		ownershipArgs := []any{newPersonID}
@@ -954,7 +963,7 @@ func (s *Store) restorePersonSplitRowsTx(
 			move = append(move, row)
 			continue
 		}
-		if row.originSide == personmerge.Absorbed {
+		if row.originSide == personmerge.Absorbed && row.tableName != "person_fact_generations" {
 			ambiguous = append(ambiguous, personSplitJournalRef(row))
 		}
 	}
@@ -2423,11 +2432,15 @@ func (s *Store) preparePersonSplitDeduplicatedRowTx(
 			return original, false, nil
 		}
 	}
+	// The kept job's decision refers to its own row.
+	automaticJob := journal.tableName == "employments" &&
+		strings.HasPrefix(personmerge.RowText(currentRows[0], "source_ref"), personFactDecisionSourceRefPrefix)
 	reconciled := original
 	reconciled.Columns = slices.Clone(original.Columns)
 	for index := range reconciled.Columns {
 		name := reconciled.Columns[index].Name
-		if _, fixed := protected[name]; fixed || name == "updated_at" {
+		if _, fixed := protected[name]; fixed || name == "updated_at" ||
+			automaticJob && (name == "source" || name == "source_ref" || name == "confidence") {
 			continue
 		}
 		currentValue, hasCurrent := currentByName[name]

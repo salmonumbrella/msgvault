@@ -3146,6 +3146,10 @@ func (a *storeAPIAdapter) BuildPersonFactCatalogContext(
 	return a.store.BuildPersonFactCatalogContext(ctx, includeSensitive)
 }
 
+func (a *storeAPIAdapter) ListPersonFactsWithoutEvidenceContext(ctx context.Context) ([]store.PersonFactWithoutEvidence, error) {
+	return a.store.ListPersonFactsWithoutEvidenceContext(ctx)
+}
+
 func (a *storeAPIAdapter) ListPersonFactEvidenceContext(
 	ctx context.Context, personID int64, filter personfacts.EvidenceFilter,
 ) ([]personfacts.Evidence, error) {

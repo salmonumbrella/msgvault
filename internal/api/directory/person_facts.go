@@ -20,6 +20,7 @@ import (
 type PersonFactStore interface {
 	BuildPersonFactCatalogContext(ctx context.Context, includeSensitive bool) (personfacts.Catalog, error)
 	GetPersonContext(ctx context.Context, personID int64) (*store.Person, error)
+	ListPersonFactsWithoutEvidenceContext(ctx context.Context) ([]store.PersonFactWithoutEvidence, error)
 	ListPersonFactEvidenceContext(
 		ctx context.Context, personID int64, filter personfacts.EvidenceFilter,
 	) ([]personfacts.Evidence, error)
@@ -176,6 +177,12 @@ func (resolve Routes) RegisterPersonFactRoutes(api huma.API) {
 	apiwire.AddErrorResponses(api, catalog.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, catalog, resolve.bind((*Handler).handleListPersonFactTargets))
 
+	withoutEvidence := apiwire.NewOperation("listPersonFactsWithoutEvidence", http.MethodGet,
+		"/person-facts-without-evidence", "List automatic attributes and jobs with missing decisions across all people")
+	withoutEvidence.Responses = apiwire.JSONResponsesFor[PersonFactsWithoutEvidenceResponse](api)
+	apiwire.AddErrorResponses(api, withoutEvidence.Responses, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, withoutEvidence, resolve.bind((*Handler).handleListPersonFactsWithoutEvidence))
+
 	evidence := personFactHistoryOperation("listPersonFactEvidence", "/people/{id}/fact-evidence",
 		"List immutable person fact evidence")
 	evidence.Parameters = append(evidence.Parameters,
@@ -280,6 +287,24 @@ func (s *Handler) handleListPersonFactTargets(w http.ResponseWriter, r *http.Req
 		catalog.Targets = []personfacts.TargetDescriptor{}
 	}
 	apiwire.WriteJSON(w, http.StatusOK, catalog)
+}
+
+type PersonFactsWithoutEvidenceResponse struct {
+	Facts []store.PersonFactWithoutEvidence `json:"facts"`
+}
+
+func (s *Handler) handleListPersonFactsWithoutEvidence(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	facts, ok := s.personFactStore(w)
+	if !ok {
+		return
+	}
+	rows, err := facts.ListPersonFactsWithoutEvidenceContext(r.Context())
+	if err != nil {
+		s.writePersonFactError(w, err)
+		return
+	}
+	writePersonFactDiagnostic(w, PersonFactsWithoutEvidenceResponse{Facts: rows})
 }
 
 func (s *Handler) handleListPersonFactEvidence(w http.ResponseWriter, r *http.Request) {

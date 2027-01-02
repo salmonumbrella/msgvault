@@ -977,6 +977,9 @@ func (s *Store) moveCorePersonProfileTx(
 	if err := s.movePersonAttributesTx(ctx, tx, mergeID, survivorID, absorbedID); err != nil {
 		return err
 	}
+	if err := movePersonFactLedgerTx(ctx, tx, survivorID, absorbedID); err != nil {
+		return err
+	}
 	if err := s.reconcilePersonTrackingTx(ctx, tx, mergeID, survivorID, absorbedID); err != nil {
 		return err
 	}

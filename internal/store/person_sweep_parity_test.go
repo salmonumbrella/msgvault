@@ -72,6 +72,8 @@ type parityPacket struct {
 }
 
 type parityProvider struct {
+	slug    string
+	value   any
 	t       *testing.T
 	mu      sync.Mutex
 	calls   int
@@ -140,7 +142,7 @@ func (p *parityProvider) ServeHTTP(w http.ResponseWriter, request *http.Request)
 		}
 		targetKey := ""
 		for _, candidate := range packet.Catalog.Targets {
-			if candidate.Slug == store.AttributeSlugPrimaryChannel {
+			if candidate.Slug == p.slug {
 				targetKey = candidate.Key
 			}
 		}
@@ -149,7 +151,7 @@ func (p *parityProvider) ServeHTTP(w http.ResponseWriter, request *http.Request)
 			return
 		}
 		claims = append(claims, map[string]any{
-			"target_key": targetKey, "relation": "support", "value": "chat",
+			"target_key": targetKey, "relation": "support", "value": p.value,
 			"evidence_ids": []string{packet.Seeds[0].ID}, "valid_from": nil,
 			"valid_until": nil, "confidence_basis_points": 1000,
 		})
@@ -293,24 +295,24 @@ func TestPersonSweepStateMachineParity(t *testing.T) {
 		f.sinkRecorder.requests[0].Generation, store.PersonSweepEvidenceAligner{Store: f.store})
 	require.NoError(err)
 	assert.Equal(f.sinkRecorder.results[0].Generation, *replayed)
-	assert.Equal([]string{"chat"}, parityCurrentChannel(t, f))
+	assert.Equal([]string{"chat"}, parityCurrentValues(t, f))
 	parityPinProjectionTimes(t, f)
 
 	paritySyncMutation(t, f, func() {
 		require.NoError(f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
 	})
-	deleted := parityRunClaimedPerson(t, f, "deleted", peoplesweep.RunIncremental)
+	deleted := parityRunClaimedPerson(t, f, "deleted")
 	assert.Equal(peoplesweep.StatusOnlyProvider, deleted.Generation.Provider)
 	assert.Empty(deleted.Batches)
-	assert.Empty(parityCurrentChannel(t, f))
+	assert.Empty(parityCurrentValues(t, f))
 
 	paritySyncMutation(t, f, func() {
 		require.NoError(f.store.ClearMessageDeletedFromSource(
 			f.sourceID, "parity-late-old"))
 	})
-	reimported := parityRunClaimedPerson(t, f, "reimported", peoplesweep.RunIncremental)
+	reimported := parityRunClaimedPerson(t, f, "reimported")
 	assert.Equal(string(peoplesweep.ProtocolOpenAIChat), reimported.Generation.Provider)
-	assert.Equal([]string{"chat"}, parityCurrentChannel(t, f))
+	assert.Equal([]string{"chat"}, parityCurrentValues(t, f))
 	parityPinProjectionTimes(t, f)
 
 	parityEditMessage(t, f, "Chat remains the preferred channel after correction.")
@@ -318,8 +320,8 @@ func TestPersonSweepStateMachineParity(t *testing.T) {
 	require.NoError(err)
 	require.Len(edited, 1)
 	f.editedItem = edited[0]
-	parityRunClaimedPerson(t, f, "edit", peoplesweep.RunIncremental)
-	assert.Equal([]string{"chat"}, parityCurrentChannel(t, f))
+	parityRunClaimedPerson(t, f, "edit")
+	assert.Equal([]string{"chat"}, parityCurrentValues(t, f))
 	parityPinProjectionTimes(t, f)
 
 	parityEditMessage(t, f, "Chat is still the preferred channel after correction.")
@@ -338,7 +340,7 @@ func TestPersonSweepStateMachineParity(t *testing.T) {
 	revokedAfter := parityRevocationSnapshotNow(t, f)
 	assert.NotEqual(revokedBefore.Facts, revokedAfter.Facts,
 		"source retractions commit before the provider call and survive its consent failure")
-	assert.Empty(parityCurrentChannel(t, f), "the retired evidence must leave the current projection")
+	assert.Empty(parityCurrentValues(t, f), "the retired evidence must leave the current projection")
 	assert.Equal(revokedBefore.Cursor, revokedAfter.Cursor)
 	assert.Equal(revokedBefore.Work.DirtyThrough, revokedAfter.Work.DirtyThrough)
 	assert.Equal(revokedBefore.Work.Fence, revokedAfter.Work.Fence)
@@ -377,7 +379,7 @@ func newProductionPersonSweepParityFixture(t *testing.T) *personSweepParityFixtu
 	t.Helper()
 	f := &personSweepParityFixture{store: testutil.NewTestStore(t),
 		now: time.Date(2026, 8, 22, 12, 0, 0, 0, time.UTC)}
-	f.provider = &parityProvider{t: t}
+	f.provider = &parityProvider{t: t, slug: store.AttributeSlugPrimaryChannel, value: "chat"}
 	f.server = httptest.NewServer(f.provider)
 	source, err := f.store.GetOrCreateSource("slack", "person-sweep-production-parity")
 	require.NoError(t, err)
@@ -597,12 +599,12 @@ func parityCatalogFingerprint(t *testing.T, f *personSweepParityFixture) string 
 }
 
 func parityRunClaimedPerson(t *testing.T, f *personSweepParityFixture,
-	suffix string, mode peoplesweep.RunMode,
+	suffix string,
 ) peoplesweep.ApplyRequest {
 	t.Helper()
 	before := len(f.sinkRecorder.requests)
 	lease := parityClaim(t, f.store, "parity-"+suffix+"-worker")
-	parityRunPerson(t, f, suffix, lease, mode, false)
+	parityRunPerson(t, f, suffix, lease, peoplesweep.RunIncremental, false)
 	require.Len(t, f.sinkRecorder.requests, before+1)
 	return f.sinkRecorder.requests[before]
 }
@@ -644,10 +646,10 @@ func parityEditMessage(t *testing.T, f *personSweepParityFixture, body string) {
 	})
 }
 
-func parityCurrentChannel(t *testing.T, f *personSweepParityFixture) []string {
+func parityCurrentValues(t *testing.T, f *personSweepParityFixture) []string {
 	t.Helper()
 	values, err := f.store.ListPersonAttributeValuesContext(t.Context(), f.personID,
-		store.PersonAttributeQuery{DefinitionSlug: store.AttributeSlugPrimaryChannel})
+		store.PersonAttributeQuery{DefinitionSlug: f.provider.slug})
 	require.NoError(t, err)
 	result := make([]string, 0, len(values))
 	for _, value := range values {
@@ -723,7 +725,7 @@ func parityRevocationSnapshotNow(t *testing.T, f *personSweepParityFixture) pari
 	require.NoError(t, err)
 	//nolint:musttag // The snapshot deliberately uses the production ledger structs verbatim.
 	facts, err := json.Marshal(parityFactSnapshot{Evidence: evidence, Claims: claims,
-		Decisions: decisions, Projection: parityCurrentChannel(t, f)})
+		Decisions: decisions, Projection: parityCurrentValues(t, f)})
 	require.NoError(t, err)
 	runs, err := sweep.New(f.store).ListPersonSweepRuns(t.Context(), peoplesweep.RunFilter{
 		PersonID: f.personID, Limit: 100})
@@ -1071,7 +1073,7 @@ func assertPersonSweepParitySnapshot(t *testing.T, f *personSweepParityFixture,
 	mutatedResolutions[0].InputFingerprint = strings.Repeat("0", 71)
 	assert.NotEqual(t, wantResolutions, mutatedResolutions,
 		"resolution content mutation must be visible to the exact snapshot")
-	assert.Empty(t, parityCurrentChannel(t, f), "the changed archive source has no supported current value")
+	assert.Empty(t, parityCurrentValues(t, f), "the changed archive source has no supported current value")
 
 	oldCursor := brieftest.LoadSweepCursor(t, f.store, f.key)
 	newCursor := brieftest.LoadSweepCursor(t, f.store, newKey)

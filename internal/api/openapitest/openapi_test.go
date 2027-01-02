@@ -526,6 +526,9 @@ func TestOpenAPIDeepSearchDocumentsBodyScopeListIDRestriction(t *testing.T) {
 func TestPersonFactOpenAPIOperationsContainNoReviewMutation(t *testing.T) {
 	t.Parallel()
 	want := map[string]map[string]string{
+		"/api/v1/person-facts-without-evidence": {
+			http.MethodGet: "listPersonFactsWithoutEvidence",
+		},
 		"/api/v1/person-fact-targets": {
 			http.MethodGet: "listPersonFactTargets",
 		},
@@ -553,7 +556,7 @@ func TestPersonFactOpenAPIOperationsContainNoReviewMutation(t *testing.T) {
 	}
 	got := make(map[string]map[string]string)
 	for path, item := range api.OpenAPIDocument().Paths {
-		if path != "/api/v1/person-fact-targets" &&
+		if path != "/api/v1/person-fact-targets" && path != "/api/v1/person-facts-without-evidence" &&
 			!strings.HasPrefix(path, "/api/v1/people/{id}/fact-") {
 			continue
 		}

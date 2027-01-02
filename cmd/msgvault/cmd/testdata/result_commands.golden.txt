@@ -498,6 +498,11 @@ ID  GENERATION  EVIDENCE KEY  SOURCE VERSION  SUPPORTED  REASON   TIMESTAMP
 4   6           evidence-key  v1              false      retired  2026-08-22T12:00:00Z
 $ msgvault person facts evidence-status 7 --json
 [{"created_at":"2026-08-22T12:00:00Z","evidence_key":"evidence-key","generation_id":6,"id":4,"reason":"retired","source_version":"v1","supported":false}]
+$ msgvault person facts without-evidence
+PERSON  NAME       FIELD     ROW  VALUE
+7       Ben Adler  location  81   Lisbon
+$ msgvault person facts without-evidence --json
+[{"field":"location","name":"Ben Adler","person_id":7,"row_id":81,"value":"Lisbon"}]
 $ msgvault person facts claims 7
 ID  GENERATION  TARGET                                                                                          KIND  STATUS  RELATION  ORIGIN      CLAIM KEY  CREATED
 8   6           attribute:favorite_tea:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  fact  fresh   support   extraction  claim-key  2026-08-22T12:00:00Z

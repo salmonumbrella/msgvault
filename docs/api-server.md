@@ -53,6 +53,8 @@ Call `GET /api/v1/people/{id}/fact-decisions` to list decisions in newest-first 
 
 Call `GET /api/v1/people/{id}/fact-summary` to retrieve `claimed_fields`, `latest_claim_at`, `has_values`, and `has_fact_history`. The claim count groups claims by target kind and key, and `latest_claim_at` is `null` when no claims exist. Values cover attribute values and employments, while fact history covers claims, evidence, and pin events. To retrieve a single evidence row, filter `GET /api/v1/people/{id}/fact-evidence` by `evidence_id`.
 
+Call `GET /api/v1/person-facts-without-evidence` to list current automatic attribute values and both current and past automatic jobs, across all people, whose decision is missing from that person's fact history. Each entry in `facts` has `person_id`, `name`, `field` (an attribute slug or `employment`), `row_id` (the attribute value or employment ID), and `value` as text. `name` is empty when the person has no display name. The endpoint takes no parameters, returns every match, and is owner-only. A value whose decision remains but whose evidence is no longer supported is not included.
+
 ### Filename suggestions
 
 API schema 3.15 adds `POST /api/v1/files/suggest` and

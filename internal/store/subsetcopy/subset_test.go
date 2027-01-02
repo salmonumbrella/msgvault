@@ -375,6 +375,13 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.NoError(err)
 	_, err = source.SetPersonTrackingContext(ctx, absorbed.ID, true)
 	require.NoError(err)
+	_, err = source.DB().ExecContext(ctx, `INSERT INTO person_fact_generations
+		(person_id, generation_key, source_cursors_json, program_id, program_version,
+		 program_fingerprint, catalog_fingerprint, provider, provider_version, model,
+		 model_version, provider_policy_fingerprint, resolved_at)
+		VALUES (?, 'generation', '[]', 'fixture', 'v1', ?, 'catalog', 'fixture', 'v1',
+		 'model', 'v1', 'policy', CURRENT_TIMESTAMP)`, absorbed.ID, strings.Repeat("a", 64))
+	require.NoError(err)
 	merged, err := source.MergePersonsContext(ctx, store.PersonMergeRequest{
 		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
 		ExpectedSurvivorRevision: survivor.Revision,

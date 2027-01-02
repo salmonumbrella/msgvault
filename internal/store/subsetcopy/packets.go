@@ -413,6 +413,10 @@ func personMergePacketRowsComplete(ctx context.Context, tx *sql.Tx, mergeID int6
 		return complete, err
 	}
 	for _, row := range packetRows {
+		// Subsets omit the fact ledger.
+		if row.table == "person_fact_generations" {
+			continue
+		}
 		if row.table == "daily_note_entry_persons" {
 			return false, nil
 		}
@@ -523,6 +527,10 @@ func personMergeSnapshotRowsComplete(
 		journalByPath[row.snapshotPath] = row
 	}
 	for index, row := range snapshot.Rows {
+		// Subsets omit the fact ledger.
+		if row.TableName == "person_fact_generations" {
+			continue
+		}
 		if row.TableName == "daily_note_entry_persons" {
 			// These rows can embed message, owner, or note data outside the
 			// selected archive. The immutable snapshot cannot be redacted.

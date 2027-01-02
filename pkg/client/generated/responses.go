@@ -3599,6 +3599,12 @@ type ListPersonFactTargetsErrorResponseJSON = ErrorResponse
 
 type ListPersonFactTargetsErrorResponseJSONDefault = ErrorResponse
 
+type ListPersonFactsWithoutEvidenceResponse = PersonFactsWithoutEvidenceResponse
+
+type ListPersonFactsWithoutEvidenceErrorResponse = ErrorResponse
+
+type ListPersonFactsWithoutEvidenceErrorResponseJSON = ErrorResponse
+
 type DecidePersonMergeCandidateResponse = PersonMergeReviewCandidate
 
 type DecidePersonMergeCandidateErrorResponse = ErrorResponse
@@ -7868,6 +7874,15 @@ type ListPersonFactTargetsResp struct {
 	JSON400      *ListPersonFactTargetsErrorResponse
 	JSON503      *ListPersonFactTargetsErrorResponseJSON
 	JSONDefault  *ListPersonFactTargetsErrorResponseJSONDefault
+}
+
+type ListPersonFactsWithoutEvidenceResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonFactsWithoutEvidenceResponse
+	JSON503      *ListPersonFactsWithoutEvidenceErrorResponse
+	JSONDefault  *ListPersonFactsWithoutEvidenceErrorResponseJSON
 }
 
 type DecidePersonMergeCandidateResp200Headers struct {
