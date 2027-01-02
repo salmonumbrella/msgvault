@@ -58,7 +58,7 @@ func TestParseNoteCapture(t *testing.T) {
 
 func TestNoteCaptureReminderTitleLimit(t *testing.T) {
 	in := noteCaptureFixture()
-	title := strings.Repeat("é", 500)
+	title := strings.Repeat("É", 500)
 	in.NoteText = title + " next Tuesday. " + title + "x next Tuesday."
 	out := jsontext.Value(`{"items":[{"kind":"reminder","quote":"` + title + ` next Tuesday"},{"kind":"reminder","quote":"` + title + `x next Tuesday"}]}`)
 	got, dropped, err := ParseNoteCapture(out, in)
