@@ -196,8 +196,13 @@ func (s *Store) reclassifyPersonActivityTx(
 	}
 	rewrites := make([]activityRewrite, 0, len(candidates))
 	contactPeople := make(map[int64]struct{}, len(personIDs))
-	for _, personID := range personIDs {
-		contactPeople[personID] = struct{}{}
+	// Merges and splits reconcile both people even when all evidence is gone.
+	// A save or link only adds bindings. Use the old and new direct links
+	// below so we neither create empty state nor clear an unrelated dirty mark.
+	if len(personIDs) > 1 {
+		for _, personID := range personIDs {
+			contactPeople[personID] = struct{}{}
+		}
 	}
 	for _, candidate := range candidates {
 		old, err := activityrecord.LoadEvent(ctx, bound, candidate.MessageID)
