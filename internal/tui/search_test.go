@@ -36,19 +36,11 @@ func TestOpenedSearchRowBodyMatches(t *testing.T) {
 		WithAccounts(query.AccountInfo{ID: 1, SourceType: "gmail", Identifier: "test@gmail.com"}).Build()
 	m.engine = engine
 	m.actions = actions.NewController(engine, t.TempDir(), nil)
-	deliver := func(list Model, cmd tea.Cmd) Model {
-		t.Helper()
-		for _, msg := range tuitest.RunBatch(t, cmd) {
-			list = sendMsg(t, list, msg)
-		}
-		require.NoError(t, list.err)
-		return list
-	}
 	press := func(list Model, k tea.KeyPressMsg) Model {
 		t.Helper()
 		list, cmd := sendKey(t, list, k)
 		if cmd != nil {
-			list = deliver(list, cmd)
+			list = deliver(t, list, cmd)
 		}
 		return list
 	}
@@ -76,7 +68,7 @@ func TestOpenedSearchRowBodyMatches(t *testing.T) {
 	}
 	for _, term := range []string{"subject:", "   "} {
 		empty := searchFor(t, m, term)
-		empty = deliver(empty, empty.loadData())
+		empty = deliver(t, empty, empty.loadData())
 		require.NotEmpty(t, empty.rows)
 		require.Equal(t, "alice@example.com", empty.rows[0].Key)
 		empty = press(empty, keyEnter())
@@ -88,10 +80,10 @@ func TestOpenedSearchRowBodyMatches(t *testing.T) {
 	m, cmd := sendKey(t, m, keyEnter())
 	for _, k := range []tea.KeyPressMsg{key('g'), keyTab(), key('t'), key('l')} {
 		child := press(m, k)
-		child = deliver(child, cmd)
+		child = deliver(t, child, cmd)
 		assert.Equal(t, levelDrillDown, child.level, k.String())
 	}
-	m = deliver(m, cmd)
+	m = deliver(t, m, cmd)
 	require.Len(t, m.messages, 2)
 	require.ElementsMatch(t, []string{"msg1", "msg2"}, []string{m.messages[0].SourceMessageID, m.messages[1].SourceMessageID})
 	stage(m, 'D')
@@ -109,7 +101,7 @@ func TestOpenedSearchRowBodyMatches(t *testing.T) {
 
 	// The local search's saved row belongs to the parent list only.
 	local := searchFor(t, m, "Hello")
-	local = deliver(local, local.loadSearch(local.searchQuery))
+	local = deliver(t, local, local.loadSearch(local.searchQuery))
 	child := press(local, key('g'))
 	all := press(child, key('a'))
 	assertLevel(t, press(all, keyEsc()), levelDrillDown)
@@ -145,9 +137,7 @@ func TestOpenedSearchRowRecipientName(t *testing.T) {
 	m.drillFilter = filter
 	m.searchQuery = "Caz"
 	m, cmd := applyAggregateKeyWithCmd(t, m, keyEnter())
-	for _, msg := range tuitest.RunBatch(t, cmd) {
-		m = sendMsg(t, m, msg)
-	}
+	m = deliver(t, m, cmd)
 	require.NoError(t, m.err)
 	require.Len(t, m.messages, 1)
 	assert.Equal(t, int64(1), m.messages[0].ID)

@@ -28,6 +28,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/api/idletrack"
 	"go.kenn.io/msgvault/internal/api/operationhistory"
+	"go.kenn.io/msgvault/internal/api/queryapi"
 
 	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
@@ -9165,6 +9166,41 @@ func TestHandleFilteredMessagesUsesSourceIDsAndEchoesThem(t *testing.T) {
 	var response map[string]any
 	requirements.NoError(json.NewDecoder(w.Body).Decode(&response))
 	assertions.Equal([]any{float64(7), float64(8)}, response["applied_source_ids"])
+}
+
+func TestHandleDeepSearchAggregateDefaultsToEmail(t *testing.T) {
+	t.Parallel()
+	db := dbtest.NewTestDB(t, "../store/schema.sql")
+	add := func(sourceType, messageType string) int64 {
+		t.Helper()
+		source := db.AddSource(dbtest.SourceOpts{Type: sourceType, Identifier: sourceType + "@example.test"})
+		conv := db.AddConversation(dbtest.ConversationOpts{SourceID: source})
+		return db.AddMessage(dbtest.MessageOpts{
+			SourceID: source, ConversationID: conv, MessageType: messageType,
+			Subject: "zebra", SentAt: "2026-01-01 10:00:00",
+		})
+	}
+	email := add("gmail", "email")
+	add("imessage", "imessage")
+	db.EnableFTS()
+	srv := newTestServerWithEngine(t, query.NewSQLiteEngine(db.DB))
+	srv.ftsIndexComplete.Store(true)
+
+	w := doGet(t.Context(), srv, "/api/v1/aggregates?view_type=time&time_granularity=year&search_query=zebra")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var groups queryapi.AggregateResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &groups))
+	require.Len(t, groups.Rows, 1)
+	row := groups.Rows[0]
+	require.Equal(t, "2026", row.Key)
+	require.EqualValues(t, 1, row.Count)
+
+	w = doGet(t.Context(), srv, "/api/v1/search/deep?q=zebra&scope=aggregate&view_type=time&aggregate_key="+row.Key)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var result DeepSearchResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.Len(t, result.Messages, int(row.Count))
+	assert.Equal(t, email, result.Messages[0].ID)
 }
 
 func TestHandleDeepSearchAggregate(t *testing.T) {

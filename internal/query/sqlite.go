@@ -2005,7 +2005,7 @@ func (e *SQLiteEngine) GetDeletionTargetsByAggregateSearch(
 	groupBy ViewType,
 	key string,
 ) ([]DeletionTarget, error) {
-	parsed := parseAnalyticsSearch(searchQuery, defaultsToEmail(nil, &filter, nil))
+	parsed := search.ParseOR(searchQuery)
 	if err := parsed.Err(); err != nil {
 		return nil, fmt.Errorf("invalid aggregate search query: %w", err)
 	}
@@ -2040,6 +2040,11 @@ func (e *SQLiteEngine) aggregateSearchIDs(
 	ctx context.Context, parsed *search.Query, filter MessageFilter, groupBy ViewType, key string,
 ) (string, []any, error) {
 	filterJoins, conditions, args := e.buildFilterJoinsAndConditions(filter)
+	if defaultsToEmail(parsed, &filter, nil) {
+		conditions = append(conditions, emailOnlyFilterM)
+	} else if parsed.HasOR() && defaultsToEmail(nil, &filter, nil) {
+		defaultAlternativesToEmail(parsed)
+	}
 	timeGranularity := filter.TimeRange.Granularity
 	if groupBy == ViewTime {
 		timeGranularity = inferTimeGranularity(timeGranularity, key)
@@ -2912,9 +2917,7 @@ func (e *SQLiteEngine) SearchDeepWithStats(
 	}
 	conditions, args = e.appendSearchScope(ctx, conditions, args, searchQuery)
 	if row := filter.SearchRow; row != nil {
-		// Aggregate search consumes the key's text terms. Keep the caller's query intact.
-		parsed := *searchQuery
-		ids, rowArgs, err := e.aggregateSearchIDs(ctx, &parsed, filter, row.View, row.Key)
+		ids, rowArgs, err := e.aggregateSearchIDs(ctx, searchQuery, filter, row.View, row.Key)
 		if err != nil {
 			return nil, err
 		}

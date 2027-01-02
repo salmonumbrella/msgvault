@@ -1074,11 +1074,6 @@ func (e *Engine) SearchDeepWithStats(
 		transportScope.AccountIDs = nil
 	}
 	queryStr := search.Format(q)
-	if queryStr == "" && filter.SearchRow != nil {
-		// The daemon requires q. Repeat the list's message type when an
-		// empty operator (such as subject:) leaves no terms to send.
-		queryStr = search.Format(&search.Query{MessageTypes: transportScope.MessageTypes})
-	}
 	if queryStr == "" {
 		return &query.SearchFastResult{Stats: &query.TotalStats{}}, nil
 	}

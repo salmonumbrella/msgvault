@@ -171,8 +171,7 @@ func (m *Model) invalidateInlineSearchRequests() {
 }
 
 func (m Model) currentSearchFilter() query.MessageFilter {
-	if m.searchMode == actions.SearchModeGroup && search.Format(search.ParseOR(m.searchQuery)) != "" {
-		// Empty searches resolve by filter alone, so they must keep the row.
+	if m.searchMode == actions.SearchModeGroup {
 		// The row predicate supplies this dimension separately. A parent
 		// recipient address and a child name may match different recipients.
 		m.drillFilter = m.drillFilter.Clone()
@@ -1658,7 +1657,10 @@ func (m Model) enterDrillDown(row query.AggregateRow) (tea.Model, tea.Cmd) {
 	// Preserve search query through drill-down so the message list
 	// shows only messages matching both the drill filter and the search.
 	if m.searchQuery != "" {
-		m.searchMode = actions.SearchModeGroup
+		m.searchMode = actions.SearchModeFast
+		if search.Format(search.ParseOR(m.searchQuery)) != "" {
+			m.searchMode = actions.SearchModeGroup
+		}
 		m.syncSearchScope()
 		m.loadRequestID++ // Invalidate stale loadMessages responses
 		m.searchRequestID++

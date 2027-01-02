@@ -1691,7 +1691,7 @@ func TestEngineSearchDeepForwardsCompleteViewFilter(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":"invalid_scope","message":"Invalid search scope"}`))
 			return
-		case "message_type:email", "zebra":
+		case "zebra":
 			assertions.Equal([]string{"7", "8"}, r.URL.Query()["source_ids"])
 			assertions.False(r.URL.Query().Has("source_id"))
 			assertions.Equal("aggregate", r.URL.Query().Get("scope"))
@@ -1737,10 +1737,6 @@ func TestEngineSearchDeepForwardsCompleteViewFilter(t *testing.T) {
 	assertions.Equal(int64(2), result.TotalCount)
 	_, err = engine.SearchDeepWithStats(t.Context(), search.Parse("legacy"), filter, 10, 0)
 	requirements.ErrorContains(err, "upgrade the daemon and retry")
-	filter.MessageType = "email"
-	result, err = engine.SearchDeepWithStats(t.Context(), search.ParseOR("subject:"), filter, 10, 0)
-	requirements.NoError(err)
-	assertions.Equal(int64(2), result.TotalCount)
 }
 
 func TestEngineSearchForwardsMessageTypeOnlyTerms(t *testing.T) {

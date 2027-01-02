@@ -1149,7 +1149,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 			apiwire.QueryStringParam("q", "Search query; full text accepts standalone pipe-separated OR alternatives", true),
 			apiwire.QueryStringParam("scope", "Search scope: body for message bodies only, or aggregate for the messages counted by one aggregate row; omit for composite full-text search", false),
 			apiwire.QueryStringParam("view_type", "Aggregate view type; required when scope=aggregate", false),
-			apiwire.QueryStringParam("aggregate_key", "Displayed aggregate row key; required when scope=aggregate; an empty value selects the row for messages with no value", false),
+			apiwire.QueryStringParam("aggregate_key", "Displayed aggregate row key, required when scope=aggregate. An empty value selects the row with an empty key.", false),
 		}, filterParams...)
 	case "listTextConversations":
 		return textFilterParams()

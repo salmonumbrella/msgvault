@@ -1508,7 +1508,7 @@ type DeepSearchQuery struct {
 	// ViewType Aggregate view type; required when scope=aggregate
 	ViewType *string `json:"view_type,omitempty"`
 
-	// AggregateKey Displayed aggregate row key; required when scope=aggregate; an empty value selects the row for messages with no value
+	// AggregateKey Displayed aggregate row key, required when scope=aggregate. An empty value selects the row with an empty key.
 	AggregateKey *string `json:"aggregate_key,omitempty"`
 
 	// AccountScopes JSON list of account scopes that intersect, for structured clients

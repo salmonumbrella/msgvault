@@ -48,14 +48,18 @@ func defaultsToEmail(q *search.Query, filter *MessageFilter, accountScopes []sea
 
 func parseAnalyticsSearch(raw string, defaultEmail bool) *search.Query {
 	q := search.ParseOR(raw)
-	if defaultEmail && q.HasOR() {
-		for _, branch := range q.Alternatives {
-			if defaultsToEmail(branch, nil, nil) {
-				branch.MessageTypes = []string{MessageTypeEmail}
-			}
-		}
+	if defaultEmail {
+		defaultAlternativesToEmail(q)
 	}
 	return q
+}
+
+func defaultAlternativesToEmail(q *search.Query) {
+	for _, branch := range q.Alternatives {
+		if defaultsToEmail(branch, nil, nil) {
+			branch.MessageTypes = []string{MessageTypeEmail}
+		}
+	}
 }
 
 // shouldDefaultStatsToEmail reports whether a generic stats query should use

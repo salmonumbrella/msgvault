@@ -37101,7 +37101,7 @@ paths:
           name: view_type
           schema:
             type: string
-        - description: Displayed aggregate row key; required when scope=aggregate; an empty value selects the row for messages with no value
+        - description: Displayed aggregate row key, required when scope=aggregate. An empty value selects the row with an empty key.
           in: query
           name: aggregate_key
           schema:

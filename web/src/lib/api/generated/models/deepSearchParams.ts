@@ -20,7 +20,7 @@ export type DeepSearchParams = {
    */
   view_type?: string;
   /**
-   * Displayed aggregate row key; required when scope=aggregate; an empty value selects the row for messages with no value
+   * Displayed aggregate row key, required when scope=aggregate. An empty value selects the row with an empty key.
    */
   aggregate_key?: string;
   /**
