@@ -665,30 +665,14 @@ func (a *storeAPIAdapter) runDraftEdit(
 		}
 		return draftReplyError("accepted_local_failed", err)
 	}
-	// Finish restoring flags after APPEND even if the caller cancels before cleanup.
-	flagCtx, cancelFlags := withCancelGrace(ctx)
-	original, target := draftProviderReceipt(draft.CurrentReceipt), draftProviderReceipt(receipt)
-	readFlags := func() []string {
-		saved, readErr := client.InspectDraft(flagCtx, target)
+	var flags []string
+	if len(inspection.EditFlags()) > 0 {
+		saved, readErr := client.InspectDraft(ctx, draftProviderReceipt(receipt))
 		if readErr != nil {
 			saved = imaplib.DraftObservation{}
 		}
-		if current, err := client.InspectDraft(flagCtx, original); err == nil && current.Present {
-			inspection = current
-		}
-		intent.flagReport = draftFlagReport{}
-		return intent.flagReport.compare(inspection, saved)
+		flags = intent.flagReport.compare(inspection, saved)
 	}
-	flags := readFlags()
-	retry := slices.Concat(intent.flagReport.MissingFlags, intent.flagReport.UnverifiedFlags)
-	for _, flag := range retry {
-		// One refused tag must not block the others. The final read decides what stuck.
-		_, _ = client.MessageKeywords(flagCtx, target, &emailtags.MessageTagChange{Add: []string{flag}})
-	}
-	if len(retry) > 0 {
-		flags = readFlags()
-	}
-	cancelFlags()
 	evidenceCtx, cancelPublication := localDraftEvidenceContext(ctx)
 	defer cancelPublication()
 	reportAcceptedLocalFailure := func(cause error) error {
@@ -731,7 +715,7 @@ func (a *storeAPIAdapter) runDraftEdit(
 		}
 		return draftReplyError("cancelled", ctx.Err())
 	}
-	removed, err := client.RemoveDraft(ctx, original)
+	removed, err := client.RemoveDraft(ctx, draftProviderReceipt(draft.CurrentReceipt))
 	evidenceCtx, cancelCleanupEvidence := localDraftEvidenceContext(ctx)
 	defer cancelCleanupEvidence()
 	if err != nil || !removed.Complete {

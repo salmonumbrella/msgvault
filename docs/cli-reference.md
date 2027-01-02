@@ -1016,10 +1016,9 @@ options.
 - `--json` outputs one JSON result.
 
 IMAP `draft-edit` copies the star and tags. If the server rejects the tagged
-draft, msgvault retries without tags. It tries to restore the star and each
-missing tag separately. `draft-edit` and `draft-recover` list any missing
-star (`\Flagged`) or tags in `missing_flags`. If msgvault can't check the saved
-flags after an edit, it lists them in `unverified_flags`.
+draft, msgvault saves it without tags and lists each lost tag. Both
+`draft-edit` and `draft-recover` list missing stars (`\Flagged`) and tags in
+`missing_flags` and flags they can't check in `unverified_flags`.
 
 In a draft created with `draft-forward`, `draft-edit --body` replaces your note
 and keeps the quoted text and attachments. A draft saved by a mail client with
