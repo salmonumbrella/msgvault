@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- `calendar update --add-attendee` now refuses to change an event when Google returns only part of its guest list. Before, the update could remove the guests Google left out. Add the guest in Google Calendar instead.
+- `calendar update` now refuses `--add-attendee`, and `--scope future` updates that split a series, when Google returns only part of the guest list. Before, either could drop the guests Google left out. Make the change in Google Calendar instead.
