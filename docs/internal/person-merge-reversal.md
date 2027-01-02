@@ -46,13 +46,23 @@ to return the remaining rows, including status events and decisions that sweeps
 added after the merge. If a partial split doesn't restore the absorbed profile,
 this history stays with the source person.
 
-When a split returns a decision to the second person, it removes any automatic
-value or job still tied to that decision on the first person. A sweep may also
-have saved values on the first person using new evidence of its own between
-the merge and the split. Those values stay there. If the first person is
-untracked, deleting the message won't remove them and `person facts
-without-evidence` may miss them. Check the first person's automatic values
-after a split.
+When a split returns a decision to the second person, the current automatic
+value or job tied to it goes back too. If the second person already has a value
+in that position, the split keeps it and closes the extra value on the first
+profile. If the second person already has a primary job, it stays primary.
+
+- If a sweep replaced the first person's automatic value with the second
+  person's, the field on the first profile stays empty until a later sweep
+  checks it again.
+- A job the first person had before the merge stays with them, even if a sweep
+  later tied it to the second person's message. In that case,
+  `person facts without-evidence` lists the first person's job.
+
+A sweep may also have saved values on the first person using new evidence of
+its own between the merge and the split. Those values stay there. If the first
+person is untracked, deleting the message won't remove them and
+`person facts without-evidence` may miss them. Check the first person's
+automatic values after a split.
 
 Older merges deleted the history and saved no generations, so a split can't
 restore it. `person facts without-evidence` lists automatic values whose

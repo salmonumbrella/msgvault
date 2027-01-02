@@ -28,7 +28,9 @@ func movePersonFactLedgerTx(ctx context.Context, tx *loggedTx, survivorID, absor
 
 // The split journal has restored the generations. Follow their claims to
 // include decisions and status changes made after the merge.
-func returnPersonFactLedgerTx(ctx context.Context, tx *loggedTx, sourceID, newID int64) error {
+func (s *Store) returnPersonFactLedgerTx(
+	ctx context.Context, tx *loggedTx, sourceID, newID int64, survivorJobs []int64,
+) error {
 	for _, query := range []string{
 		`UPDATE person_fact_claims SET person_id = ? WHERE person_id = ?
 			AND generation_id IN (SELECT id FROM person_fact_generations WHERE person_id = ?)`,
@@ -49,21 +51,43 @@ func returnPersonFactLedgerTx(ctx context.Context, tx *loggedTx, sourceID, newID
 		newID, sourceID, newID); err != nil {
 		return fmt.Errorf("return person fact evidence statuses: %w", err)
 	}
-	// Journaled values have already returned. Retire any later projections
-	// still on the source before their decisions leave its ledger.
+	// The journal has returned the original rows. Later sweeps may have
+	// written new values backed by the same claims.
 	const returning = `person_id = ?
 		AND (resolution_id IN (SELECT id FROM person_fact_resolutions WHERE person_id = ?)
 			OR claim_id IN (SELECT id FROM person_fact_claims WHERE person_id = ?))`
 	const leftover = `person_id = ? AND source_ref IN (
 		SELECT ? || decision_key FROM person_fact_decisions WHERE ` + returning + `)`
-	for _, query := range []string{
-		`UPDATE person_attribute_values SET active_until = CURRENT_TIMESTAMP, superseded_at = CURRENT_TIMESTAMP
-			WHERE active_until IS NULL AND superseded_at IS NULL AND ` + leftover,
-		`DELETE FROM employments WHERE ` + leftover,
-	} {
-		if _, err := tx.ExecContext(ctx, query, sourceID, personFactDecisionSourceRefPrefix, sourceID, newID, newID); err != nil {
-			return fmt.Errorf("retire split person fact projection: %w", err)
-		}
+	const current = `active_until IS NULL AND superseded_at IS NULL AND ` + leftover
+	args := []any{sourceID, personFactDecisionSourceRefPrefix, sourceID, newID, newID}
+	if _, err := tx.ExecContext(ctx, `UPDATE person_attribute_values SET person_id = ?
+		WHERE NOT EXISTS (SELECT 1 FROM person_attribute_values restored
+			WHERE restored.person_id = ? AND restored.definition_id = person_attribute_values.definition_id
+			AND restored.ordinal = person_attribute_values.ordinal
+			AND restored.active_until IS NULL AND restored.superseded_at IS NULL)
+		AND `+current, append([]any{newID, newID}, args...)...); err != nil {
+		return fmt.Errorf("return split person fact attributes: %w", err)
+	}
+	// Close only conflicts with a restored value, even if the database
+	// clock has lower precision than the value's start time.
+	now := s.dialect.Now()
+	if _, err := tx.ExecContext(ctx, `UPDATE person_attribute_values SET
+		active_until = CASE WHEN `+now+` < active_from THEN active_from ELSE `+now+` END,
+		superseded_at = `+now+` WHERE `+current, args...); err != nil {
+		return fmt.Errorf("close duplicate split person fact attributes: %w", err)
+	}
+
+	// A sweep can revise a pre-merge job in place. It still belongs to the survivor.
+	jobs := `UPDATE employments SET person_id = ?, revision = revision + 1, updated_at = ` + now + `,
+		is_primary = CASE WHEN EXISTS (SELECT 1 FROM employments WHERE person_id = ?
+			AND ` + s.dialect.BoolTrueExpr("is_current") + ` AND ` + s.dialect.BoolTrueExpr("is_primary") + `)
+			THEN FALSE ELSE is_primary END WHERE ` + leftover
+	if marks, ids := sortedIDPlaceholders(survivorJobs); len(ids) > 0 {
+		jobs += " AND id NOT IN (" + marks + ")"
+		args = append(args, ids...)
+	}
+	if _, err := tx.ExecContext(ctx, jobs, append([]any{newID, newID}, args...)...); err != nil {
+		return fmt.Errorf("return split person fact jobs: %w", err)
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE person_fact_decisions SET person_id = ? WHERE `+returning,
 		newID, sourceID, newID, newID)

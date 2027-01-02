@@ -348,7 +348,13 @@ func (s *Store) splitPersonMergeOnce(
 					personmerge.ErrSplitParticipants)
 			}
 		}
-		if err := returnPersonFactLedgerTx(ctx, tx, request.SourcePersonID, newPersonID); err != nil {
+		var survivorJobs []int64
+		for _, row := range snapshot.Rows {
+			if row.TableName == "employments" && row.OriginSide == personmerge.Survivor {
+				survivorJobs = append(survivorJobs, row.RowID)
+			}
+		}
+		if err := s.returnPersonFactLedgerTx(ctx, tx, request.SourcePersonID, newPersonID, survivorJobs); err != nil {
 			return err
 		}
 		var ownershipQuery strings.Builder

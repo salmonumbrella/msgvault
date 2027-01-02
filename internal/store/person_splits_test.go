@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -3658,29 +3659,159 @@ func TestSplitPersonMergePartialFactHistory(t *testing.T) {
 	}
 }
 
-func TestSplitPersonMergeSweepThenDelete(t *testing.T) {
+func splitSweepPerson(t *testing.T, f *personSweepParityFixture, merged *store.PersonMergeResult) int64 {
+	t.Helper()
 	ctx := t.Context()
-	f := newMergeFactFixture(t, false)
-	survivor := newSweepSurvivor(t, f, "first")
-	merged := mergeSweepPerson(t, f, survivor)
-	// Reapply the original claim without extracting another one.
-	f.provider.calls = 4
-	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
-	runFreshnessSweep(t, f.worker, survivor)
-	require.Empty(t, parityCurrentValues(t, f))
-	require.NoError(t, f.store.ClearMessageDeletedFromSource(f.sourceID, "parity-late-old"))
-	runFreshnessSweep(t, f.worker, survivor)
-	require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
-
-	source, err := f.store.GetPersonContext(ctx, survivor)
+	source, err := f.store.GetPersonContext(ctx, f.personID)
 	require.NoError(t, err)
 	split, err := f.store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
-		SourcePersonID: survivor, MergeID: merged.Merge.ID, ExpectedSourceRevision: source.Revision,
-		ParticipantIDs: []int64{f.aliceID, f.aliasID}, IdempotencyKey: "split-places", Actor: "test",
+		SourcePersonID: source.ID, MergeID: merged.Merge.ID, ExpectedSourceRevision: source.Revision,
+		ParticipantIDs: []int64{f.aliceID, f.aliasID}, IdempotencyKey: "split-facts", Actor: "test",
 	})
 	require.NoError(t, err)
+	return split.NewPerson.ID
+}
+
+func sweepJobs(t *testing.T, f *personSweepParityFixture, id int64) []store.Employment {
+	t.Helper()
+	jobs, err := f.store.ListEmploymentsContext(t.Context(), store.EmploymentFilter{PersonID: id, CurrentOnly: true})
+	require.NoError(t, err)
+	return jobs
+}
+
+func TestSplitPersonMergeSweepThenDelete(t *testing.T) {
+	for _, want := range []string{"Lisbon", "Engineer"} {
+		t.Run(want, func(t *testing.T) {
+			job := want == "Engineer"
+			f := newMergeFactFixture(t, job)
+			current := func() []string {
+				t.Helper()
+				if !job {
+					return parityCurrentValues(t, f)
+				}
+				var titles []string
+				for _, row := range sweepJobs(t, f, f.personID) {
+					titles = append(titles, *row.Title)
+				}
+				return titles
+			}
+			merged := mergeSweepPerson(t, f, newSweepSurvivor(t, f, "first"))
+			f.provider.calls = 4 // Reapply the original claim without extracting another one.
+			require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+			runFreshnessSweep(t, f.worker, f.personID)
+			require.Empty(t, current())
+			require.NoError(t, f.store.ClearMessageDeletedFromSource(f.sourceID, "parity-late-old"))
+			runFreshnessSweep(t, f.worker, f.personID)
+			require.Equal(t, []string{want}, current())
+
+			second := splitSweepPerson(t, f, merged)
+			assert.Empty(t, current())
+			f.personID = second
+			require.Equal(t, []string{want}, current())
+			require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+			runFreshnessSweep(t, f.worker, f.personID)
+			assert.Empty(t, current())
+			events, err := f.store.ListPersonFactEvidenceStatusEventsContext(t.Context(), second, personfacts.EvidenceStatusFilter{})
+			require.NoError(t, err)
+			require.Len(t, events, 3)
+			assert.Equal(t, personfacts.EvidenceStatusSourceDeleted, events[0].Reason)
+		})
+	}
+}
+
+func TestSplitPersonMergeOccupiedLocation(t *testing.T) {
+	ctx := t.Context()
+	f := newMergeFactFixture(t, false)
+	first := newSweepSurvivor(t, f, "first")
+	_, err := f.store.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+		PersonID: first, DefinitionSlug: store.AttributeSlugLocation, Source: store.ProvenanceUser,
+		Value: store.AttributeValue{Type: store.AttributeValueText, Text: new("Berlin")},
+	})
+	require.NoError(t, err)
+	merged := mergeSweepPerson(t, f, first)
+	require.Equal(t, []string{"Berlin"}, parityCurrentValues(t, f))
+	_, err = f.store.SupersedePersonAttributeValueContext(ctx, store.PersonAttributeSupersedeInput{
+		PersonID: first, DefinitionSlug: store.AttributeSlugLocation,
+	})
+	require.NoError(t, err)
+	pins, err := f.store.ListPersonFactPinsContext(ctx, first)
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	_, err = f.store.SetPersonFactPinContext(ctx, first, pins[0].Target, false, "test")
+	require.NoError(t, err)
+	require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+	second := splitSweepPerson(t, f, merged)
 	assert.Empty(t, parityCurrentValues(t, f))
+	f.personID = second
+	assert.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+}
+
+func TestSplitPersonMergeSharedJob(t *testing.T) {
+	f := newMergeFactFixture(t, true)
+	// Same job, but a different department makes the sweep revise its source.
+	f.provider.value = json.RawMessage(`{"organization":{"name":"Acme","domain":"acme.example"},"title":"Engineer","department":"Design"}`)
+	first := sweepMatchingSurvivor(t, f)
+	original := sweepJobs(t, f, first)
+	require.Len(t, original, 1)
+	merged := mergeSweepPerson(t, f, first)
+	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "other"))
+	runFreshnessSweep(t, f.worker, first)
+	revised := sweepJobs(t, f, first)
+	require.Len(t, revised, 1)
+	require.NotEqual(t, original[0].SourceRef, revised[0].SourceRef)
+	second := splitSweepPerson(t, f, merged)
+	jobs := sweepJobs(t, f, first)
+	require.Len(t, jobs, 1)
+	assert.Equal(t, original[0].ID, jobs[0].ID)
+	require.Len(t, sweepJobs(t, f, second), 1)
+	missing, err := f.store.ListPersonFactsWithoutEvidenceContext(t.Context())
+	require.NoError(t, err)
+	require.Len(t, missing, 1)
+	assert.Equal(t, original[0].ID, missing[0].RowID)
+	assert.Equal(t, first, missing[0].PersonID)
+}
+
+func TestSplitPersonMergePrimaryJobs(t *testing.T) {
+	ctx := t.Context()
+	f := newMergeFactFixture(t, true)
+	f.provider.calls = 4
+	org := storetest.MustOrganization(t, f.store, "Example Labs")
+	primary, err := f.store.AddEmploymentContext(ctx, store.EmploymentInput{
+		PersonID: f.personID, OrganizationID: org.ID, Title: new("Manager"), Source: store.ProvenanceUser,
+	})
+	require.NoError(t, err)
+	primary, err = f.store.SetPrimaryEmploymentContext(ctx, primary.ID, primary.Revision)
+	require.NoError(t, err)
+	// The merge demotes Manager. Promoting Engineer later leaves Manager's
+	// journal entry intact, so the split restores it as primary.
+	first := newSweepSurvivor(t, f, "first")
+	_, err = f.store.AddEmploymentContext(ctx, store.EmploymentInput{
+		PersonID: first, OrganizationID: org.ID, Title: new("Director"), Source: store.ProvenanceUser,
+	})
+	require.NoError(t, err)
+	merged := mergeSweepPerson(t, f, first)
 	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
-	runFreshnessSweep(t, f.worker, split.NewPerson.ID)
-	assert.Empty(t, parityCurrentValues(t, f))
+	runFreshnessSweep(t, f.worker, first)
+	pins, err := f.store.ListPersonFactPinsContext(ctx, f.personID)
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	_, err = f.store.SetPersonFactPinContext(ctx, f.personID, pins[0].Target, false, "test")
+	require.NoError(t, err)
+	require.Len(t, sweepJobs(t, f, first), 2)
+	require.NoError(t, f.store.ClearMessageDeletedFromSource(f.sourceID, "parity-late-old"))
+	runFreshnessSweep(t, f.worker, f.personID)
+	jobs := sweepJobs(t, f, f.personID)
+	require.Len(t, jobs, 3)
+	for _, job := range jobs {
+		if *job.Title == "Engineer" {
+			_, err = f.store.SetPrimaryEmploymentContext(ctx, job.ID, job.Revision)
+			require.NoError(t, err)
+		}
+	}
+	second := splitSweepPerson(t, f, merged)
+	jobs = sweepJobs(t, f, second)
+	require.Len(t, jobs, 2)
+	for _, job := range jobs {
+		assert.Equal(t, job.ID == primary.ID, job.IsPrimary)
+	}
 }

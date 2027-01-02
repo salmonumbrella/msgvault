@@ -3162,13 +3162,12 @@ func TestMergePersonsFactEvidenceErasure(t *testing.T) {
 	assert.Empty(t, parityCurrentValues(t, f))
 }
 
-func TestMergePersonsFactEvidenceSharedValue(t *testing.T) {
-	f := newMergeFactFixture(t, false)
-	absorbed := f.personID
-	f.personID = newSweepSurvivor(t, f, "survivor")
-	_, err := f.store.SetPersonTrackingContext(t.Context(), f.personID, true)
+func sweepMatchingSurvivor(t *testing.T, f *personSweepParityFixture) int64 {
+	t.Helper()
+	survivor := newSweepSurvivor(t, f, "survivor")
+	_, err := f.store.SetPersonTrackingContext(t.Context(), survivor, true)
 	require.NoError(t, err)
-	runFreshnessSweep(t, f.worker, f.personID)
+	runFreshnessSweep(t, f.worker, survivor)
 	sender, err := f.store.EnsureParticipant("survivor@example.test", "survivor", "example.test")
 	require.NoError(t, err)
 	paritySyncMutation(t, f, func() {
@@ -3181,9 +3180,16 @@ func TestMergePersonsFactEvidenceSharedValue(t *testing.T) {
 		require.NoError(t, err)
 	})
 	f.provider.calls = 3
-	runFreshnessSweep(t, f.worker, f.personID)
+	runFreshnessSweep(t, f.worker, survivor)
+	return survivor
+}
+
+func TestMergePersonsFactEvidenceSharedValue(t *testing.T) {
+	f := newMergeFactFixture(t, false)
+	survivor := sweepMatchingSurvivor(t, f)
+	absorbed := f.personID
+	f.personID = survivor
 	require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
-	survivor := f.personID
 	f.personID = absorbed
 	mergeSweepPerson(t, f, survivor)
 	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "other"))
