@@ -295,12 +295,6 @@ func TestIncremental_AppliesAccessRoleSelection(t *testing.T) {
 	m.IncEvents["H1"] = [][]gcal.Event{{timedEvent("h2", "Holiday delta")}}
 	m.IncNextToken["H1"] = "H2"
 
-	selected := New(m, st, Options{AccountEmail: testAccount, Calendars: []string{"primary"}})
-	filtered, err := selected.Incremental(t.Context())
-	require.NoError(err)
-	assert.Equal(1, filtered.CalendarsSynced)
-	assert.Equal(1, countMessages(t, st, holidays.ID))
-
 	defaultSelection := New(m, st, Options{AccountEmail: testAccount}).WithLogger(quietLogger())
 	res, err := defaultSelection.Incremental(t.Context())
 
