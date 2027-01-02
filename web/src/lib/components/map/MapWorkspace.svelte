@@ -148,8 +148,9 @@
     return area ? { ...storedArea(area), query } : null;
   }
 
-  function chooseView(next: MapView): void {
+  async function chooseView(next: MapView): Promise<void> {
     beforeRead();
+    await tick(); // The search box takes these words before the view's replace them.
     views.choose(next);
     opened = next.id;
     const target = canvas?.showArea(area(next));
@@ -277,7 +278,7 @@
             <Button surface="outline" label="Fit all" onclick={fitAll} />
             <Button tone={listOpen ? 'info' : 'neutral'} surface={listOpen ? 'soft' : 'outline'} label="People in view" ariaExpanded={listOpen} onclick={() => (listOpen ? closeList(false) : (listOpen = true))} />
             <MapViewsMenu {views} current={view} chosenPeople={chosen.length} readLocation={location}
-              onChoose={chooseView} onSaved={keepView} onDelete={(target) => void deleteView(target)} />
+              onChoose={(next) => void chooseView(next)} onSaved={keepView} onDelete={(target) => void deleteView(target)} />
           </div>
         {/if}
       {/snippet}

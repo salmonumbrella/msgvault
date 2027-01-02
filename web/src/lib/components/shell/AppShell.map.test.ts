@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
 import { ExploreState } from '../../explore/state.svelte';
-import { lisbon as savedLisbon, placed } from '../map/people.test-support';
+import { fiji, lisbon as savedLisbon, placed } from '../map/people.test-support';
 import AppShell from './AppShell.svelte';
 
 vi.mock('../map/MapCanvas.svelte', () => import('../map/MapCanvas.test-support.svelte'));
@@ -92,8 +92,8 @@ describe('AppShell on Map', () => {
     state.destroy();
   });
 
-  async function openLisbon() {
-    saved = { revision: 1, views: [lisbon] };
+  async function openLisbon(views = [lisbon]) {
+    saved = { revision: 1, views };
     vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] }));
     window.history.replaceState(null, '', '/?workspace=map');
     const state = new ExploreState(window);
@@ -133,15 +133,19 @@ describe('AppShell on Map', () => {
     done();
   });
 
-  it('keeps the view and its filter when it is chosen again over words still being typed', async () => {
-    const { state, done } = await openLisbon();
-    const row = await within(await openPanel()).findByRole('button', { name: 'Lisbon' });
+  it.each([
+    ['the view is chosen again', lisbon],
+    ['another view with the same filter is chosen', { ...fiji, query: 'ana' }],
+  ])('keeps the view and its filter when %s over words still being typed', async (_, next) => {
+    const { state, done } = await openLisbon(next.id === lisbon.id ? [lisbon] : [lisbon, next]);
+    const row = await within(await openPanel()).findByRole('button', { name: next.name });
     vi.useFakeTimers();
     await fireEvent.input(filter(), { target: { value: 'zed' } });
     await fireEvent.click(row);
     // Past the typing delay, the words typed before choosing don't take the view back.
     await vi.advanceTimersByTimeAsync(300);
-    expect(state.current).toMatchObject({ mapView: 1, mapQuery: 'ana' });
+    expect(state.current).toMatchObject({ mapView: next.id, mapQuery: 'ana' });
+    expect((filter() as HTMLInputElement).value).toBe('ana');
     done();
   });
 
