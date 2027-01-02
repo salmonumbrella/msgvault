@@ -59,13 +59,14 @@
     onSelect: (ids: number[]) => void;
     onMove: (bounds: Bounds, camera: Camera) => void;
     onOpenPerson: (id: number) => void;
+    onAddToGroup: (person: PlacedPerson) => void;
     onUnsupported: () => void;
     onFailed: () => void;
   }
 
   let {
-    world, people, camera, framed, ringID, selected, lasso, above, onSelect, onMove, onOpenPerson, onUnsupported,
-    onFailed,
+    world, people, camera, framed, ringID, selected, lasso, above, onSelect, onMove, onOpenPerson, onAddToGroup,
+    onUnsupported, onFailed,
   }: Props = $props();
 
   let host: HTMLDivElement;
@@ -278,6 +279,14 @@
     if (anchor) anchor.focus({ preventScroll: true });
     else focusMap();
     returningFocus = false;
+  }
+
+  /** Closes the card first, as the dialog lies outside the map, and leaves focus on the pin for it to return to. */
+  function addToGroup(event: MouseEvent, person: PlacedPerson): void {
+    // Safari doesn't focus a pressed button, and only focus in the card moves to the pin.
+    (event.currentTarget as HTMLElement).focus();
+    dismiss();
+    onAddToGroup(person);
   }
 
   /** Passes on everyone a shape holds. It tests people, not pins, so those in groups and at shared points count. */
@@ -559,7 +568,10 @@
           {#if cardPerson.organizations.length}<span class="muted clamped">{cardPerson.organizations.join(', ')}</span>{/if}
           <span class="muted clamped">{placeName(cardPerson)}{#if cardPerson.pin_source === 'town_center'}{' · town center'}{/if}</span>
           <span class:overdue={cardPerson.days_overdue != null}>{urgentFact(cardPerson)}</span>
-          <div class="card-action"><Button size="sm" tone="info" surface="solid" label="Open person" onclick={() => onOpenPerson(cardPerson.id)} /></div>
+          <div class="card-action">
+            <Button size="sm" tone="info" surface="solid" label="Open person" onclick={() => onOpenPerson(cardPerson.id)} />
+            <Button size="sm" surface="outline" label="Add to group" onclick={(event) => addToGroup(event, cardPerson)} />
+          </div>
         </div>
       {:else if card && card.kind !== 'person'}
         <div class="card kit-popover-card" role="group" aria-label={`${cardMembers.length} people`} {@attach (node) => escapeLayer(dismiss, node)}>
@@ -799,6 +811,9 @@
   }
 
   .card-action {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--control-gap);
     margin-top: var(--space-2);
   }
 

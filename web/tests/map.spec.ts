@@ -606,3 +606,186 @@ test('says when the browser cannot draw the map', async ({ page }) => {
   await openMap(page);
   await expect(status(page)).toHaveText("This browser can't draw the map, which needs WebGL");
 });
+
+/** Stubs the four group routes and returns what the page writes to them. */
+async function stubGroups(page: Page): Promise<[string, unknown][]> {
+  const writes: [string, unknown][] = [];
+  const group = (id: number, name: string) => ({
+    id, name, icon: 'users', position: id, member_count: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  });
+  const groups = [group(7, 'Investors'), group(8, 'Lisbon')];
+  await page.route('**/api/v1/person-groups', (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { groups } });
+    const { name } = route.request().postDataJSON() as { name: string };
+    writes.push(['create', name]);
+    groups.push(group(9, name));
+    return route.fulfill({ status: 201, json: group(9, name) });
+  });
+  await page.route('**/api/v1/person-groups/*/members', (route) => {
+    const { person_ids } = route.request().postDataJSON() as { person_ids: number[] };
+    writes.push(['add', person_ids]);
+    return route.fulfill({ json: { added_person_ids: person_ids } });
+  });
+  await page.route('**/api/v1/person-groups/*/members/remove', (route) => {
+    const { person_ids } = route.request().postDataJSON() as { person_ids: number[] };
+    writes.push(['remove', person_ids]);
+    return route.fulfill({ json: { removed_person_ids: person_ids } });
+  });
+  return writes;
+}
+
+const addButton = (page: Page) => page.getByRole('button', { name: 'Add to group', exact: true });
+const groupDialog = (page: Page) => page.getByRole('dialog', { name: 'Add to group' });
+const groupField = (page: Page) => groupDialog(page).getByRole('button', { name: 'Find or create a group' });
+const result = (page: Page, text: string) => groupDialog(page).getByRole('status').filter({ hasText: text });
+const undoButton = (page: Page) => groupDialog(page).getByRole('button', { name: 'Undo' });
+/** The dialog takes no Undo or Esc until it has read the groups again. */
+const idle = (page: Page) => expect(groupDialog(page).getByRole('button', { name: 'Close' })).toBeEnabled();
+
+test('adds a lasso selection to a new group and undoes it by keyboard', async ({ page }) => {
+  const writes = await stubGroups(page);
+  await openMap(page);
+  await pin(page, '4 people, zoom in').click();
+  await expect(pin(page, 'Dee Madeup')).toBeVisible();
+  await page.keyboard.press('l');
+  await drag(page, await loop(pin(page, '3 people here, list them')));
+  await expect(selection(page)).toHaveText('3 selected');
+
+  // Esc closes the list, then the dialog, and leaves the selection and the lasso.
+  await addButton(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(groupField(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  const search = groupDialog(page).getByRole('combobox');
+  await expect(search).toBeFocused();
+  await expect(groupDialog(page).getByRole('option', { name: 'Lisbon' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+  await expect(groupField(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(groupDialog(page)).toHaveCount(0);
+  await expect(addButton(page)).toBeFocused();
+  await expect(selection(page)).toHaveText('3 selected');
+  await expect(cursor(page)).toHaveCSS('cursor', 'crosshair');
+
+  // The map's keys do nothing behind the dialog.
+  await page.keyboard.press('Enter');
+  await groupDialog(page).getByRole('button', { name: 'Close' }).focus();
+  const view = await savedView(page);
+  for (const key of ['f', 'i', 'l']) await page.keyboard.press(key);
+  await expect(page.getByRole('complementary', { name: '3 selected' })).toHaveCount(0);
+  await expect(cursor(page)).toHaveCSS('cursor', 'crosshair');
+  expect(await savedView(page)).toBe(view);
+
+  // Typing on the closed field starts the search.
+  await groupField(page).focus();
+  await page.keyboard.type('Walkers');
+  await expect(search).toHaveValue('Walkers');
+  await expect(groupDialog(page).getByRole('option', { name: 'Create group "Walkers"' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(result(page, 'Added 3 people to Walkers')).toBeVisible();
+  await expect(groupField(page)).toBeFocused();
+  await expect(selection(page)).toHaveText('3 selected');
+
+  await idle(page);
+  await page.keyboard.press('Tab');
+  await expect(undoButton(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(result(page, 'Removed 3 people from Walkers')).toBeVisible();
+  // Undo is gone, so the title takes its focus.
+  await expect(groupDialog(page).getByRole('heading', { name: 'Add to group' })).toBeFocused();
+  await idle(page);
+  await page.keyboard.press('Escape');
+  await expect(groupDialog(page)).toHaveCount(0);
+  await expect(addButton(page)).toBeFocused();
+  expect(writes).toEqual([['create', 'Walkers'], ['add', [1, 2, 3]], ['remove', [1, 2, 3]]]);
+});
+
+test('adds one person from a card and returns to their pin', async ({ page }) => {
+  const writes = await stubGroups(page);
+  await openMap(page);
+  await pin(page, 'Eli Fictive').focus();
+  await page.keyboard.press('Enter');
+  await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
+  await expectCardInside(page);
+  const add = card(page).getByRole('button', { name: 'Add to group' });
+  await page.keyboard.press('Tab');
+  await expect(add).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(groupDialog(page)).toContainText('Eli Fictive');
+  await expect(card(page)).toHaveCount(0);
+
+  await page.keyboard.press('Escape');
+  await expect(groupDialog(page)).toHaveCount(0);
+  await expect(pin(page, 'Eli Fictive')).toBeFocused();
+  await expect(card(page)).toContainText('Eli Fictive');
+
+  await add.click();
+  await groupField(page).click();
+  await groupDialog(page).getByRole('option', { name: 'Lisbon' }).click();
+  await expect(result(page, 'Added 1 person to Lisbon')).toBeVisible();
+  await idle(page);
+  await page.keyboard.press('Escape');
+  await expect(groupDialog(page)).toHaveCount(0);
+  await expect(pin(page, 'Eli Fictive')).toBeFocused();
+  expect(writes).toEqual([['add', [5]]]);
+});
+
+test.describe('on a touch phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('keeps the selection bar inside the map', async ({ page }) => {
+    await stubGroups(page);
+    await openMap(page);
+    await selectAllInView(page);
+    const filter = page.getByRole('searchbox', { name: 'Filter people' });
+    await filter.fill('harbour');
+    await filter.press('Enter');
+    await expect(selection(page)).toHaveText('5 selected (4 hidden by filter)');
+
+    const area = (await page.locator('.maplibregl-map').boundingBox())!;
+    for (const name of ['Zoom to selection', 'Add to group', 'Clear selection']) {
+      const button = (await page.getByRole('button', { name }).boundingBox())!;
+      expect(button.x).toBeGreaterThanOrEqual(area.x);
+      expect(button.x + button.width).toBeLessThanOrEqual(area.x + area.width);
+      expect(button.y + button.height).toBeLessThanOrEqual(area.y + area.height);
+    }
+    await addButton(page).tap();
+    await expect(groupDialog(page)).toContainText('5 selected (4 hidden by filter)');
+    await expect(groupField(page)).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    // Results pile up in the dialog, where they cover neither its controls nor, once it is closed, the bar's.
+    for (const [name, line] of [
+      ['Investors', 'Added 5 people to Investors'],
+      ['Lisbon', 'Added 5 people to Lisbon'],
+    ] as const) {
+      await groupField(page).tap();
+      await groupDialog(page).getByRole('option', { name }).tap();
+      await expect(result(page, line)).toBeVisible();
+    }
+    await expect(undoButton(page)).toHaveCount(2);
+    await groupField(page).tap({ trial: true });
+    await groupDialog(page).getByRole('button', { name: 'Close' }).tap();
+    await expect(groupDialog(page)).toHaveCount(0);
+    for (const name of ['Zoom to selection', 'Add to group', 'Clear selection']) {
+      await page.getByRole('button', { name }).tap({ trial: true });
+    }
+  });
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`${theme} Add to group dialog has no axe violations`, async ({ page }) => {
+    await stubGroups(page);
+    await openMap(page);
+    await setKitTheme(page, theme);
+    await selectAllInView(page);
+    await addButton(page).click();
+    await groupField(page).click();
+    await expect(groupDialog(page).getByRole('option', { name: 'Lisbon' })).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await groupDialog(page).getByRole('option', { name: 'Lisbon' }).click();
+    await expect(result(page, 'Added 5 people to Lisbon')).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  });
+}

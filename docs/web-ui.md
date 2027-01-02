@@ -630,7 +630,8 @@ files and meeting activity when meetings exist.
 
 On unreleased `main`, **Map** shows your saved people on a world map. Point at a
 pin for a short card, choose a group to zoom in, or list the **People in view**.
-Use **Select** to [pick out the people in an area](usage/people.md#select-people-on-the-map).
+Use **Select** to [pick out the people in an area](usage/people.md#select-people-on-the-map)
+and [add them to a group](usage/people.md#add-people-on-the-map-to-a-group).
 See [where saved people live](usage/people.md#see-where-saved-people-live) for
 how to use the page and how a person gets a pin.
 

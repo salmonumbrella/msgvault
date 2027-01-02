@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import type { PersonGroup, PlacedPerson } from '../../api/generated/models';
 import MapWorkspace from './MapWorkspace.svelte';
 import { placed } from './people.test-support';
 
@@ -16,9 +17,12 @@ const people = [
   placed(3, '', 178.44, -18.14, { address: '1 Example Road, Suva', pin_source: 'saved_point' }),
 ];
 
-function setup(props: { query?: string; chosen?: number[] } = {}, respond = () => Response.json({ people })) {
+function setup(
+  props: { query?: string; chosen?: number[] } = {},
+  respond: (request: Request) => Response | Promise<Response> = () => Response.json({ people }),
+) {
   const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn() };
-  const client = createAPIClient(async () => respond());
+  const client = createAPIClient(async (input) => respond(input as Request));
   const view = render(MapWorkspace, { client, query: '', chosen: [], ...handlers, ...props });
   return { ...handlers, ...view };
 }
@@ -203,5 +207,379 @@ describe('MapWorkspace', () => {
     expect(screen.queryByRole('region', { name: 'World map' })).toBeNull();
     await press('Try again');
     await status('3 in view, of 3 on the map');
+  });
+});
+
+const group = (id: number, name: string): PersonGroup => ({
+  id, name, icon: 'users', position: id, member_count: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+});
+const from = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
+/** This many people in Lisbon. */
+const crowd = (size: number) => from(1, size).map((id) => placed(id, `Crowd ${id}`, -9.14, 38.72));
+
+type Answer = (path: string, ids: number[]) => Response | Promise<Response> | undefined;
+
+/** A daemon with these people and groups, which takes every write unless `answer` says otherwise. */
+function daemon({ listed = people, groups = [group(7, 'Investors'), group(8, 'Lisbon')], answer = (() => undefined) as Answer } = {}) {
+  const server = {
+    listed: listed as PlacedPerson[],
+    groups,
+    /** Each write's path below /api/v1/person-groups, and what it was sent. */
+    writes: [] as [string, unknown][],
+    reads: 0,
+    respond: async (request: Request): Promise<Response> => {
+      const path = new URL(request.url).pathname;
+      if (path === '/api/v1/map/people') return Response.json({ people: server.listed });
+      const rest = path.replace('/api/v1/person-groups', '');
+      if (request.method === 'GET') {
+        server.reads++;
+        return (await answer('read', [])) ?? Response.json({ groups: server.groups });
+      }
+      const body = await request.json() as { name?: string; person_ids?: number[] };
+      server.writes.push([rest, body]);
+      const other = await answer(rest, body.person_ids ?? []);
+      if (other) return other;
+      if (rest === '') {
+        const made = group(9, body.name!);
+        server.groups = [...server.groups, made];
+        return Response.json(made, { status: 201 });
+      }
+      return Response.json(rest.endsWith('/remove') ? { removed_person_ids: body.person_ids } : { added_person_ids: body.person_ids });
+    },
+  };
+  return server;
+}
+
+const refuse = (status: number, error: string) => Response.json({ error, message: 'Refused.' }, { status });
+
+describe('MapWorkspace: Add to group', () => {
+  beforeEach(() => vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] })));
+
+  /** The map with these people, all selected. */
+  async function selectEveryone(server: ReturnType<typeof daemon>) {
+    const view = setup({}, server.respond);
+    await status(`${server.listed.length} in view, of ${server.listed.length} on the map`);
+    await fireEvent.click(within(await menu()).getByRole('menuitem', { name: 'All in view' }));
+    return view;
+  }
+
+  /** Opens the list in the open dialog and returns its search field. */
+  async function openList() {
+    await fireEvent.click(within(screen.getByRole('dialog', { name: 'Add to group' })).getByRole('button', { name: /^Find or create a group/ }));
+    return screen.getByRole('combobox', { name: 'Find or create a group' });
+  }
+
+  const choose = async (name: string) => fireEvent.click(await screen.findByRole('option', { name }));
+
+  /** Until the groups are read again after a write, the dialog stays busy and a press of Undo does nothing. */
+  const idle = () => vi.waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Close' }).disabled).toBe(false));
+
+  it('adds everyone selected, hidden ones too, and Undo takes out only those it added', async () => {
+    const server = daemon({ answer: (path) => path === '/8/members' ? Response.json({ added_person_ids: [3] }) : undefined });
+    const { rerender } = await selectEveryone(server);
+    await rerender({ query: 'harbour' });
+    await press('Add to group');
+    const dialog = screen.getByRole('dialog', { name: 'Add to group' });
+    expect(within(dialog).getByText('3 selected (2 hidden by filter)')).toBeTruthy();
+    // No touch keyboard comes up until the field is used.
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Find or create a group' }));
+
+    await openList();
+    await choose('Lisbon');
+    expect(await screen.findByText('Added 1 person to Lisbon (2 were already in it)')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Add to group' })).toBe(dialog);
+
+    await idle();
+    await press('Undo');
+    expect(await within(dialog).findByText('Removed 1 person from Lisbon')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(server.writes).toEqual([
+      ['/8/members', { person_ids: [1, 2, 3] }],
+      ['/8/members/remove', { person_ids: [3] }],
+    ]);
+    expect(spoken()).toBe('3 selected (2 hidden by filter)');
+  });
+
+  it.each([
+    [from(1, 2), 'Added 2 people to Lisbon (1 was already in it)', true],
+    [[], '3 people are already in Lisbon', false],
+  ])('says how many joined when %j did', async (added, message, undoable) => {
+    await selectEveryone(daemon({ answer: (path) => path === '/8/members' ? Response.json({ added_person_ids: added }) : undefined }));
+    await press('Add to group');
+    await openList();
+    await choose('Lisbon');
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' }) !== null).toBe(undoable);
+  });
+
+  it('adds only the person whose card asked', async () => {
+    const server = daemon({ answer: (path) => path === '/8/members' ? Response.json({ added_person_ids: [] }) : undefined });
+    setup({}, server.respond);
+    await status('3 in view, of 3 on the map');
+    await press('Add from the card');
+    expect(within(screen.getByRole('dialog', { name: 'Add to group' })).getByText('Ana Example')).toBeTruthy();
+    await openList();
+    await choose('Lisbon');
+    expect(await screen.findByText('1 person is already in Lisbon')).toBeTruthy();
+    expect(server.writes).toEqual([['/8/members', { person_ids: [1] }]]);
+  });
+
+  it('makes a group by keyboard, and adds to it again after Undo without making it twice', async () => {
+    const server = daemon({ groups: [] });
+    await selectEveryone(server);
+    await press('Add to group');
+    const field = await openList();
+    expect(await screen.findByText('Type a name for a new group')).toBeTruthy();
+    await fireEvent.input(field, { target: { value: 'Lisbon' } });
+    expect(screen.getByRole('option', { name: 'Create group "Lisbon"' })).toBeTruthy();
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    expect(await screen.findByText('Added 3 people to Lisbon')).toBeTruthy();
+
+    // The new group is listed before Undo, which reads the list again itself.
+    const reopened = await openList();
+    expect(await screen.findByRole('option', { name: 'Lisbon' })).toBeTruthy();
+    await fireEvent.keyDown(reopened, { key: 'Escape' });
+    await press('Undo');
+    await screen.findByText('Removed 3 people from Lisbon');
+
+    await openList();
+    await choose('Lisbon');
+    expect(await screen.findByText('Added 3 people to Lisbon')).toBeTruthy();
+    expect(server.writes).toEqual([
+      ['', { name: 'Lisbon' }],
+      ['/9/members', { person_ids: [1, 2, 3] }],
+      ['/9/members/remove', { person_ids: [1, 2, 3] }],
+      ['/9/members', { person_ids: [1, 2, 3] }],
+    ]);
+  });
+
+  it.each([
+    ['Lisbon', 'Lis', [group(7, 'Investors'), group(8, 'Lisbon')]],
+    // Only the rank that drops accents puts this one first.
+    ['Lisbón', 'lisbon', [group(7, 'Lisbón friends'), group(8, 'Lisbón')]],
+    // Typed as an e and a combining accent, which some keyboards and a paste send.
+    ['Café', 'Cafe\u0301', [group(7, 'Cafe'), group(8, 'Café')]],
+    // Both match the filter, which takes ß for ss and drops accents, and the server takes STRASSE for Straße.
+    ['Straße', 'STRASSE', [group(7, 'Stráße'), group(8, 'Straße')]],
+    // The capital ẞ is already upper case, and reads as ss all the same.
+    ['STRAẞE', 'strasse', [group(7, 'Stráße'), group(8, 'STRAẞE')]],
+  ])('takes %s on Enter after "%s"', async (taken, typed, groups) => {
+    const server = daemon({ groups });
+    await selectEveryone(server);
+    await press('Add to group');
+    const field = await openList();
+    await screen.findByRole('option', { name: taken });
+    await fireEvent.input(field, { target: { value: typed } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    expect(await screen.findByText(`Added 3 people to ${taken}`)).toBeTruthy();
+    expect(server.writes).toEqual([['/8/members', { person_ids: [1, 2, 3] }]]);
+  });
+
+  it.each([
+    [500, true],
+    [501, false],
+  ])('offers to add %i selected people: %s', async (size, offered) => {
+    const server = daemon({ listed: crowd(size) });
+    await selectEveryone(server);
+    const limit = 'Select up to 500 people to add them to a group.';
+    expect(screen.queryByRole('button', { name: 'Add to group' }) !== null).toBe(offered);
+    expect(screen.queryByText(limit) !== null).toBe(!offered);
+    expect(spoken()).toBe(offered ? `${size} selected` : `${size} selected. ${limit}`);
+    expect(server.reads).toBe(0);
+  });
+
+  it.each([
+    ['/8/members', 404, 'person_group_not_found', 'This group no longer exists.'],
+    ['/8/members', 500, 'internal_error', "Couldn't add to the group."],
+    ['', 409, 'person_group_name_taken', 'A group with this name exists. Choose it from the list.'],
+    ['', 500, 'internal_error', "Couldn't create the group."],
+    ['/9/members', 500, 'internal_error', "Created Porto. Couldn't add to the group."],
+    ['/9/members', 404, 'person_profile_not_found', 'Created Porto. No one was added: a person was deleted or merged.'],
+  ])('keeps the selection when %j answers %i %s', async (refused, code, error, message) => {
+    const server = daemon({ answer: (path) => {
+      if (path !== refused) return undefined;
+      if (error === 'person_group_not_found') server.groups = [group(7, 'Investors')];
+      if (error === 'person_group_name_taken') server.groups = [...server.groups, group(9, 'Porto')];
+      return refuse(code, error);
+    } });
+    await selectEveryone(server);
+    await press('Add to group');
+    const field = await openList();
+    await screen.findByRole('option', { name: 'Lisbon' });
+    if (refused === '/8/members') await choose('Lisbon');
+    else {
+      await fireEvent.input(field, { target: { value: 'Porto' } });
+      await choose('Create group "Porto"');
+    }
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(message);
+    // Only a group this try made is reported as made.
+    expect(alert.textContent?.includes('Created')).toBe(refused === '/9/members');
+    expect(screen.getByRole('dialog', { name: 'Add to group' })).toBeTruthy();
+    expect(spoken()).toBe('3 selected');
+    await vi.waitFor(() => expect(server.reads).toBe(2));
+    expect(server.writes).toHaveLength(refused === '/9/members' ? 2 : 1);
+  });
+
+  it('drops a person who is gone, and adds the rest on the next try', async () => {
+    let gone = true;
+    const server = daemon({ answer: (path) => {
+      if (path !== '/8/members' || !gone) return undefined;
+      gone = false;
+      server.listed = people.slice(0, 2);
+      return refuse(404, 'person_profile_not_found');
+    } });
+    await selectEveryone(server);
+    await press('Add to group');
+    await openList();
+    await choose('Lisbon');
+    expect((await screen.findByRole('alert')).textContent).toContain('No one was added: a person was deleted or merged.');
+    await vi.waitFor(() => expect(spoken()).toBe('2 selected'));
+
+    await openList();
+    await choose('Lisbon');
+    expect(await screen.findByText('Added 2 people to Lisbon')).toBeTruthy();
+    expect(server.writes.map(([, body]) => body)).toEqual([{ person_ids: [1, 2, 3] }, { person_ids: [1, 2] }]);
+  });
+
+  it('sends nothing more for a card whose person is gone', async () => {
+    const server = daemon({ answer: (path) => {
+      if (path !== '/8/members') return undefined;
+      server.listed = people.slice(1);
+      return refuse(404, 'person_profile_not_found');
+    } });
+    setup({}, server.respond);
+    await status('3 in view, of 3 on the map');
+    await press('Add from the card');
+    await openList();
+    await choose('Lisbon');
+    expect((await screen.findByRole('alert')).textContent).toContain('No one was added: a person was deleted or merged.');
+    const dialog = screen.getByRole('dialog', { name: 'Add to group' });
+    const field = within(dialog).getByRole<HTMLButtonElement>('button', { name: /^Find or create a group/ });
+    await vi.waitFor(() => expect(field.disabled).toBe(true));
+    expect(within(dialog).getByText('Ana Example')).toBeTruthy();
+    expect(server.writes).toHaveLength(1);
+  });
+
+  it('offers to read the groups again when they cannot be read', async () => {
+    let failing = true;
+    await selectEveryone(daemon({ answer: (path) => path === 'read' && failing ? refuse(500, 'internal_error') : undefined }));
+    await press('Add to group');
+    await openList();
+    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't load groups.");
+    failing = false;
+    await press('Retry');
+    expect(await screen.findByRole('option', { name: 'Lisbon' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('offers nothing to choose while it saves', async () => {
+    let answer!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => (answer = resolve));
+    const server = daemon({ answer: (path) => path === '/8/members' ? held : undefined });
+    await selectEveryone(server);
+    await press('Add to group');
+    await openList();
+    await choose('Lisbon');
+    expect(screen.getByRole('button', { name: 'Find or create a group: Adding…' })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Close' }).disabled).toBe(true);
+    await openList();
+    expect(screen.queryAllByRole('option')).toEqual([]);
+    expect(document.querySelector('.kit-typeahead__status')?.textContent).toBe('Adding…');
+    answer(Response.json({ added_person_ids: [1, 2, 3] }));
+    expect(await screen.findByText('Added 3 people to Lisbon')).toBeTruthy();
+  });
+
+  it('lets no older read of the groups bring back a deleted one', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const server = daemon({ answer: (path) => {
+      // The read after the addition answers late, with the groups as they were when it was asked.
+      if (path === 'read' && server.reads === 2) {
+        const asked = Response.json({ groups: server.groups });
+        return held.then(() => asked);
+      }
+      return path.endsWith('/remove') ? refuse(404, 'person_group_not_found') : undefined;
+    } });
+    await selectEveryone(server);
+    await press('Add to group');
+    await openList();
+    await choose('Lisbon');
+    await screen.findByText('Added 3 people to Lisbon');
+    // Deleted elsewhere. Undo, pressed while that read is out, must not start another.
+    server.groups = [group(7, 'Investors')];
+    await press('Undo');
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(server.writes).toHaveLength(1);
+    release();
+    await idle();
+    await press('Undo');
+    await screen.findByText('The group Lisbon no longer exists.');
+    await openList();
+    await screen.findByRole('option', { name: 'Investors' });
+    expect(screen.queryByRole('option', { name: 'Lisbon' })).toBeNull();
+  });
+
+  it('keeps every Undo, and the oldest takes out only its own people from its own group', async () => {
+    const groups = [group(1, 'Group 1'), group(2, 'Group 2')];
+    const server = daemon({ groups, answer: (path) => path === '/1/members' ? Response.json({ added_person_ids: [1] }) : undefined });
+    await selectEveryone(server);
+    await press('Add to group');
+    for (const { name } of groups) {
+      await openList();
+      await choose(name);
+      await screen.findByText(new RegExp(`^Added .* to ${name}\\b`));
+    }
+    const undos = screen.getAllByRole('button', { name: 'Undo' });
+    expect(undos).toHaveLength(2);
+
+    // The newest is first.
+    await idle();
+    await fireEvent.click(undos[1]!);
+    expect(await screen.findByText('Removed 1 person from Group 1')).toBeTruthy();
+    expect(server.writes.at(-1)).toEqual(['/1/members/remove', { person_ids: [1] }]);
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+  });
+
+  /** Adds everyone to Lisbon and presses Undo, which the daemon refuses once. */
+  async function undoRefused(code: number, error: string) {
+    let failing = true;
+    const server = daemon({ answer: (path) => {
+      if (!path.endsWith('/remove')) return undefined;
+      if (!failing) return Response.json({ removed_person_ids: [] });
+      failing = false;
+      if (error === 'person_group_not_found') server.groups = [group(7, 'Investors')];
+      return refuse(code, error);
+    } });
+    await selectEveryone(server);
+    await press('Add to group');
+    await openList();
+    await choose('Lisbon');
+    await screen.findByRole('button', { name: 'Undo' });
+    await idle();
+    await press('Undo');
+    return server;
+  }
+
+  it('names the group when Undo fails, and sends the same people on the next try', async () => {
+    const server = await undoRefused(500, 'internal_error');
+    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't undo adding to Lisbon.");
+    await idle();
+    await press('Undo');
+    expect(await screen.findByText('No one was removed from Lisbon')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(server.writes.slice(1)).toEqual([
+      ['/8/members/remove', { person_ids: [1, 2, 3] }],
+      ['/8/members/remove', { person_ids: [1, 2, 3] }],
+    ]);
+  });
+
+  it('offers neither a second Undo nor the group itself when the group is gone', async () => {
+    await undoRefused(404, 'person_group_not_found');
+    expect(await screen.findByText('The group Lisbon no longer exists.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    await openList();
+    await screen.findByRole('option', { name: 'Investors' });
+    expect(screen.queryByRole('option', { name: 'Lisbon' })).toBeNull();
   });
 });
