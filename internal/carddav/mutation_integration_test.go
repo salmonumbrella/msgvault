@@ -1473,15 +1473,16 @@ func singleContactCard(version, field string) []byte {
 func TestImportedContactEditKeepsPhoneType(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		field, published string
-		tokens           []string
+		version, field, published string
+		tokens                    []string
 	}{
-		{"TEL;TYPE=cell", "TEL;TYPE=cell", []string{"cell"}},
-		{`TEL;TYPE="voice,work"`, "TEL;TYPE=voice;TYPE=work", []string{"voice", "work"}},
+		{"4.0", "TEL;TYPE=cell", "TEL;TYPE=cell", []string{"cell"}},
+		{"4.0", `TEL;TYPE="voice,work"`, "TEL;TYPE=voice;TYPE=work", []string{"voice", "work"}},
+		{"2.1", "TEL;CELL;QUOTED-PRINTABLE", "TEL;TYPE=CELL", []string{"CELL"}},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			ctx := t.Context()
-			body := singleContactCard("4.0", "item1."+tc.field+":+12025551111\r\nitem1.X-ABLabel:Cabin")
+			body := singleContactCard(tc.version, "item1."+tc.field+":+12025551111\r\nitem1.X-ABLabel:Cabin")
 			fixture, service, st, id := syncedImportFixture(t, body)
 			profile, err := st.GetPersonProfileContext(ctx, id)
 			require.NoError(t, err)

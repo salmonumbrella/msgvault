@@ -287,6 +287,9 @@ func PropertyValue(version Version, property Property) (string, error) {
 func ContactPointParameters(property Property) (tokens []string, pref *int) {
 	rank := Preference(property)
 	for _, parameter := range property.ParametersNamed("TYPE") {
+		if isLegacyEncodingToken(parameter) {
+			continue
+		}
 		for _, value := range parameter.Values {
 			for part := range strings.SplitSeq(value.Decoded, ",") {
 				token := strings.TrimSpace(part)
