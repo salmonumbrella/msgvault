@@ -16,7 +16,26 @@ import (
 
 const minKataAPISchemaVersion = "0.21.0"
 
-var ErrOutsideProject = errors.New("kata issue is outside the configured project")
+var (
+	ErrOutsideProject = errors.New("kata issue is outside the configured project")
+	errKataDisabled   = errors.New("kata integration disabled")
+	errNoLocalKata    = fmt.Errorf("%w: local Kata not found", ErrUnreachable)
+	errKataTooOld     = fmt.Errorf("%w: outdated Kata API schema", ErrIncompatible)
+)
+
+// KataUnavailableMessage returns safe guidance without exposing transport details.
+func KataUnavailableMessage(err error) string {
+	switch {
+	case errors.Is(err, errKataDisabled):
+		return "The Kata integration is not enabled. Set enabled = true under [integrations.kata]."
+	case errors.Is(err, errNoLocalKata):
+		return NoLocalKataMessage
+	case errors.Is(err, errKataTooOld):
+		return "Kata is too old. Use Kata v0.18.0 or later (API schema " + minKataAPISchemaVersion + " or later)."
+	default:
+		return "Kata is unavailable"
+	}
+}
 
 // KataClient speaks Kata's native issue API. Its transport shares the generic
 // client's endpoint validation, authentication, timeouts, and response limits.
@@ -66,13 +85,13 @@ func NewKata(options ClientOptions) (*KataClient, error) {
 // ConnectKata discovers a local endpoint when none is configured and checks the native API and project.
 func ConnectKata(ctx context.Context, cfg IntegrationConfig) (*KataClient, error) {
 	if !cfg.Enabled {
-		return nil, ErrNotFound
+		return nil, errKataDisabled
 	}
 	local := strings.TrimSpace(cfg.Endpoint) == ""
 	if local {
 		endpoint, err := DiscoverLocalKata(ctx)
 		if err != nil {
-			return nil, err
+			return nil, errNoLocalKata
 		}
 		cfg.Endpoint = endpoint
 	}
@@ -128,15 +147,17 @@ func (c *KataClient) checkSchema(ctx context.Context) error {
 		}
 		return err
 	}
-	if health.APISchemaVersion == nil || !compatibleKataAPISchema(*health.APISchemaVersion) {
+	if health.APISchemaVersion == nil {
 		return ErrIncompatible
 	}
+	version := "v" + strings.TrimPrefix(strings.TrimSpace(*health.APISchemaVersion), "v")
+	if !semver.IsValid(version) {
+		return ErrIncompatible
+	}
+	if semver.Compare(version, "v"+minKataAPISchemaVersion) < 0 {
+		return errKataTooOld
+	}
 	return nil
-}
-
-func compatibleKataAPISchema(reported string) bool {
-	version := "v" + strings.TrimPrefix(strings.TrimSpace(reported), "v")
-	return semver.IsValid(version) && semver.Compare(version, "v"+minKataAPISchemaVersion) >= 0
 }
 
 func (c *KataClient) resolveProject(ctx context.Context, name string) (int64, error) {

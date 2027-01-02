@@ -32,10 +32,7 @@ func NewPersonAgendaBackend(cfg *config.Config, messageStore any) PersonAgendaOp
 
 // ConnectKata opens the configured Kata integration for agenda and issue writes.
 func ConnectKata(ctx context.Context, cfg config.TaskIntegrationConfig) (*taskclient.KataClient, error) {
-	if !cfg.Enabled {
-		return nil, taskclient.ErrUnreachable
-	}
-	return taskclient.ConnectKata(ctx, taskclient.IntegrationConfig{Enabled: true, Endpoint: cfg.Endpoint, APIKey: cfg.APIKey, DefaultProject: cfg.DefaultProject, TrustPrivateNetwork: cfg.TrustPrivateNetwork})
+	return taskclient.ConnectKata(ctx, taskclient.IntegrationConfig{Enabled: cfg.Enabled, Endpoint: cfg.Endpoint, APIKey: cfg.APIKey, DefaultProject: cfg.DefaultProject, TrustPrivateNetwork: cfg.TrustPrivateNetwork})
 }
 
 func (b *personAgendaBackend) service(ctx context.Context) (personagenda.Service, error) {

@@ -140,6 +140,7 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 		{"Kata unavailable", context.DeadlineExceeded, http.StatusServiceUnavailable, "task_integration_unavailable"},
 		{"missing UID", personagenda.ErrPersonIdentity, http.StatusConflict, "person_identity_required"},
 		{"moved issue", taskclient.ErrOutsideProject, http.StatusUnprocessableEntity, "kata_issue_outside_project"},
+		{"malformed ref", taskclient.ErrInvalidRef, http.StatusBadRequest, "invalid_ref"},
 		{"lookup failure", personagenda.ErrIdentityLookup, http.StatusServiceUnavailable, "person_identity_unavailable"},
 		{"oversized Kata response", taskclient.ErrResponseTooLarge, http.StatusServiceUnavailable, "task_response_too_large"},
 	} {
@@ -147,7 +148,7 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 			server := newAgendaServer(t, &fakePersonAgendaOperations{err: tc.err})
 			method, path := http.MethodGet, "/api/v1/people/42/agenda"
 			var body []byte
-			if errors.Is(tc.err, taskclient.ErrOutsideProject) {
+			if errors.Is(tc.err, taskclient.ErrOutsideProject) || errors.Is(tc.err, taskclient.ErrInvalidRef) {
 				method, path = http.MethodPost, path+"/links"
 				body = []byte(`{"ref":"moved"}`)
 			}
@@ -187,7 +188,7 @@ func TestPersonAgendaOpenAPIContract(t *testing.T) {
 	require.NotNil(unlink)
 	assert.Equal("updatePersonAgendaItem", unlink.Patch.OperationID)
 	assert.Equal("unlinkPersonAgendaItem", unlink.Delete.OperationID)
-	for _, status := range []string{"401", "404", "409"} {
+	for _, status := range []string{"400", "401", "404", "409", "422"} {
 		assert.Contains(unlink.Patch.Responses, status)
 		assert.Contains(unlink.Delete.Responses, status)
 	}

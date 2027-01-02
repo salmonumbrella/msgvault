@@ -50,9 +50,9 @@ func TestPersonAgendaCommandsUseDaemonKataContract(t *testing.T) {
 
 	_, err = executePersonAgendaCommand(t, server.URL, "link", "7", "task-1", "--list", "gift ideas")
 	require.NoError(err)
-	_, err = executePersonAgendaCommand(t, server.URL, "edit", "7", "task-1", "--list", "gift ideas")
+	_, err = executePersonAgendaCommand(t, server.URL, "edit", "7", "msgvault#task-1", "--list", "gift ideas")
 	require.NoError(err)
-	_, err = executePersonAgendaCommand(t, server.URL, "unlink", "7", "task-1")
+	_, err = executePersonAgendaCommand(t, server.URL, "unlink", "7", "msgvault#task-1")
 	require.NoError(err)
 
 	require.Len(requests, 5)
@@ -62,8 +62,10 @@ func TestPersonAgendaCommandsUseDaemonKataContract(t *testing.T) {
 	assert.Equal("/api/v1/people/7/agenda/links", requests[2].path)
 	assert.Equal(map[string]any{"ref": "task-1", "list": "gift ideas"}, requests[2].body)
 	assert.Equal(http.MethodPatch, requests[3].method)
+	assert.Equal("/api/v1/people/7/agenda/msgvault#task-1", requests[3].path)
 	assert.Equal(map[string]any{"list": "gift ideas"}, requests[3].body)
 	assert.Equal(http.MethodDelete, requests[4].method)
+	assert.Equal("/api/v1/people/7/agenda/msgvault#task-1", requests[4].path)
 }
 
 func TestPersonAgendaCreateGeneratesRetryKey(t *testing.T) {

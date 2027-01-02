@@ -324,7 +324,7 @@ func (s *Server) writeKataIssueError(w http.ResponseWriter, err error) {
 			return
 		}
 	}
-	apiwire.WriteError(w, http.StatusServiceUnavailable, "kata_unavailable", "Kata is unavailable")
+	apiwire.WriteError(w, http.StatusServiceUnavailable, "kata_unavailable", taskclient.KataUnavailableMessage(err))
 }
 
 type kataIssueStore interface {

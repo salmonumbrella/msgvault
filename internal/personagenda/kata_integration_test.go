@@ -49,6 +49,9 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		second, err := agenda.Create(t.Context(), 2, "same-todo-person-b", input)
 		require.NoError(err)
 		assert.NotEqual(first.UID, second.UID)
+		moved, err := agenda.Update(t.Context(), 1, first.QualifiedRef, UpdateInput{List: new("work")})
+		require.NoError(err)
+		assert.Equal("work", moved.List)
 		retried, err := agenda.Create(t.Context(), 2, "same-todo-person-b", input)
 		require.NoError(err)
 		assert.Equal(second.UID, retried.UID)
@@ -87,11 +90,13 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		_, err = agenda.Update(t.Context(), 2, created.UID, UpdateInput{List: new("work")})
 		require.ErrorIs(err, taskclient.ErrNotFound)
 		_, err = agenda.Unlink(t.Context(), 2, created.UID)
-		require.NoError(err)
+		require.ErrorIs(err, ErrAlreadyLinked)
 		direct, err = client.GetTask(t.Context(), "msgvault", created.UID)
 		require.NoError(err)
 		assert.Equal("person-a", direct.Metadata[PersonMetadataKey])
 
+		_, err = agenda.Unlink(t.Context(), 1, created.QualifiedRef)
+		require.NoError(err)
 		_, err = agenda.Unlink(t.Context(), 1, created.UID)
 		require.NoError(err)
 		direct, err = client.GetTask(t.Context(), "msgvault", created.UID)
@@ -107,6 +112,10 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 	t.Run("ref names another project", func(t *testing.T) {
 		_, err := agenda.Link(t.Context(), 1, "other#abcd", "")
 		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
+		_, err = agenda.Update(t.Context(), 1, "other#abcd", UpdateInput{List: new("work")})
+		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
+		_, err = agenda.Unlink(t.Context(), 1, "other#abcd")
+		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
 	})
 
 	t.Run("move after reading a task without a list", func(t *testing.T) {
@@ -117,6 +126,10 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		require.NoError(t, err)
 		native.Endpoint(server).MoveIssue(t, task.UID, task.Revision, other)
 		_, err = agenda.Link(t.Context(), 1, task.UID, "")
+		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
+		_, err = agenda.Update(t.Context(), 1, task.UID, UpdateInput{List: new("work")})
+		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
+		_, err = agenda.Unlink(t.Context(), 1, task.UID)
 		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
 
 		stale := agenda

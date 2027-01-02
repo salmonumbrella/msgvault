@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 
 	apiclient "go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -58,7 +59,7 @@ func (c *Client) LinkPersonAgendaItem(ctx context.Context, personID int64, reque
 func (c *Client) UpdatePersonAgendaItem(ctx context.Context, personID int64, ref string, request generated.PersonAgendaUpdateRequest) (generated.PersonAgendaItem, error) {
 	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.UpdatePersonAgendaItemResp, error) {
 		return client.UpdatePersonAgendaItemWithResponse(ctx, &generated.UpdatePersonAgendaItemRequestOptions{
-			PathParams: &generated.UpdatePersonAgendaItemPath{ID: personID, Ref: ref}, Body: &request,
+			PathParams: &generated.UpdatePersonAgendaItemPath{ID: personID, Ref: url.PathEscape(ref)}, Body: &request,
 		})
 	})
 	if err != nil {
@@ -73,7 +74,7 @@ func (c *Client) UpdatePersonAgendaItem(ctx context.Context, personID int64, ref
 func (c *Client) UnlinkPersonAgendaItem(ctx context.Context, personID int64, ref string) (generated.PersonAgendaItem, error) {
 	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.UnlinkPersonAgendaItemResp, error) {
 		return client.UnlinkPersonAgendaItemWithResponse(ctx, &generated.UnlinkPersonAgendaItemRequestOptions{
-			PathParams: &generated.UnlinkPersonAgendaItemPath{ID: personID, Ref: ref},
+			PathParams: &generated.UnlinkPersonAgendaItemPath{ID: personID, Ref: url.PathEscape(ref)},
 		})
 	})
 	if err != nil {
