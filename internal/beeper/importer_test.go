@@ -1232,10 +1232,11 @@ func TestImportKeepsSenderAfterPhoneChange(t *testing.T) {
 
 			ann["phoneNumber"] = bo["phoneNumber"]
 			delete(bo, "phoneNumber")
-			if mode == "full" {
+			switch mode {
+			case "full":
 				// Simulate an interrupted write for the second message only.
 				deleteRawMessage(t, st, chat.Msgs[1].ID)
-			} else if mode == "reaction" {
+			case "reaction":
 				chat.Msgs[0].Reactions = []map[string]any{
 					{"id": boID, "reactionKey": "👍", "participantID": boID, "emoji": true},
 				}
