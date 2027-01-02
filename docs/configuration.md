@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -1920,7 +1920,7 @@ An entry whose `email` was added with `add-calendar --microsoft` also syncs that
 name = "primary"                 # optional; defaults to email
 email = "you@gmail.com"          # OAuth account = token key
 oauth_app = ""                   # optional named OAuth app
-calendars = []                   # optional calendarId filter; empty = owner+writer
+calendars = []                   # optional calendarId filter; empty = all registered
 schedule = "0 */6 * * *"         # 5-field cron, no seconds
 enabled = true
 write_calendars = []             # explicit IDs; empty denies every event write
@@ -1933,7 +1933,7 @@ invite_calendars = []            # subset allowed to change guests or notify the
 | `name` | email | Source name used by `sync-calendar <name>` and scheduler logs |
 | `email` | (required) | Google account that owns the token (the token key) |
 | `oauth_app` | — | Named Google OAuth app to use |
-| `calendars` | — | Specific calendar IDs to sync; empty syncs owned/writable calendars |
+| `calendars` | — | Specific calendar IDs to sync; empty syncs every registered calendar. If none are registered, the first run registers those you own or can write to |
 | `schedule` | — | Cron expression used by `msgvault serve` |
 | `enabled` | `false` | Enable the source for scheduled sync and live control; scheduling also requires `schedule` |
 | `write_calendars` | `[]` | Exact live calendar IDs allowed for event writes; empty denies all writes |

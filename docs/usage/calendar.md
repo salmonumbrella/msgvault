@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-24"
+last_edited: "2027-01-01"
 title: Calendars
 description: Archive Google Calendar, Microsoft 365, and CalDAV calendar events alongside your email, with full-text and semantic search over meetings, organizers, and attendees.
 ---
@@ -242,7 +242,7 @@ msgvault sync-calendar you@gmail.com
 # Force a full re-sync
 msgvault sync-calendar you@gmail.com --full
 
-# Include subscribed and holiday calendars
+# Also register subscribed and holiday calendars
 msgvault sync-calendar you@gmail.com --all-calendars
 
 # Bound a full sync to a date range (full sync only)
@@ -254,13 +254,18 @@ calendars and downloads events. Later runs are incremental and use the Calendar
 `syncToken` to fetch only changes. If a full sync is interrupted, the next run
 resumes from a checkpoint; pass `--noresume` to start over.
 
+Each run updates every registered calendar, including read-only ones. New
+calendars are registered only if you own or can write to them, unless you pass
+`--all-calendars`, `--min-access-role`, or `--calendar`. To sync fewer calendars,
+pass `--calendar` or `--min-access-role`.
+
 | Flag | Description |
 |---|---|
 | `--full` | Force a full sync (ignore stored sync tokens) |
 | `--limit` | Max events per calendar (0 = unlimited) |
 | `--after` / `--before` | Bound a full sync to a date range (`YYYY-MM-DD`); full sync only |
 | `--calendar` | Restrict to specific calendar IDs |
-| `--all-calendars` | Include reader/freeBusyReader calendars |
+| `--all-calendars` | Also register reader/freeBusyReader calendars |
 | `--min-access-role` | Minimum access role: `owner`, `writer`, or `reader` |
 | `--oauth-app` | Named OAuth app to use |
 | `--noresume` | Do not resume an interrupted full sync |

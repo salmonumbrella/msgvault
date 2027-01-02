@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -2982,6 +2982,8 @@ Sync Google Calendar events for an account. msgvault matches the argument
 against a `[[gcal]]` config entry by name or email, or treats it directly as an
 email address. The first run (or `--full`) runs a full sync that registers
 calendars, while later runs sync incrementally with the Calendar `syncToken`.
+Each run updates every registered calendar, including read-only ones, unless you
+pass `--calendar` or `--min-access-role`.
 Events are stored as searchable records (`message_type = calendar_event`) and
 become eligible for semantic search when the embedding worker runs. Cancelled
 events stay in the archive marked cancelled and are never deleted. Sync is
@@ -3000,7 +3002,7 @@ msgvault sync-calendar <name|email> [flags]
 | `--limit` | Max events per calendar (0 = unlimited) |
 | `--after` / `--before` | Bound a full sync to a date range (`YYYY-MM-DD`); full sync only |
 | `--calendar` | Restrict to specific calendar IDs |
-| `--all-calendars` | Include reader/freeBusyReader calendars |
+| `--all-calendars` | Also register reader/freeBusyReader calendars |
 | `--min-access-role` | Minimum access role: `owner`, `writer`, or `reader` |
 | `--oauth-app` | Named OAuth app to use |
 | `--noresume` | Do not resume an interrupted full sync |
