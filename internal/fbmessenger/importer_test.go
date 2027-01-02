@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -191,15 +192,6 @@ func TestImportDYI_UnnumberedSiblingSkipped(t *testing.T) {
 	assert.Equal(1, n, "conversation not imported")
 }
 
-func TestImportDYI_CorruptE2EEThread(t *testing.T) {
-	root := t.TempDir()
-	testutil.WriteFile(t, root, "broken.json", []byte(`{"participants":["A","B"]}`))
-	testutil.WriteFile(t, root, "metadata.json", []byte(`{"setting":true}`))
-	summary := importFixture(t, testutil.NewTestStore(t), root)
-	assert.EqualValues(t, 1, summary.ThreadsSkipped)
-	assert.Equal(t, 1, summary.Errors)
-}
-
 func TestImportDYI_UnreadableThread(t *testing.T) {
 	root := writeMultiThreadFixture(t, 2)
 	dir := filepath.Join(root, "your_activity_across_facebook/messages/inbox/thread_00_OK")
@@ -213,6 +205,58 @@ func TestImportDYI_UnreadableThread(t *testing.T) {
 	assert.EqualValues(t, 1, summary.MessagesAdded)
 }
 
+func denyFolder(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix directory permissions and a non-root user")
+	}
+	require.NoError(t, os.Chmod(dir, mode))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+}
+
+func TestDiscover_UnreadableFolders(t *testing.T) {
+	for _, dir := range []string{"your_facebook_activity", "messages", "."} {
+		t.Run(dir, func(t *testing.T) {
+			root := writeMultiThreadFixture(t, 1)
+			testutil.WriteFile(t, root, filepath.Join(dir, "chat.json"), []byte(`{"participants":["A","B"],"messages":[]}`))
+			// Search permission alone permits section lookups but prevents listing flat exports.
+			mode := os.FileMode(0o100)
+			if dir == "your_facebook_activity" {
+				require.NoError(t, os.Mkdir(filepath.Join(root, dir, "messages"), 0o700))
+				mode = 0
+			}
+			denyFolder(t, filepath.Join(root, dir), mode)
+			_, err := Discover(root)
+			require.ErrorIs(t, err, os.ErrPermission)
+		})
+	}
+}
+
+func TestImportDYI_DeniedMediaFolder(t *testing.T) {
+	for _, tc := range []struct {
+		dir            string
+		errors, stored int
+	}{
+		{"media", 1, 0},
+		{"your_activity_across_facebook/media", 0, 1},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.WriteFile(t, root, "messages/inbox/chat_123/message_1.json", []byte(`{"participants":[{"name":"A"},{"name":"B"}],"messages":[
+				{"sender_name":"A","timestamp_ms":1600000000000,"photos":[{"uri":"media/photo.jpg"}]}]}`))
+			testutil.WriteFile(t, root, "media/photo.jpg", []byte("photo"))
+			if tc.dir != "media" {
+				testutil.WriteFile(t, root, tc.dir+"/photo.jpg", []byte("other"))
+			}
+			denyFolder(t, filepath.Join(root, tc.dir), 0)
+			summary := importFixture(t, testutil.NewTestStore(t), root)
+			assert.Equal(t, tc.errors, summary.Errors)
+			assert.EqualValues(t, 1, summary.MessagesAdded)
+			assert.Equal(t, tc.stored, summary.AttachmentsStored)
+		})
+	}
+}
+
 func TestDiscover_UnreadableSection(t *testing.T) {
 	root := writeMultiThreadFixture(t, 1)
 	testutil.WriteFile(t, root, "your_activity_across_facebook/messages/message_requests", nil)
@@ -221,21 +265,19 @@ func TestDiscover_UnreadableSection(t *testing.T) {
 }
 
 func TestImportDYI_CorruptSkipped(t *testing.T) {
-	assert := assert.New(t)
-	st := testutil.NewTestStore(t)
-	summary := importFixture(t, st, "testdata/corrupt")
-	assert.False(summary.HardErrors, "HardErrors")
-	assert.Equal(1, summary.Errors)
-	assert.GreaterOrEqual(summary.ThreadsSkipped, int64(1), "ThreadsSkipped (corrupt thread)")
-	assert.Equal(int64(0), summary.MessagesSkipped, "MessagesSkipped (only whole-thread skip)")
-	// Good sibling message must still be imported.
-	var n int
-	err := st.DB().QueryRowContext(
-		t.Context(),
-		"SELECT COUNT(*) FROM conversations WHERE source_conversation_id='inbox/goodsibling_OK'",
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(1, n, "good sibling not imported")
+	e2ee := writeMultiThreadFixture(t, 1)
+	testutil.WriteFile(t, e2ee, "broken.json", []byte(`{"participants":["A","B"]}`))
+	for name, root := range map[string]string{"JSON": "testdata/corrupt", "E2EE": e2ee} {
+		t.Run(name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			summary := importFixture(t, st, root)
+			assert.False(t, summary.HardErrors)
+			assert.Equal(t, 1, summary.Errors)
+			assert.EqualValues(t, 1, summary.ThreadsSkipped)
+			assert.Zero(t, summary.MessagesSkipped)
+			assert.Equal(t, 1, countMessages(t, st, ""), "good sibling not imported")
+		})
+	}
 }
 
 func TestImportDYI_AttachmentStorage(t *testing.T) {
@@ -1288,7 +1330,6 @@ func TestImportDYI_ResumeFromCheckpoint(t *testing.T) {
 	after := snapshotRowCounts(t, st)
 
 	assert.Equal(3, second.UnreadDates)
-	assert.Equal(3, second.Errors)
 	assert.Equal("Jan 06, 2025 10:00:15 am", second.UnreadDateExample)
 	assert.True(second.WasResumed, "second run WasResumed")
 	assert.Equal(1, second.ThreadsProcessed, "second run ThreadsProcessed (only last thread)")

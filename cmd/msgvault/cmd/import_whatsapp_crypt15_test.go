@@ -41,15 +41,18 @@ func TestWhatsAppCrypt15Command(t *testing.T) {
 	require.NotContains(err.Error(), mistake)
 }
 
-func TestImportWhatsAppReportsMessageFailure(t *testing.T) {
+func TestImportWhatsAppReportsMessageAndContactFailures(t *testing.T) {
 	testutil.SkipIfPostgres(t, "uses a SQLite trigger to reject one message")
 	f := newDaemonImportFixture(t)
 	_, err := f.store.DB().ExecContext(t.Context(), `CREATE TRIGGER reject BEFORE INSERT ON messages
 		WHEN NEW.source_message_id = 'message-incoming' BEGIN SELECT RAISE(ABORT, 'message failure'); END`)
 	require.NoError(t, err)
 	key := testutil.WriteFile(t, t.TempDir(), "key.txt", []byte(strings.Repeat("abcd", 16)))
-	out := f.expectOneImportError(t, newImportWhatsAppCmd(forwardImport), "--phone=+12025550123", "--key-file="+key,
-		"../../../internal/whatsapp/testdata/msgstore.db.crypt15")
+	out, stderr, err := f.run(t.Context(), "import-whatsapp", "--phone=+12025550123", "--key-file="+key,
+		"--contacts="+filepath.Join(t.TempDir(), "missing.vcf"), "../../../internal/whatsapp/testdata/msgstore.db.crypt15")
+	require.ErrorContains(t, err, "contact import:", stderr)
+	assert.ErrorContains(t, err, "import completed with 1 error")
+	assert.NotContains(t, out, "Contacts:")
 	assert.Contains(t, out, "Errors:         1")
 	assert.Equal(t, 1, f.count(t, "messages"))
 	f.assertBuilds(t, 1)

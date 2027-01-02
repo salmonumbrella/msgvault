@@ -135,13 +135,15 @@ func (a Archive) WhatsApp(ctx context.Context, opts WhatsAppOptions) error {
 		identityops.ConfirmDefaultIdentity(context.WithoutCancel(ctx), a.Out, a.Store, summary.SourceID, opts.Phone, opts.Phone, "phone-e164", a.Logger)
 	}
 
+	var contactErr error
 	if opts.Contacts != "" {
 		a.printf("\nImporting contacts from %s...\n", opts.Contacts)
 		matched, total, err := whatsapp.ImportContacts(ctx, a.Store, a.path(opts.Contacts))
 		if err != nil {
-			return fmt.Errorf("contact import: %w", err)
+			contactErr = fmt.Errorf("contact import: %w", err)
+		} else {
+			a.printf("  Contacts: %d in file, %d phone numbers matched to participants\n", total, matched)
 		}
-		a.printf("  Contacts: %d in file, %d phone numbers matched to participants\n", total, matched)
 	}
 
 	a.printf("\n")
@@ -169,7 +171,7 @@ func (a Archive) WhatsApp(ctx context.Context, opts WhatsAppOptions) error {
 	if summary.MessagesAdded > 0 {
 		a.printf("  Rate:           %.0f messages/sec\n", float64(summary.MessagesAdded)/summary.Duration.Seconds())
 	}
-	return errors.Join(resultErr, a.refreshUnless(ctx, opts.NoBuildCache))
+	return errors.Join(contactErr, resultErr, a.refreshUnless(ctx, opts.NoBuildCache))
 }
 
 // WhatsAppTextOptions selects one unpacked per-chat TXT export.

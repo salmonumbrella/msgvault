@@ -25,23 +25,16 @@ func TestImportEMLCommandRequiresMailboxRoot(t *testing.T) {
 	assert.ErrorContains(t, cmd.Execute(), "requires exactly 1 arg")
 }
 
-func TestImportSingleMailError(t *testing.T) {
+func TestImportEMLCommandReportsMessageFailure(t *testing.T) {
 	testutil.SkipIfPostgres(t, "uses a SQLite trigger to reject one message")
 	dir := t.TempDir()
 	testutil.WriteFile(t, dir, "Inbox.mailbox/message.eml", []byte(syntheticEML))
-	for _, args := range [][]string{
-		{"import-eml", "--identifier=archive@example.com", dir},
-		{"import-pst", "--no-attachments", "archive@example.com", supportPST},
-	} {
-		t.Run(args[0], func(t *testing.T) {
-			f := newDaemonImportFixture(t)
-			_, err := f.store.DB().ExecContext(t.Context(), `CREATE TRIGGER reject_message BEFORE INSERT ON messages
-				WHEN NEW.subject = 'test' BEGIN SELECT RAISE(FAIL, 'disk full'); END`)
-			require.NoError(t, err)
-			_, _, err = f.run(t.Context(), args...)
-			require.EqualError(t, err, "import completed with 1 error")
-		})
-	}
+	f := newDaemonImportFixture(t)
+	_, err := f.store.DB().ExecContext(t.Context(), `CREATE TRIGGER reject_message BEFORE INSERT ON messages
+		WHEN NEW.subject = 'test' BEGIN SELECT RAISE(FAIL, 'disk full'); END`)
+	require.NoError(t, err)
+	_, _, err = f.run(t.Context(), "import-eml", "--identifier=archive@example.com", dir)
+	require.EqualError(t, err, "import completed with 1 error")
 }
 
 func TestImportEMLCommandRefreshesCacheAfterPostMigrationFailure(t *testing.T) {

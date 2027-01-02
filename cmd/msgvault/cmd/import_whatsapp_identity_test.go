@@ -21,10 +21,10 @@ func TestImportWhatsAppConfirmsDefaultIdentityWithRecoverableErrors(t *testing.T
 	fixture := createWhatsAppIdentityFixture(t, true, false)
 	// Repeating the import must not add a second identity.
 	for _, added := range []int{1, 0} {
-		output, stderr, err := f.run(t.Context(), "import-whatsapp", "--phone="+whatsappIdentityTestPhone, fixture)
-		require.ErrorContains(err, "import completed with 1 error", stderr)
+		output := f.expectOneImportError(t, newImportWhatsAppCmd(forwardImport), "--phone="+whatsappIdentityTestPhone, fixture)
 		assert.Contains(output, "Errors:         1")
 		if added == 1 {
+			f.assertBuilds(t, 1)
 			assert.Contains(output, "Confirmed identity "+whatsappIdentityTestPhone)
 			assert.Contains(output, "Messages:       3 processed, 1 added, 0 updated, 2 skipped")
 		}
