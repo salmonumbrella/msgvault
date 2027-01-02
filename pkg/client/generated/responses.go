@@ -3429,6 +3429,16 @@ type SuggestPersonFilesErrorResponseJSON503 = ErrorResponse
 
 type SuggestPersonFilesErrorResponseJSONDefault = ErrorResponse
 
+type ListPersonGroupsForPersonResponse = PersonGroupsResponse
+
+type ListPersonGroupsForPersonErrorResponse = ErrorResponse
+
+type ListPersonGroupsForPersonErrorResponseJSON = ErrorResponse
+
+type ListPersonGroupsForPersonErrorResponseJSON503 = ErrorResponse
+
+type ListPersonGroupsForPersonErrorResponseJSONDefault = ErrorResponse
+
 type ListPersonIdentitiesResponse = PersonIdentitiesResponse
 
 type ListPersonIdentitiesErrorResponse = ErrorResponse
@@ -3612,6 +3622,68 @@ type ListPersonFactTargetsErrorResponse = ErrorResponse
 type ListPersonFactTargetsErrorResponseJSON = ErrorResponse
 
 type ListPersonFactTargetsErrorResponseJSONDefault = ErrorResponse
+
+type ListPersonGroupsResponse = PersonGroupsResponse
+
+type ListPersonGroupsErrorResponse = ErrorResponse
+
+type ListPersonGroupsErrorResponseJSON = ErrorResponse
+
+type CreatePersonGroupResponse = PersonGroup
+
+type CreatePersonGroupErrorResponse = ErrorResponse
+
+type CreatePersonGroupErrorResponseJSON = ErrorResponse
+
+type CreatePersonGroupErrorResponseJSON503 = ErrorResponse
+
+type CreatePersonGroupErrorResponseJSONDefault = ErrorResponse
+
+type ReorderPersonGroupsResponse = PersonGroupsResponse
+
+type ReorderPersonGroupsErrorResponse = ErrorResponse
+
+type ReorderPersonGroupsErrorResponseJSON = ErrorResponse
+
+type ReorderPersonGroupsErrorResponseJSONDefault = ErrorResponse
+
+type DeletePersonGroupErrorResponse = ErrorResponse
+
+type DeletePersonGroupErrorResponseJSON = ErrorResponse
+
+type DeletePersonGroupErrorResponseJSON503 = ErrorResponse
+
+type PatchPersonGroupResponse = PersonGroup
+
+type PatchPersonGroupErrorResponse = ErrorResponse
+
+type PatchPersonGroupErrorResponseJSON = ErrorResponse
+
+type PatchPersonGroupErrorResponseJSON409 = ErrorResponse
+
+type PatchPersonGroupErrorResponseJSON503 = ErrorResponse
+
+type PatchPersonGroupErrorResponseJSONDefault = ErrorResponse
+
+type AddPersonGroupMembersResponse = AddedPersonGroupMembers
+
+type AddPersonGroupMembersErrorResponse = ErrorResponse
+
+type AddPersonGroupMembersErrorResponseJSON = ErrorResponse
+
+type AddPersonGroupMembersErrorResponseJSON503 = ErrorResponse
+
+type AddPersonGroupMembersErrorResponseJSONDefault = ErrorResponse
+
+type RemovePersonGroupMembersResponse = RemovedPersonGroupMembers
+
+type RemovePersonGroupMembersErrorResponse = ErrorResponse
+
+type RemovePersonGroupMembersErrorResponseJSON = ErrorResponse
+
+type RemovePersonGroupMembersErrorResponseJSON503 = ErrorResponse
+
+type RemovePersonGroupMembersErrorResponseJSONDefault = ErrorResponse
 
 type DecidePersonMergeCandidateResponse = PersonMergeReviewCandidate
 
@@ -7695,6 +7767,17 @@ type SuggestPersonFilesResp struct {
 	JSONDefault  *SuggestPersonFilesErrorResponseJSONDefault
 }
 
+type ListPersonGroupsForPersonResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonGroupsForPersonResponse
+	JSON400      *ListPersonGroupsForPersonErrorResponse
+	JSON404      *ListPersonGroupsForPersonErrorResponseJSON
+	JSON503      *ListPersonGroupsForPersonErrorResponseJSON503
+	JSONDefault  *ListPersonGroupsForPersonErrorResponseJSONDefault
+}
+
 type ListPersonIdentitiesResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -7901,6 +7984,79 @@ type ListPersonFactTargetsResp struct {
 	JSON400      *ListPersonFactTargetsErrorResponse
 	JSON503      *ListPersonFactTargetsErrorResponseJSON
 	JSONDefault  *ListPersonFactTargetsErrorResponseJSONDefault
+}
+
+type ListPersonGroupsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonGroupsResponse
+	JSON503      *ListPersonGroupsErrorResponse
+	JSONDefault  *ListPersonGroupsErrorResponseJSON
+}
+
+type CreatePersonGroupResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON201      *CreatePersonGroupResponse
+	JSON400      *CreatePersonGroupErrorResponse
+	JSON409      *CreatePersonGroupErrorResponseJSON
+	JSON503      *CreatePersonGroupErrorResponseJSON503
+	JSONDefault  *CreatePersonGroupErrorResponseJSONDefault
+}
+
+type ReorderPersonGroupsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ReorderPersonGroupsResponse
+	JSON400      *ReorderPersonGroupsErrorResponse
+	JSON503      *ReorderPersonGroupsErrorResponseJSON
+	JSONDefault  *ReorderPersonGroupsErrorResponseJSONDefault
+}
+
+type DeletePersonGroupResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON400      *DeletePersonGroupErrorResponse
+	JSON404      *DeletePersonGroupErrorResponseJSON
+	JSON503      *DeletePersonGroupErrorResponseJSON503
+}
+
+type PatchPersonGroupResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PatchPersonGroupResponse
+	JSON400      *PatchPersonGroupErrorResponse
+	JSON404      *PatchPersonGroupErrorResponseJSON
+	JSON409      *PatchPersonGroupErrorResponseJSON409
+	JSON503      *PatchPersonGroupErrorResponseJSON503
+	JSONDefault  *PatchPersonGroupErrorResponseJSONDefault
+}
+
+type AddPersonGroupMembersResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *AddPersonGroupMembersResponse
+	JSON400      *AddPersonGroupMembersErrorResponse
+	JSON404      *AddPersonGroupMembersErrorResponseJSON
+	JSON503      *AddPersonGroupMembersErrorResponseJSON503
+	JSONDefault  *AddPersonGroupMembersErrorResponseJSONDefault
+}
+
+type RemovePersonGroupMembersResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *RemovePersonGroupMembersResponse
+	JSON400      *RemovePersonGroupMembersErrorResponse
+	JSON404      *RemovePersonGroupMembersErrorResponseJSON
+	JSON503      *RemovePersonGroupMembersErrorResponseJSON503
+	JSONDefault  *RemovePersonGroupMembersErrorResponseJSONDefault
 }
 
 type DecidePersonMergeCandidateResp200Headers struct {

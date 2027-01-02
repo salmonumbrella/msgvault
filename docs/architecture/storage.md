@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-14"
+last_edited: "2027-01-01"
 title: Data Storage
 description: Database schema, Parquet analytics cache, content-addressed attachments, and token storage.
 ---
@@ -292,6 +292,7 @@ string when checking already-imported source items.
 | `attribute_definitions`, `person_attribute_values` | Typed profile fields, values, and history |
 | `organizations`, `employments`, `person_relationships` | Organization profiles, employment history, and dated relationships |
 | `person_fact_*` | Evidence, claims, resolutions, decisions, and pins |
+| `person_groups`, `person_group_members` | Ordered groups of saved people and their memberships |
 | `person_tracking`, `person_sweep_*` | Enrollment and progress for profile maintenance |
 | `person_briefs`, `person_brief_evidence`, `person_brief_enrollments` | Saved conversation briefs, citations, and per-person enrollment |
 | `person_inference_*`, `person_enrichment_*` | Provider profiles, checks, consent, external lookup state, and suppression |

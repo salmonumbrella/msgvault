@@ -195,6 +195,9 @@ func CopyPeople(ctx context.Context, tx *sql.Tx, options Options, result *Result
 			return err
 		}
 		result.Sources += extraSources
+		if err := copyPersonGroups(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := ByName(ctx, tx, "person_tracking",
 			`person_id IN (SELECT id FROM persons)`); err != nil {
 			return fmt.Errorf("copy person tracking: %w", err)
@@ -1175,4 +1178,20 @@ func vcardMappingOwnerCopied(ctx context.Context, tx *sql.Tx, mapping vcard.Nati
 		return false, fmt.Errorf("check copied review %d accepted edge: %w", mapping.RowID, err)
 	}
 	return !edgeCleared, nil
+}
+
+func copyPersonGroups(ctx context.Context, tx *sql.Tx) error {
+	for _, table := range []string{"person_groups", "person_group_members"} {
+		exists, err := SourceTableExists(ctx, tx, table)
+		if err != nil || !exists {
+			return err
+		}
+	}
+	if _, err := ByName(ctx, tx, "person_groups", `id IN (
+		SELECT group_id FROM src.person_group_members WHERE person_id IN (SELECT id FROM persons)
+	)`); err != nil {
+		return fmt.Errorf("copy person groups: %w", err)
+	}
+	_, err := ByName(ctx, tx, "person_group_members", `person_id IN (SELECT id FROM persons)`)
+	return err
 }

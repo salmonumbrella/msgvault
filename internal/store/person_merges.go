@@ -1027,6 +1027,10 @@ func (s *Store) moveCorePersonProfileTx(
 		WHERE person_id = ?`, survivorID, survivorUID, absorbedID); err != nil {
 		return fmt.Errorf("move absorbed vCard resources: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE person_group_members SET person_id = ?
+		WHERE person_id = ?`, survivorID, absorbedID); err != nil {
+		return fmt.Errorf("move absorbed group memberships: %w", err)
+	}
 	return nil
 }
 

@@ -365,6 +365,7 @@ func registerHumaRoutes(api huma.API, apiV1 huma.API) {
 	directoryRoutes.RegisterEmailFamilyRoutes(apiV1)
 	directoryRoutes.RegisterPersonNetworkRoutes(apiV1)
 	directoryRoutes.RegisterPersonTrackingRoutes(apiV1)
+	directoryRoutes.RegisterPersonGroupRoutes(apiV1)
 	directoryRoutes.RegisterPersonTierRoutes(apiV1)
 	directoryRoutes.RegisterMapRoutes(apiV1)
 	registerEmailTagRoutes(apiV1)

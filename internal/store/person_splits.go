@@ -2084,6 +2084,11 @@ func (s *Store) rebasePriorPersonMergeRowsAfterSplitTx(
 	if err != nil {
 		return err
 	}
+	// A missing membership was removed by the owner or cascaded from a
+	// deleted group. Never turn it into a snapshot to recreate on an older undo.
+	if !exists && journal.tableName == "person_group_members" {
+		return nil
+	}
 	var rebasedCurrent *personmerge.Row
 	if exists {
 		where, args, err := personmerge.CurrentRowWhere(spec, newRowID, newRowKey)

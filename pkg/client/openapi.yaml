@@ -327,6 +327,16 @@ components:
         - signal
         - outcome
       type: object
+    AddedPersonGroupMembers:
+      properties:
+        added_person_ids:
+          items:
+            format: int64
+            type: integer
+          type: array
+      required:
+        - added_person_ids
+      type: object
     Address:
       properties:
         Email:
@@ -4014,6 +4024,16 @@ components:
           type: array
       required:
         - body
+      type: object
+    CreatePersonGroupRequest:
+      additionalProperties: false
+      properties:
+        icon:
+          type: string
+        name:
+          type: string
+      required:
+        - name
       type: object
     CreatePersonRelationshipRequest:
       additionalProperties: false
@@ -12236,6 +12256,14 @@ components:
         label:
           type: string
       type: object
+    PatchPersonGroupRequest:
+      additionalProperties: false
+      properties:
+        icon:
+          type: string
+        name:
+          type: string
+      type: object
     PatchPersonRelationshipRequest:
       additionalProperties: false
       minProperties: 1
@@ -14778,6 +14806,58 @@ components:
         - content_state
         - content_available
       type: object
+    PersonGroup:
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        icon:
+          type: string
+        id:
+          format: int64
+          type: integer
+        member_count:
+          format: int64
+          type: integer
+        name:
+          type: string
+        position:
+          format: int64
+          type: integer
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - id
+        - name
+        - icon
+        - position
+        - member_count
+        - created_at
+        - updated_at
+      type: object
+    PersonGroupMembersRequest:
+      additionalProperties: false
+      properties:
+        person_ids:
+          items:
+            format: int64
+            type: integer
+          maxItems: 500
+          minItems: 1
+          type: array
+      required:
+        - person_ids
+      type: object
+    PersonGroupsResponse:
+      properties:
+        groups:
+          items:
+            $ref: "#/components/schemas/PersonGroup"
+          type: array
+      required:
+        - groups
+      type: object
     PersonIdentifier:
       properties:
         display_value:
@@ -17036,6 +17116,16 @@ components:
         - identifier
         - removed
       type: object
+    RemovedPersonGroupMembers:
+      properties:
+        removed_person_ids:
+          items:
+            format: int64
+            type: integer
+          type: array
+      required:
+        - removed_person_ids
+      type: object
     RenameRequest:
       additionalProperties: false
       properties:
@@ -17046,6 +17136,17 @@ components:
       required:
         - name
         - new_name
+      type: object
+    ReorderPersonGroupsRequest:
+      additionalProperties: false
+      properties:
+        group_ids:
+          items:
+            format: int64
+            type: integer
+          type: array
+      required:
+        - group_ids
       type: object
     Result:
       properties:
@@ -34628,6 +34729,53 @@ paths:
       summary: Suggest bounded attachment filenames for one person
       tags:
         - Exploration
+  /api/v1/people/{id}/groups:
+    get:
+      operationId: listPersonGroupsForPerson
+      parameters:
+        - description: Durable person ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonGroupsResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List a person's groups
+      tags:
+        - API
   /api/v1/people/{id}/identities:
     get:
       description: Lists the identities of the person's current participants. Email addresses are supported draft recipients; phone numbers and chat identifiers are not. Curated contact points and postal addresses are not listed.
@@ -35615,6 +35763,323 @@ paths:
       security:
         - apiKey: []
       summary: List eligible automatic person fact targets
+      tags:
+        - API
+  /api/v1/person-groups:
+    get:
+      operationId: listPersonGroups
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonGroupsResponse"
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List person groups
+      tags:
+        - API
+    post:
+      operationId: createPersonGroup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePersonGroupRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonGroup"
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Create a person group
+      tags:
+        - API
+  /api/v1/person-groups/order:
+    put:
+      operationId: reorderPersonGroups
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReorderPersonGroupsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonGroupsResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Reorder all person groups
+      tags:
+        - API
+  /api/v1/person-groups/{group_id}:
+    delete:
+      operationId: deletePersonGroup
+      parameters:
+        - description: Person group ID
+          in: path
+          name: group_id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          description: Error
+      security:
+        - apiKey: []
+      summary: Delete a person group
+      tags:
+        - API
+    patch:
+      operationId: patchPersonGroup
+      parameters:
+        - description: Person group ID
+          in: path
+          name: group_id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchPersonGroupRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonGroup"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Update a person group
+      tags:
+        - API
+  /api/v1/person-groups/{group_id}/members:
+    post:
+      operationId: addPersonGroupMembers
+      parameters:
+        - description: Person group ID
+          in: path
+          name: group_id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonGroupMembersRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddedPersonGroupMembers"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Add people to a group
+      tags:
+        - API
+  /api/v1/person-groups/{group_id}/members/remove:
+    post:
+      operationId: removePersonGroupMembers
+      parameters:
+        - description: Person group ID
+          in: path
+          name: group_id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonGroupMembersRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemovedPersonGroupMembers"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Remove people from a group
       tags:
         - API
   /api/v1/person-merge-candidates/{candidate_id}/decision:

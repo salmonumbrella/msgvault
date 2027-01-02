@@ -257,6 +257,14 @@ func (a AddResult) Validate() error {
 	return errors
 }
 
+type AddedPersonGroupMembers struct {
+	AddedPersonIds []int64 `json:"added_person_ids" validate:"required"`
+}
+
+func (a AddedPersonGroupMembers) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
 type Address struct {
 	Email string `json:"Email" validate:"required"`
 	Name  string `json:"Name" validate:"required"`
@@ -3764,6 +3772,15 @@ func (c CreateDailyNoteEntryRequest) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type CreatePersonGroupRequest struct {
+	Icon *string `json:"icon,omitzero"`
+	Name string  `json:"name" validate:"required"`
+}
+
+func (c CreatePersonGroupRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
 type CreatePersonRelationshipRequest struct {
@@ -11974,6 +11991,11 @@ type PatchAttributeDefinitionRequest struct {
 	Label        *string `json:"label,omitzero"`
 }
 
+type PatchPersonGroupRequest struct {
+	Icon *string `json:"icon,omitzero"`
+	Name *string `json:"name,omitzero"`
+}
+
 type PatchPersonRelationshipRequest struct {
 	EndDate *string `json:"end_date,omitzero"`
 	Notes   *string `json:"notes,omitzero"`
@@ -14721,6 +14743,63 @@ func (p PersonFileSuggestionRow) Validate() error {
 	return errors
 }
 
+type PersonGroup struct {
+	CreatedAt   time.Time `json:"created_at" validate:"required"`
+	Icon        string    `json:"icon" validate:"required"`
+	ID          int64     `json:"id"`
+	MemberCount int64     `json:"member_count"`
+	Name        string    `json:"name" validate:"required"`
+	Position    int64     `json:"position"`
+	UpdatedAt   time.Time `json:"updated_at" validate:"required"`
+}
+
+func (p PersonGroup) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonGroupMembersRequest struct {
+	PersonIds []int64 `json:"person_ids" validate:"required"`
+}
+
+func (p PersonGroupMembersRequest) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.PersonIds, "required"); err != nil {
+		errors = errors.Append("PersonIds", err)
+	}
+	if p.PersonIds != nil && len(p.PersonIds) < 1 {
+		errors = errors.Add("PersonIds", fmt.Sprintf("must have at least 1 items, got %d", len(p.PersonIds)))
+	}
+	if len(p.PersonIds) > 500 {
+		errors = errors.Add("PersonIds", fmt.Sprintf("must have at most 500 items, got %d", len(p.PersonIds)))
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PersonGroupsResponse struct {
+	Groups []PersonGroup `json:"groups" validate:"required"`
+}
+
+func (p PersonGroupsResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Groups, "required"); err != nil {
+		errors = errors.Append("Groups", err)
+	}
+	for i, item := range p.Groups {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Groups[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PersonIdentifier struct {
 	DisplayValue           *string `json:"display_value,omitzero"`
 	IsPrimary              bool    `json:"is_primary"`
@@ -17103,12 +17182,28 @@ func (r RemoveResult) Validate() error {
 	return errors
 }
 
+type RemovedPersonGroupMembers struct {
+	RemovedPersonIds []int64 `json:"removed_person_ids" validate:"required"`
+}
+
+func (r RemovedPersonGroupMembers) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
 type RenameRequest struct {
 	Name    string `json:"name" validate:"required"`
 	NewName string `json:"new_name" validate:"required"`
 }
 
 func (r RenameRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type ReorderPersonGroupsRequest struct {
+	GroupIds []int64 `json:"group_ids" validate:"required"`
+}
+
+func (r ReorderPersonGroupsRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 

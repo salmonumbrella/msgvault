@@ -248,6 +248,16 @@ type SplitPersonMergeBody = SplitPersonRequest
 
 type SetPersonTrackingBody = PutPersonTrackingRequest
 
+type CreatePersonGroupBody = CreatePersonGroupRequest
+
+type ReorderPersonGroupsBody = ReorderPersonGroupsRequest
+
+type PatchPersonGroupBody = PatchPersonGroupRequest
+
+type AddPersonGroupMembersBody = PersonGroupMembersRequest
+
+type RemovePersonGroupMembersBody = PersonGroupMembersRequest
+
 type DecidePersonMergeCandidateBody = DecidePersonMergeCandidateRequest
 
 type CreatePersonRelationshipBody = CreatePersonRelationshipRequest
