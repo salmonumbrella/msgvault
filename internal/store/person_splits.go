@@ -2381,7 +2381,10 @@ func priorPersonMergeJournalMatchesSplitOriginal(
 }
 
 func (s *Store) preparePersonSplitDeduplicatedRowTx(
-	ctx context.Context, tx *loggedTx, journal personSplitJournalRow, original personmerge.Row,
+	ctx context.Context,
+	tx *loggedTx,
+	journal personSplitJournalRow,
+	original personmerge.Row,
 ) (personmerge.Row, bool, error) {
 	spec, ok := personmerge.Lookup(journal.tableName)
 	if !ok {
@@ -2393,7 +2396,8 @@ func (s *Store) preparePersonSplitDeduplicatedRowTx(
 		return original, false, err
 	}
 	currentRows, err := personmerge.CaptureQuery(ctx, tx, spec,
-		`SELECT * FROM `+dbschema.QuoteIdentifier(journal.tableName)+` WHERE `+where, args, 0)
+		`SELECT * FROM `+dbschema.QuoteIdentifier(journal.tableName)+` WHERE `+where,
+		args, 0)
 	if err != nil {
 		return original, false, err
 	}

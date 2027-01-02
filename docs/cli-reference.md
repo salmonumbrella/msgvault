@@ -5132,9 +5132,9 @@ inference packets.
 
 All of these commands accept `--json`. Pass catalog keys, not slugs, for fact
 pins. Evidence, claims, and decisions accept an exact `--target`, and
-fact-history commands that take a person ID accept `--limit` (1 to 200) and
-`--offset`. Run `sweep run --backstop` to revisit older evidence in a bounded
-pass. `sweep run --if-fingerprint` refuses before any work unless the configured provider still
+fact-history commands that take a person ID accept `--limit` (1 to 200) and `--offset`. Run
+`sweep run --backstop` to revisit older evidence in a bounded pass. `sweep run
+--if-fingerprint` refuses before any work unless the configured provider still
 has the fingerprint `sweep status` reported.
 
 Provider configuration edits run on the daemon host. Restart the daemon after

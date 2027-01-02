@@ -771,9 +771,9 @@ msgvault person split 7 \
 
 An exact reversal restores the two pre-merge profiles when their lineage and
 dependencies are still intact, and returns the evidence and decisions behind
-the second person's automatic facts to the new person. A partial split moves
-participant-attributable data instead of guessing; pass `--json` to inspect
-ambiguous or unrestored rows. An active merge prevents deletion of its current person; complete the split
+the second person's automatic facts to the new person. A partial split moves participant-attributable
+data instead of guessing; pass `--json` to inspect ambiguous or unrestored rows.
+An active merge prevents deletion of its current person; complete the split
 first.
 
 When a split returns a decision to the second person, the current automatic

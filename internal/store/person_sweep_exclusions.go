@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,12 +55,8 @@ func (s *Store) RecheckPersonSweepEvidence(ctx context.Context, lease peopleswee
 	if err != nil {
 		return counts, err
 	}
-	type citation struct {
-		*personfacts.Evidence
-
-		coords citedMessage
-	}
-	byMessage := map[int64][]citation{}
+	byMessage := map[int64][]*personfacts.Evidence{}
+	cited := map[*personfacts.Evidence]citedMessage{}
 	var ids []int64
 	for i := range stored {
 		e := &stored[i]
@@ -73,9 +70,8 @@ func (s *Store) RecheckPersonSweepEvidence(ctx context.Context, lease peopleswee
 		if _, ok := byMessage[ref.MessageID]; !ok {
 			ids = append(ids, ref.MessageID)
 		}
-		byMessage[ref.MessageID] = append(byMessage[ref.MessageID], citation{
-			e, citedMessage{sourceID: ref.SourceID, sourceMessageID: ref.SourceMessageID},
-		})
+		byMessage[ref.MessageID] = append(byMessage[ref.MessageID], e)
+		cited[e] = citedMessage{sourceID: ref.SourceID, sourceMessageID: ref.SourceMessageID}
 	}
 	excluded, args := s.personSweepExcludedSQL(ctx)
 	blocked, hidden := map[int64]bool{}, map[int64]bool{}
@@ -91,78 +87,80 @@ func (s *Store) RecheckPersonSweepEvidence(ctx context.Context, lease peopleswee
 	if err != nil {
 		return counts, err
 	}
-	var withdrawn []int64
 	// A new owner's first cursor can start after the deletion, so check
 	// live source coordinates even when the journal has no tombstone.
+	live := map[int64][]citedMessage{}
 	for chunk := range slices.Chunk(ids, personFactEvidenceEraseChunk) {
-		live, err := s.citedMessages(ctx, s.DB(), chunk, " AND "+LiveMessagesWhere("m", true))
+		found, err := s.citedMessages(ctx, s.DB(), chunk, " AND "+LiveMessagesWhere("m", true))
 		if err != nil {
 			return counts, err
 		}
-		for _, id := range chunk {
-			for _, e := range byMessage[id] {
-				skip, status := blocked[id], e.LatestStatus
-				// Room policy can mask support without recording a withdrawal.
-				recorded := status == nil || status.Supported
-				matched, err := s.matchesCitation(ctx, s.DB(), id, live[id], e.coords)
+		maps.Copy(live, found)
+	}
+	var withdrawn []int64
+	for _, id := range ids {
+		for _, e := range byMessage[id] {
+			skip, status := blocked[id], e.LatestStatus
+			// Room policy can mask support without recording a withdrawal.
+			recorded := status == nil || status.Supported
+			matched, err := s.matchesCitation(ctx, s.DB(), id, live[id], cited[e])
+			if err != nil {
+				return counts, err
+			}
+			if !matched {
+				if !recorded {
+					continue
+				}
+				// Leave unread deletions to the sweep attempt and its range fence.
+				var pending bool
+				err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT EXISTS (
+					SELECT 1 FROM person_sweep_changes ch
+					JOIN person_sweep_cursors c ON c.person_id = ch.person_id AND c.source_lane = ch.source_lane
+					WHERE ch.person_id = ? AND ch.message_id = ? AND ch.source_id = ?
+					  AND ch.evidence_effect = 'source-deleted' AND ch.sequence > c.optimistic_sequence
+					  AND c.program_fingerprint = ? AND c.catalog_fingerprint = ?)`),
+					lease.PersonID, id, cited[e].sourceID, g.ProgramFingerprint, g.CatalogFingerprint).Scan(&pending)
 				if err != nil {
 					return counts, err
 				}
-				if !matched {
-					if !recorded {
-						continue
-					}
-					// Leave unread deletions to the sweep attempt and its range fence.
-					var pending bool
-					err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT EXISTS (
-						SELECT 1 FROM person_sweep_changes ch
-						JOIN person_sweep_cursors c ON c.person_id = ch.person_id AND c.source_lane = ch.source_lane
-						WHERE ch.person_id = ? AND ch.message_id = ? AND ch.source_id = ?
-						  AND ch.evidence_effect = 'source-deleted' AND ch.sequence > c.optimistic_sequence
-						  AND c.program_fingerprint = ? AND c.catalog_fingerprint = ?)`),
-						lease.PersonID, id, e.coords.sourceID, g.ProgramFingerprint, g.CatalogFingerprint).Scan(&pending)
-					if err != nil {
-						return counts, err
-					}
-					if !pending {
-						g.EvidenceStatusChanges = append(g.EvidenceStatusChanges, personfacts.EvidenceStatusChange{
-							EvidenceKey: e.Key, SourceVersion: e.Input.SourceVersion, Reason: personfacts.EvidenceStatusSourceDeleted,
-						})
-					}
-					continue
+				if !pending {
+					g.EvidenceStatusChanges = append(g.EvidenceStatusChanges, personfacts.EvidenceStatusChange{
+						EvidenceKey: e.Key, SourceVersion: e.Input.SourceVersion, Reason: personfacts.EvidenceStatusSourceDeleted,
+					})
 				}
-				// Evidence from a flagged message can quote its hidden text, so it
-				// counts only while it matches the visible text.
-				if !skip && (hidden[id] || !recorded && status.Reason == personfacts.EvidenceStatusScopeUnlinked) {
-					alignment, err := (PersonSweepEvidenceAligner{Store: s}).Align(ctx, e.Input)
-					if errors.Is(err, peoplesweep.ErrSourceTextUnavailable) {
-						continue
-					}
-					if err != nil {
-						return counts, err
-					}
-					if !alignment.Accepted && !hidden[id] {
-						continue
-					}
-					skip = !alignment.Accepted
-				}
-				if skip {
-					withdrawn = append(withdrawn, e.ID)
-				}
-				if recorded == !skip {
-					continue
-				}
-				reason := personfacts.EvidenceStatusScopeUnlinked
-				if !skip {
-					if status.Reason != personfacts.EvidenceStatusScopeUnlinked {
-						continue
-					}
-					reason = personfacts.EvidenceStatusScopeRelinked
-				}
-				g.EvidenceStatusChanges = append(g.EvidenceStatusChanges, personfacts.EvidenceStatusChange{
-					EvidenceKey: e.Key, SourceVersion: e.Input.SourceVersion, Supported: !skip, Reason: reason,
-				})
+				continue
 			}
+			// Evidence from a flagged message can quote its hidden text, so it
+			// counts only while it matches the visible text.
+			if !skip && (hidden[id] || !recorded && status.Reason == personfacts.EvidenceStatusScopeUnlinked) {
+				alignment, err := (PersonSweepEvidenceAligner{Store: s}).Align(ctx, e.Input)
+				if errors.Is(err, peoplesweep.ErrSourceTextUnavailable) {
+					continue
+				}
+				if err != nil {
+					return counts, err
+				}
+				if !alignment.Accepted && !hidden[id] {
+					continue
+				}
+				skip = !alignment.Accepted
+			}
+			if skip {
+				withdrawn = append(withdrawn, e.ID)
+			}
+			if recorded == !skip {
+				continue
+			}
+			reason := personfacts.EvidenceStatusScopeUnlinked
+			if !skip {
+				if status.Reason != personfacts.EvidenceStatusScopeUnlinked {
+					continue
+				}
+				reason = personfacts.EvidenceStatusScopeRelinked
+			}
+			g.EvidenceStatusChanges = append(g.EvidenceStatusChanges, personfacts.EvidenceStatusChange{
+				EvidenceKey: e.Key, SourceVersion: e.Input.SourceVersion, Supported: !skip, Reason: reason,
+			})
 		}
 	}
 	if len(g.EvidenceStatusChanges) == 0 && len(withdrawn) == 0 {
