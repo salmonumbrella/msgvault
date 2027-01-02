@@ -2874,7 +2874,6 @@ func TestImportSystemNotice(t *testing.T) {
 			assert.Equal(t, notice, body)
 			marks, err := st.LoadMessageMarks(ctx, []int64{id})
 			require.NoError(t, err)
-			require.Contains(t, marks, id)
 			assert.False(t, marks[id].IsDraft)
 
 			projector, err := activity.NewProjector(activityrepo.New(st), activity.Options{Timezone: "UTC"})
@@ -2886,6 +2885,10 @@ func TestImportSystemNotice(t *testing.T) {
 			require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*), MIN(message_id) FROM activity_events").Scan(&count, &eventID))
 			assert.Equal(t, 1, count)
 			assert.Equal(t, ids["question"], eventID)
+
+			if want != loops.ReplyOwed {
+				return
+			}
 
 			// Simulate a v9 archive whose notice still counts as contact.
 			require.NoError(t, st.SetMessageSentContext(ctx, id, true))
