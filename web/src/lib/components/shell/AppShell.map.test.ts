@@ -11,7 +11,7 @@ vi.mock('../map/MapCanvas.svelte', () => import('../map/MapCanvas.test-support.s
 const person = placed(7, 'Ana Example', -9.14, 38.72, { address: 'Lisbon', pin_source: 'saved_point' });
 const client = createAPIClient(async (input) => {
   const path = new URL((input as Request).url).pathname;
-  if (path === '/api/v1/map/people') return Response.json({ people: [person] });
+  if (path === '/api/v1/map/people') return Response.json({ people: [person], unplaced: [] });
   if (path === '/api/v1/sources/status') return Response.json({ sources: [] });
   if (path === '/api/v1/operations/status') return Response.json({ lanes: [] });
   return Response.json({ rows: [], total_count: 0, cache_revision: 'cache-1', search_provenance: {} });
