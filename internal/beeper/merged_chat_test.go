@@ -784,6 +784,45 @@ func TestMergedChatDoesNotRepeatInitialBackfill(t *testing.T) {
 	assert.Zero(t, second.MessagesProcessed)
 }
 
+func TestMergedChatResumesFinishedMemberRecheck(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC().Truncate(time.Second)
+	f := beepertest.New(t)
+	f.PageSize = 1
+	member := budgetTestChat("!member:example.test", 3, now.Add(-72*time.Hour))
+	member.Msgs[0].Text = "Meet Monday"
+	f.AddChat(member)
+	imp, st, done := newTestImporter(t, f)
+	defer done()
+	opts := ImportOptions{AccountID: "signal", NoMedia: true}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+
+	member.Msgs[0].Text = "Meet Tuesday"
+	// Two newer edits exhaust the member's limit while the one-message
+	// container finishes its backfill.
+	member.Msgs[1].Text = "edited"
+	member.Msgs[2].Text = "edited"
+	merged := budgetTestChat("!merged:example.test", 1, now)
+	merged.Msgs[0].SortKey = 3
+	f.AddChat(merged)
+	limited := opts
+	limited.Limit = 2
+	_, err = imp.Import(t.Context(), limited)
+	require.NoError(t, err)
+	requireArchivedSnippet(t, st, member.Msgs[0].ID, "Meet Monday")
+
+	// Paginated listings return both chats newest first, container before member.
+	f.ChatPageSize = 2
+	member.LastActivity = now.Add(-time.Minute)
+	member.MergedIntoChatID = merged.ID
+	merged.Merge = &wire.ChatMerge{ChatIDs: []string{member.ID}}
+	f.PrependMsgs(merged.ID, member.Msgs...)
+	_, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	requireArchivedSnippet(t, st, member.Msgs[0].ID, "Meet Tuesday")
+}
+
 func TestMergedChatBackfillsUnfinishedMember(t *testing.T) {
 	for _, mode := range []string{"new", "partial"} {
 		t.Run(mode, func(t *testing.T) {

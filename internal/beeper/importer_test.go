@@ -1041,6 +1041,83 @@ func TestImportLimitIsSharedAcrossIncrementalAndReconcile(t *testing.T) {
 	assert.Equal(88, finalTotal, "the next run must resume the pages left by the limit")
 }
 
+func requireArchivedSnippet(t *testing.T, st *store.Store, messageID, want string) {
+	t.Helper()
+	var snippet string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(
+		`SELECT snippet FROM messages WHERE source_message_id = ?`), messageID).Scan(&snippet))
+	require.Equal(t, want, snippet)
+}
+
+func requireChatNotVisited(t *testing.T, f *beepertest.Server, imp *Importer, chatID string) {
+	t.Helper()
+	f.ResetRequests()
+	_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
+	require.NoError(t, err)
+	for _, req := range f.Requests() {
+		path, _, _ := strings.Cut(req, "?")
+		require.NotEqual(t, "/v1/chats/"+chatID, path, "a caught-up quiet chat must not be visited again")
+	}
+}
+
+func TestImportResumesLimitedRecheck(t *testing.T) {
+	t.Parallel()
+	const chatID = "!edit:example.test"
+	for _, phase := range []string{"incremental", "recheck", "skip after recheck limit"} {
+		t.Run(phase, func(t *testing.T) {
+			require := require.New(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			f := beepertest.New(t)
+			ch := budgetTestChat(chatID, 42, now.Add(-72*time.Hour))
+			ch.Msgs[0].Text = "Meet Monday"
+			newer := ch.Msgs[1:]
+			if phase == "incremental" {
+				ch.Msgs = ch.Msgs[:1:1]
+				ch.LastActivity = ch.Msgs[0].Timestamp
+			}
+			f.AddChat(ch)
+			imp, st, done := newTestImporter(t, f)
+			defer done()
+			opts := ImportOptions{AccountID: "signal", NoMedia: true}
+			syncChat := func(limit int) int64 {
+				t.Helper()
+				opts.Limit = limit
+				sum, err := imp.Import(t.Context(), opts)
+				require.NoError(err)
+				return sum.SourceID
+			}
+			syncChat(0)
+			ch.Msgs[0].Text = "Meet Tuesday"
+			if phase == "incremental" {
+				for i, m := range newer {
+					m.Timestamp = now.Add(time.Duration(i-40) * time.Minute)
+					f.AppendMsg(chatID, m)
+				}
+			} else {
+				// Rewriting the first page spends the limit. Another chat
+				// advances the watermark, leaving this one quiet.
+				for i := range 20 {
+					ch.Msgs[41-i].Text = "edited"
+				}
+				f.AddChat(budgetTestChat("!busy:example.test", 1, now))
+			}
+			sourceID := syncChat(20)
+			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Monday")
+			if phase == "skip after recheck limit" {
+				require.NoError(st.SetConversationPolicyOverride(t.Context(), sourceID, chatID, conversationpolicy.Skip))
+				syncChat(0)
+				requireChatNotVisited(t, f, imp, chatID)
+				return
+			}
+			syncChat(0)
+			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Tuesday")
+			if phase == "recheck" {
+				requireChatNotVisited(t, f, imp, chatID)
+			}
+		})
+	}
+}
+
 // A quiet chat drops out of activity-filtered listings once another chat moves
 // the watermark past it, so a finished chat that stops at the limit must be
 // revisited for its own sake.
@@ -1099,13 +1176,7 @@ func TestImportFinishedQuietChatResumesAfterLimit(t *testing.T) {
 				return
 			}
 
-			f.ResetRequests()
-			_, err = imp.Import(t.Context(), opts)
-			require.NoError(err)
-			for _, req := range f.Requests() {
-				path, _, _ := strings.Cut(req, "?")
-				assert.NotEqual("/v1/chats/"+quiet, path, "a caught-up quiet chat must not be visited again")
-			}
+			requireChatNotVisited(t, f, imp, quiet)
 		})
 	}
 }

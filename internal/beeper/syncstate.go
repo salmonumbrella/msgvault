@@ -30,6 +30,9 @@ type ChatState struct {
 	// Done instead would walk history again, including history a re-anchor chose
 	// to skip.
 	NewerPending bool `json:"newer_pending,omitzero"`
+	// RecheckFrom preserves the start of an unfinished edit check even
+	// when the account watermark advances past this chat.
+	RecheckFrom string `json:"recheck_from,omitempty"`
 	// PendingReplies holds [child, parent] source-message-ID pairs whose
 	// parents were not yet archived when the walk stopped (backfill walks
 	// newest→oldest) or whose link write failed; they are retried on a later sync.
@@ -78,6 +81,18 @@ type ChatState struct {
 // keep-history walk leaves Done set, so its saved cursor is the only sign.
 func (cs *ChatState) walkUnfinished() bool {
 	return !cs.Done || cs.UnverifiedBackfillCursor != ""
+}
+
+func (cs *ChatState) needsVisit() bool {
+	return cs.walkUnfinished() || cs.NewerPending || cs.RecheckFrom != ""
+}
+
+func (cs *ChatState) saveRecheckFrom(cutoff time.Time) time.Time {
+	if saved := parseWatermark(cs.RecheckFrom); !saved.IsZero() && saved.Before(cutoff) {
+		return saved
+	}
+	cs.RecheckFrom = formatWatermark(cutoff)
+	return cutoff
 }
 
 func (cs *ChatState) markUnfinished(messageID string, timestamp time.Time) {
@@ -206,6 +221,7 @@ func (s *SyncState) Merge(other *SyncState) {
 		cs.PendingReplies = ocs.PendingReplies
 		cs.Done = ocs.Done
 		cs.NewerPending = ocs.NewerPending
+		cs.RecheckFrom = ocs.RecheckFrom
 		cs.Gone = ocs.Gone
 		cs.Merged = ocs.Merged
 		cs.RosterRetryAfter = ocs.RosterRetryAfter
