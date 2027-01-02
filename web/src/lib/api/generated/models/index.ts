@@ -963,6 +963,7 @@ export * from "./personRelationshipsResponse";
 export * from "./personRelationshipView";
 export * from "./personResearchAttempt";
 export * from "./personResearchFinding";
+export * from "./personResearchProvider";
 export * from "./personResearchResponse";
 export * from "./personResearchSource";
 export * from "./personResearchSourceOutcome";

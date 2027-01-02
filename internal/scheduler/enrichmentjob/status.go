@@ -6,6 +6,7 @@ import (
 	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/enrichment"
+	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
 )
 
 // States reports provider status and any setup problem preventing scheduled work.
@@ -37,10 +38,40 @@ func State(ctx context.Context, st *enrichment.Store, profile personenrichment.P
 	state, err := st.PersonEnrichmentProviderStateContext(ctx, profile)
 	if err == nil && state.Notice == "" && credentials != nil {
 		if _, ok, keyErr := credentials(profile); keyErr != nil {
-			state.Notice = "Can't read the API key for " + profile.Name
+			state.Notice = "Can't read the API key for " + profile.Name + "."
 		} else if !ok {
-			state.Notice = "Waiting: no API key for " + profile.Name
+			state.Notice = "Lookups wait because there is no API key for " + profile.Name + ". Add one in Settings > People."
 		}
 	}
 	return state, err
+}
+
+func ResearchProviders(ctx context.Context, st *enrichment.Store, personID int64, fingerprints []string, credentials personenrichment.ProviderCredentialLookup) ([]enrichment.PersonResearchProvider, error) {
+	manual, err := ledger.TriggerMask(personenrichment.TriggerManual)
+	if err != nil {
+		return nil, err
+	}
+	providers := make([]enrichment.PersonResearchProvider, 0, len(fingerprints))
+	for _, fp := range fingerprints {
+		p, err := st.LoadProviderProfile(ctx, fp)
+		if err != nil {
+			return nil, err
+		}
+		state, err := State(ctx, st, p, credentials)
+		if err != nil {
+			return nil, err
+		}
+		work, err := st.ListPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkFilter{
+			PersonID: personID, ProfileFingerprint: fp, Limit: 1,
+		})
+		if err != nil {
+			return nil, err
+		}
+		// Daily limits clear the run but keep the manual trigger until midnight UTC.
+		waiting := len(work) > 0 && (work[0].RunID != nil || work[0].TriggerMask&manual != 0)
+		providers = append(providers, enrichment.PersonResearchProvider{
+			Name: state.Name, Fingerprint: fp, Consent: state.Consent, Notice: state.Notice, Waiting: waiting,
+		})
+	}
+	return providers, nil
 }

@@ -160,6 +160,31 @@ func (s *Store) AddPersonContactPointContext(
 	return s.addPersonContactPoint(ctx, personID, func(*loggedTx) (PersonContactPointInput, error) { return input, nil })
 }
 
+func (s *Store) PersonResearchLinksContext(ctx context.Context, personID int64) (map[string]bool, error) {
+	return personResearchLinks(ctx, s.db, personID)
+}
+
+func personResearchLinks(ctx context.Context, db LoggedReader, personID int64) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT normalized_value FROM person_contact_points
+		WHERE person_id = ? AND address_kind = ? AND active_until IS NULL AND superseded_at IS NULL`,
+		personID, ContactAddressURL)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	links := make(map[string]bool)
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		if url, err := personenrichment.CanonicalPublicURL(value); err == nil {
+			links[url] = true
+		}
+	}
+	return links, rows.Err()
+}
+
 func (s *Store) SavePersonResearchLinkContext(ctx context.Context, personID, citationID int64) (*PersonContactPoint, error) {
 	return s.addPersonContactPoint(ctx, personID, func(tx *loggedTx) (PersonContactPointInput, error) {
 		var input PersonContactPointInput
@@ -175,16 +200,12 @@ func (s *Store) SavePersonResearchLinkContext(ctx context.Context, personID, cit
 		if err != nil {
 			return input, ErrUnsupportedURL
 		}
-		points, err := s.listPersonContactPointsTx(ctx, tx, personID, true)
+		links, err := personResearchLinks(ctx, tx, personID)
 		if err != nil {
 			return input, err
 		}
-		for _, point := range points {
-			if point.AddressKind == ContactAddressURL {
-				if current, err := personenrichment.CanonicalPublicURL(point.NormalizedValue); err == nil && current == url {
-					return input, ErrContactPointExists
-				}
-			}
+		if links[url] {
+			return input, ErrContactPointExists
 		}
 		return PersonContactPointInput{AddressKind: ContactAddressURL, OriginalValue: url, Envelope: ValueEnvelopeInput{
 			Source: ProvenanceUser, SourceRef: new(fmt.Sprintf("person_enrichment_citation:%d", citationID)),

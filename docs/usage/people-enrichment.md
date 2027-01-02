@@ -134,6 +134,26 @@ stays.
 Sweep-provider consent and semantic-embedding consent do not cover external
 enrichment.
 
+## Look someone up from their page
+
+Grant a provider consent first. Then open a saved person in **People** and find
+**Research** on their **Details** tab:
+
+1. Select **Look up**, and choose a provider if you have several. If msgvault
+   doesn't keep this person updated yet, it asks to turn that on. That also
+   allows scheduled lookups and, if set up, profile sweeps of your messages.
+   Both can cost money.
+2. After five minutes, the page says it stopped checking. Choose **Retry**
+   to check again. If the lookup can't run yet, the page says why.
+   Some lookups [wait for a scheduled run](#start-a-lookup-over-the-api).
+3. Read what the lookup found, whether each detail was saved, and the pages
+   behind it. Older lookups are folded below. The page lists the newest 200
+   lookups; to read further back, [use the API](../api-server.md#person-research-history)
+   with `before_id`.
+
+If web lookups are off or no provider is ready, **Research** says what to do.
+You can still read past lookups.
+
 ## Start a lookup over the API
 
 Track the person and grant consent first. Copy the provider's fingerprint from
@@ -170,7 +190,12 @@ Take a lookup back before you merge that person into another. A merge deletes
 that person's lookups you haven't taken back. Any values saved from them move to
 the surviving person, and you have to remove them by hand.
 
-Take the lookup's `attempt.id` from `GET /api/v1/people/7/research`, then send:
+On the person's page, open **⋯** beside the lookup in **Research** and choose
+**Not this person…**. After you confirm, the page lists what was removed and
+what stayed because you edited it. Often nothing was removed.
+
+To use the API instead, take the lookup's `attempt.id` from
+`GET /api/v1/people/7/research`, then send:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/people/7/research/attempts/12/take-back \
@@ -183,6 +208,7 @@ earlier value from another source can return in their place.
 
 These stay:
 
+- Links you saved from its sources.
 - Values and jobs you edited. Making a job primary doesn't count as an edit.
 - Values that other evidence was or is enough to save without this lookup. Other
   lookups count as evidence, so if two found the wrong person, take back both.
@@ -217,7 +243,9 @@ answer and each refusal.
 
 ## Save a cited page as a link
 
-Take a citation's `id` from the person's research history:
+In **Research** on the person's page, select **Save as link** beside a source.
+Lookups you took back don't offer it. To use the API instead, take a citation's
+`id` from the person's research history:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/people/7/research/citations/3/link \
@@ -243,10 +271,10 @@ msgvault person enrichment history --person 7 --limit 20
 msgvault person enrichment status
 ```
 
-To see which pages back an Exa finding, request
-`GET /api/v1/people/7/research` as the owner. Match each finding's
-`citation_ids` to the citations in that lookup. Sixtyfour lookups have no
-cited pages. If you edit a field, the lookup keeps its original finding
+To see which pages back an Exa finding, open **Research** on the person's page,
+or request `GET /api/v1/people/7/research` as the owner. In the response, match
+each finding's `citation_ids` to the citations in that lookup. Sixtyfour
+lookups have no cited pages. If you edit a field, the lookup keeps its original finding
 and shows `still_current` as false.
 You can read past lookups even when enrichment is disabled.
 

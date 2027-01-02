@@ -38,6 +38,11 @@ func TestListPersonResearch(t *testing.T) {
 	assert.Equal(t, f.attempt.ID, page[0].Attempt.ID)
 	assert.Empty(t, page[0].Findings)
 
+	link, err := st.AddPersonContactPointContext(ctx, id, PersonContactPointInput{
+		AddressKind: ContactAddressURL, OriginalValue: role.URL + "/",
+		Envelope: ValueEnvelopeInput{Source: ProvenanceUser},
+	})
+	require.NoError(t, err)
 	history, err := f.repo.ListPersonResearchContext(ctx, id, page[0].Attempt.ID, 20)
 	require.NoError(t, err)
 	require.Len(t, history, 1)
@@ -46,6 +51,11 @@ func TestListPersonResearch(t *testing.T) {
 	require.Len(t, got.Citations, 2)
 	assert.Equal(t, f.result.Citations[0].URL, got.Citations[0].CanonicalURL)
 	assert.Equal(t, role.URL, got.Citations[1].CanonicalURL)
+	assert.False(t, got.Citations[0].Saved)
+	assert.True(t, got.Citations[1].Saved)
+	_, err = st.SavePersonResearchLinkContext(ctx, id, got.Citations[1].ID)
+	require.ErrorIs(t, err, ErrContactPointExists)
+	require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, link.Envelope.ID, nil))
 	assert.ElementsMatch(t, []enrichment.PersonResearchSource{
 		{CanonicalURL: role.URL, Outcome: "cited"},
 		{CanonicalURL: f.result.SourceAttempts[0].URL, Outcome: "cited"},
@@ -78,6 +88,8 @@ func TestListPersonResearch(t *testing.T) {
 	page, err = f.repo.ListPersonResearchContext(ctx, id, 0, 20)
 	require.NoError(t, err)
 	require.Len(t, page, 2)
+	require.Len(t, page[1].Citations, 2)
+	assert.False(t, page[1].Citations[1].Saved)
 	require.Len(t, page[1].Findings, 2)
 	for _, finding := range page[1].Findings {
 		assert.Equal(t, finding.TargetKind == personfacts.TargetEmployment, finding.StillCurrent)

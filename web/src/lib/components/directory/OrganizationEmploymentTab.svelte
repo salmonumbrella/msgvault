@@ -50,7 +50,7 @@
     organizationEditor = { id, name: controller.organizationName(id) };
   }
 
-  async function addEmployment(): Promise<void> {
+  export async function addEmployment(): Promise<void> {
     primary.reset();
     if (controller.organizations.length === 0) await controller.refreshOrganizations();
     employmentEditor = null;

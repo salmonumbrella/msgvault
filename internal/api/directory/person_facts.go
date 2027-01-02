@@ -729,8 +729,9 @@ func personFactPinWriteDTO(write *personfacts.PinWrite) PersonFactPinWrite {
 }
 
 type PersonResearchResponse struct {
-	Attempts          []enrichment.PersonResearchAttempt `json:"attempts"`
-	EnrichmentEnabled bool                               `json:"enrichment_enabled"`
+	Providers         []enrichment.PersonResearchProvider `json:"providers"`
+	Attempts          []enrichment.PersonResearchAttempt  `json:"attempts"`
+	EnrichmentEnabled bool                                `json:"enrichment_enabled"`
 }
 
 func (s *Handler) handlePersonResearch(w http.ResponseWriter, r *http.Request) {
@@ -748,19 +749,27 @@ func (s *Handler) handlePersonResearch(w http.ResponseWriter, r *http.Request) {
 	if limit == 0 {
 		limit = 20
 	}
-	research, ok := facts.(interface {
+	providers := []enrichment.PersonResearchProvider{}
+	var attempts []enrichment.PersonResearchAttempt
+	var err error
+	switch research := facts.(type) {
+	case *store.Store:
+		attempts, err = enrichment.New(research).ListPersonResearchContext(r.Context(), id, before, int(limit))
+	case interface {
 		ListPersonResearchContext(ctx context.Context, personID, beforeID int64, limit int) ([]enrichment.PersonResearchAttempt, error)
-	})
-	if native, isNative := facts.(*store.Store); isNative {
-		research = enrichment.New(native)
-	} else if !ok {
+		PersonResearchProvidersContext(ctx context.Context, personID int64) ([]enrichment.PersonResearchProvider, error)
+	}:
+		providers, err = research.PersonResearchProvidersContext(r.Context(), id)
+		if err == nil {
+			attempts, err = research.ListPersonResearchContext(r.Context(), id, before, int(limit))
+		}
+	default:
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "research_unavailable", "Person research is unavailable")
 		return
 	}
-	attempts, err := research.ListPersonResearchContext(r.Context(), id, before, int(limit))
 	if err != nil {
 		s.writePersonFactError(w, err)
 		return
 	}
-	writePersonFactDiagnostic(w, PersonResearchResponse{Attempts: attempts, EnrichmentEnabled: s.Config != nil && s.Config.People.Enrichment.Enabled})
+	writePersonFactDiagnostic(w, PersonResearchResponse{Providers: providers, Attempts: attempts, EnrichmentEnabled: s.Config != nil && s.Config.People.Enrichment.Enabled})
 }

@@ -2610,6 +2610,7 @@ type Citation struct {
 	PublishedAt  *time.Time `json:"published_at,omitempty"`
 	Publisher    string     `json:"publisher" validate:"required"`
 	RetrievedAt  time.Time  `json:"retrieved_at" validate:"required"`
+	Saved        bool       `json:"saved"`
 	Title        string     `json:"title" validate:"required"`
 }
 
@@ -15934,6 +15935,8 @@ type PersonResearchAttempt struct {
 	Attempt   PersonEnrichmentAttempt `json:"attempt"`
 	Citations []Citation              `json:"citations" validate:"required"`
 	Findings  []PersonResearchFinding `json:"findings" validate:"required"`
+	Outcome   string                  `json:"outcome" validate:"required"`
+	Provider  string                  `json:"provider" validate:"required"`
 	Sources   []PersonResearchSource  `json:"sources" validate:"required"`
 }
 
@@ -15963,6 +15966,12 @@ func (p PersonResearchAttempt) Validate() error {
 				errors = errors.Append(fmt.Sprintf("Findings[%d]", i), err)
 			}
 		}
+	}
+	if err := typesValidator.Var(p.Outcome, "required"); err != nil {
+		errors = errors.Append("Outcome", err)
+	}
+	if err := typesValidator.Var(p.Provider, "required"); err != nil {
+		errors = errors.Append("Provider", err)
 	}
 	if err := typesValidator.Var(p.Sources, "required"); err != nil {
 		errors = errors.Append("Sources", err)
@@ -15997,9 +16006,22 @@ func (p PersonResearchFinding) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type PersonResearchProvider struct {
+	Consent     bool    `json:"consent"`
+	Fingerprint string  `json:"fingerprint" validate:"required"`
+	Name        string  `json:"name" validate:"required"`
+	Notice      *string `json:"notice,omitzero"`
+	Waiting     bool    `json:"waiting"`
+}
+
+func (p PersonResearchProvider) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type PersonResearchResponse struct {
-	Attempts          []PersonResearchAttempt `json:"attempts" validate:"required"`
-	EnrichmentEnabled bool                    `json:"enrichment_enabled"`
+	Attempts          []PersonResearchAttempt  `json:"attempts" validate:"required"`
+	EnrichmentEnabled bool                     `json:"enrichment_enabled"`
+	Providers         []PersonResearchProvider `json:"providers" validate:"required"`
 }
 
 func (p PersonResearchResponse) Validate() error {
@@ -16011,6 +16033,16 @@ func (p PersonResearchResponse) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Attempts[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(p.Providers, "required"); err != nil {
+		errors = errors.Append("Providers", err)
+	}
+	for i, item := range p.Providers {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Providers[%d]", i), err)
 			}
 		}
 	}

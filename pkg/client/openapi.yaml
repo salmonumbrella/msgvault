@@ -2853,9 +2853,12 @@ components:
         retrieved_at:
           format: date-time
           type: string
+        saved:
+          type: boolean
         title:
           type: string
       required:
+        - saved
         - id
         - person_id
         - citation_key
@@ -15958,11 +15961,17 @@ components:
           items:
             $ref: "#/components/schemas/PersonResearchFinding"
           type: array
+        outcome:
+          type: string
+        provider:
+          type: string
         sources:
           items:
             $ref: "#/components/schemas/PersonResearchSource"
           type: array
       required:
+        - provider
+        - outcome
         - attempt
         - findings
         - citations
@@ -16000,6 +16009,24 @@ components:
         - still_current
         - citation_ids
       type: object
+    PersonResearchProvider:
+      properties:
+        consent:
+          type: boolean
+        fingerprint:
+          type: string
+        name:
+          type: string
+        notice:
+          type: string
+        waiting:
+          type: boolean
+      required:
+        - name
+        - fingerprint
+        - consent
+        - waiting
+      type: object
     PersonResearchResponse:
       properties:
         attempts:
@@ -16008,7 +16035,12 @@ components:
           type: array
         enrichment_enabled:
           type: boolean
+        providers:
+          items:
+            $ref: "#/components/schemas/PersonResearchProvider"
+          type: array
       required:
+        - providers
         - attempts
         - enrichment_enabled
       type: object

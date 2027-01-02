@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -23,7 +23,7 @@ searchable.
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
 | Find files you exchanged | [Person files](#find-files-related-to-a-person) |
 | Keep profile facts current from messages | [Profile automation](/docs/usage/people-automation/) |
-| Look up public profile information | [External enrichment](/docs/usage/people-enrichment/) |
+| Look someone up on the web from their page | [Web lookups](/docs/usage/people-enrichment/#look-someone-up-from-their-page) |
 | Sync contacts with an address book | [CardDAV contacts](/docs/usage/people-carddav/) |
 | Tell msgvault which accounts and aliases are mine | [Source identities](#discover-source-identities) |
 | Review suggested identity links | [Identity match review](#review-identity-matches) |

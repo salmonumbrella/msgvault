@@ -10,6 +10,8 @@ export interface PersonResearchAttempt {
   attempt: PersonEnrichmentAttempt;
   citations: Citation[];
   findings: PersonResearchFinding[];
+  outcome: string;
+  provider: string;
   sources: PersonResearchSource[];
   [key: string]: unknown;
 }
