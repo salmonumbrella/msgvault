@@ -184,8 +184,6 @@
 
   /* Long names wrap. */
   .field :global(.kit-typeahead__option-label) {
-    min-width: 0;
-    overflow-wrap: anywhere;
     white-space: normal;
   }
 
