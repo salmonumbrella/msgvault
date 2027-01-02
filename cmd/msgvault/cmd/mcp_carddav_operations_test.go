@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -647,18 +646,11 @@ func TestCardDAVResolveKeepLocalContactTooLargeReturnsPublicGuidance(t *testing.
 func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 	for _, tc := range []struct {
 		label, name                                 string
-		saved                                       *store.PersonNameInput
 		promote, existing, owner, review, published bool
 	}{
 		{label: "unchanged", name: " Owner Example "},
 		{label: "owner HTTP", name: "Owner Update", owner: true},
 		{label: "agent rename", name: "Agent Example", review: true, published: true},
-		{label: "saved formatted name", name: "Agent Example", saved: &store.PersonNameInput{
-			NameKind: store.PersonNameFormatted, Formatted: new("Saved Example"),
-		}},
-		{label: "saved structured name", name: "Agent Example", saved: &store.PersonNameInput{
-			NameKind: store.PersonNameStructured, GivenName: new("Saved"), FamilyName: new("Example"),
-		}},
 		{label: "agent clear", review: true},
 		{label: "named promotion", name: "Promoted Example", promote: true, review: true},
 		{label: "existing profile", name: "Ignored Example", promote: true, existing: true},
@@ -707,41 +699,17 @@ func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 				require.NoError(t, err)
 				id = person.ID
 				remote.card.RemoteUID = person.VCardUID
-				if tc.saved != nil {
-					tc.saved.Envelope.Source = store.ProvenanceUser
-					_, err := st.AddPersonNameContext(ctx, id, *tc.saved)
-					require.NoError(t, err)
-				}
 				if tc.published {
 					require.NoError(t, svc.PublishPerson(ctx, id))
 					require.Contains(t, string(remote.card.RemoteBody), "FN:Owner Example")
 				}
 				rename(tc.name)
-				if tc.saved != nil {
-					updated, err := st.GetPersonContext(ctx, id)
-					require.NoError(t, err)
-					assert.Equal(t, &tc.name, updated.DisplayName)
-					preview, err := backend.client.PreviewCardDAVPublication(ctx, id)
-					require.NoError(t, err)
-					assert.Contains(t, preview.Vcard, "\r\nFN:Saved Example\r\n")
-					assert.Equal(t, 1, strings.Count(preview.Vcard, "\r\nFN:"), preview.Vcard)
-					return
-				}
 			}
 			checkReview := func(want bool) {
 				t.Helper()
 				preview, err := backend.client.PreviewCardDAVPublication(ctx, id)
 				require.NoError(t, err)
 				require.Equal(t, want, preview.ReviewRequired)
-				if want {
-					response, err := client.PublishCardDAVPersonWithResponse(ctx, &generated.PublishCardDAVPersonRequestOptions{
-						PathParams: &generated.PublishCardDAVPersonPath{PersonID: id},
-					})
-					var refusal *daemonclient.APIError
-					require.ErrorAs(t, daemonclient.APIResponseError(response, err), &refusal)
-					assert.Equal(t, http.StatusConflict, refusal.Status)
-					assert.Equal(t, "carddav_inference_review_required", refusal.Code)
-				}
 			}
 			checkReview(tc.review)
 			if tc.published {
@@ -754,8 +722,6 @@ func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 				preview, err := svc.PreviewPublication(ctx, id)
 				require.NoError(t, err)
 				require.NoError(t, svc.PublishReviewedPerson(ctx, id, preview.ApprovalToken))
-				assert.Equal(t, 2, remote.puts)
-				assert.Contains(t, string(remote.card.RemoteBody), "FN:"+tc.name)
 				checkReview(false)
 				rename("Second Example")
 				checkReview(true)

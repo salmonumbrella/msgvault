@@ -225,6 +225,9 @@ func (s *Store) loadPersonInferenceExportContactsTx(
 	if err != nil {
 		return err
 	}
+	if currentOnly {
+		names = VCardNames(names)
+	}
 	projection.Names = make([]personInferenceExportComponent, 0, len(names))
 	for _, name := range names {
 		rendered, ok := name.VCardProjection()

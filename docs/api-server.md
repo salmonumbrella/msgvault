@@ -1138,10 +1138,9 @@ the privileged engine.
 
 `POST /api/v1/people` and `PATCH /api/v1/people/{id}` accept an optional
 `source` for `display_name`. Use `user` (the default) for your own edits and
-`enrichment` for agent edits. Naming a new profile or changing or clearing a
-name with `enrichment` requires [CardDAV review](usage/people-carddav.md#review-inferred-changes-before-they-are-exported).
-Other sources return HTTP 400. A new display name needs no review when the card
-takes its name from a saved formatted or structured name, which the card keeps.
+`enrichment` for agent edits. Other sources return HTTP 400.
+An agent's name needs [CardDAV review](usage/people-carddav.md#review-inferred-changes-before-they-are-exported)
+when it appears on the card, even if you remove a saved name later.
 
 ### Person creation conflicts {#person-creation-conflicts}
 

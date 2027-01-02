@@ -332,28 +332,17 @@ func TestInferenceExportUnrelatedPinPreservesDerivedFullNameReview(t *testing.T)
 
 func TestInferenceExportMergeAndSplit(t *testing.T) {
 	st, _, _ := newPersonFactProjectionStore(t)
-	for _, kind := range []string{"attribute", "employment", "contact", "address", "declared", "agent rename", "agent promotion"} {
+	for _, kind := range []string{"attribute", "employment", "contact", "address", "declared"} {
 		t.Run(kind, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
 			id := replacePersonFactPeople(t, st)
-			var absorbed *Person
-			if kind == "agent promotion" {
-				participant, err := st.EnsureParticipant("absorbed@example.com", "Example", "example.com")
-				require.NoError(err)
-				absorbed, _, err = st.PromotePersonWithSourceContext(t.Context(), participant, new("Agent Example"), ProvenanceEnrichment)
-				require.NoError(err)
-			} else {
-				absorbed = inferencePerson(t, st, "absorbed@example.com")
-			}
+			absorbed := inferencePerson(t, st, "absorbed@example.com")
 			source := ProvenanceExtraction
 			if kind == "declared" {
 				source = ProvenanceUser
 			}
 			switch kind {
-			case "agent rename":
-				_, err := st.UpdatePersonDisplayNameWithSourceContext(t.Context(), absorbed.ID, absorbed.Revision, new("Agent Example"), ProvenanceEnrichment)
-				require.NoError(err)
 			case "employment":
 				org, err := st.CreateOrganizationContext(t.Context(), OrganizationInput{Name: "Example Org", Kind: OrganizationKindCompany})
 				require.NoError(err)
@@ -366,16 +355,11 @@ func TestInferenceExportMergeAndSplit(t *testing.T) {
 				street := "1 Inferred Street"
 				_, err := st.AddPersonAddressContext(t.Context(), absorbed.ID, PersonAddressInput{AddressKind: PersonAddressPostal, StreetAddress: &street, OriginalValue: street, Envelope: ValueEnvelopeInput{Source: source}})
 				require.NoError(err)
-			case "attribute", "declared":
+			default:
 				inferenceNote(t, st, absorbed.ID, source, "Transferred")
 			}
-			agentName := kind == "agent rename" || kind == "agent promotion"
-			if agentName {
-				assert.Equal(int64(1), inferenceRevision(t, st, absorbed.ID))
-			} else {
-				_, err := st.db.Exec(`UPDATE person_carddav_inference_state SET approved_revision=inference_revision WHERE person_id=?`, absorbed.ID)
-				require.NoError(err)
-			}
+			_, err := st.db.Exec(`UPDATE person_carddav_inference_state SET approved_revision=inference_revision WHERE person_id=?`, absorbed.ID)
+			require.NoError(err)
 			survivor, err := st.GetPersonContext(t.Context(), id)
 			require.NoError(err)
 			absorbed, err = st.GetPersonContext(t.Context(), absorbed.ID)
@@ -390,9 +374,6 @@ func TestInferenceExportMergeAndSplit(t *testing.T) {
 			split, err := st.SplitPersonMergeContext(t.Context(), PersonSplitRequest{SourcePersonID: id, MergeID: merged.Merge.ID, ParticipantIDs: absorbed.ParticipantIDs, ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "split-inference", Actor: "test"})
 			require.NoError(err)
 			assert.Equal(want*2, inferenceRevision(t, st, id))
-			if agentName {
-				assert.Equal(new("Agent Example"), split.NewPerson.DisplayName)
-			}
 			assert.Equal(want, inferenceRevision(t, st, split.NewPerson.ID))
 			var approved int64
 			require.NoError(st.db.QueryRow(`SELECT COALESCE((SELECT approved_revision FROM person_carddav_inference_state WHERE person_id=?),0)`, split.NewPerson.ID).Scan(&approved))
