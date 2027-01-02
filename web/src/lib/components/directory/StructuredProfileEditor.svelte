@@ -15,7 +15,7 @@
   } from '../../api/generated/models';
   import { isTextProfileDate, profileDateError } from '../../directory/dates';
   import type { PersonProfilePatchRequest } from '../../directory/models';
-  import { findSavedPostalDuplicate, isGeneratedPostalOriginal, postalAddressText } from '../../directory/postal-address';
+  import { findSavedPostalDuplicate, isGeneratedPostalOriginal, postalAddressText, postalComponents } from '../../directory/postal-address';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { sourceWho } from './history-format';
 
@@ -78,7 +78,9 @@
   let scopeValue = $state(currentContact?.scope_value ?? '');
   let addressKind = $state(currentAddress?.address_kind ?? 'postal');
   const initialStreet = currentAddress?.address_kind === 'postal' &&
-    !currentAddress.original_value.includes(';') && !addressHasValue({ ...currentAddress, original_value: '' })
+    !currentAddress.original_value.includes(';') && !hasPostalComponents(currentAddress) &&
+    ![currentAddress.free_text, currentAddress.geo_uri, currentAddress.country_code, currentAddress.label, currentAddress.place_uri]
+      .includes(currentAddress.original_value)
     ? currentAddress.original_value
     : currentAddress?.street_address ?? '';
   let streetAddress = $state(initialStreet);
@@ -207,23 +209,13 @@
     }
   }
 
+  function hasPostalComponents(input: PersonAddressInputRequest): boolean {
+    return [...postalComponents(input), input.extended_components].some((value) => value?.trim());
+  }
+
   function addressHasValue(input: PersonAddressInputRequest): boolean {
-    return [
-      input.original_value,
-      input.post_office_box,
-      input.extended_address,
-      input.street_address,
-      input.locality,
-      input.region,
-      input.postal_code,
-      input.country_name,
-      input.extended_components,
-      input.free_text,
-      input.place_uri,
-      input.geo_uri,
-      input.label,
-      input.country_code,
-    ].some((value) => typeof value === 'string' && value.trim() !== '');
+    return hasPostalComponents(input) ||
+      [input.original_value, input.place_uri, input.geo_uri, input.country_code].some((value) => value?.trim());
   }
 
   function patch(): PersonProfilePatchRequest {

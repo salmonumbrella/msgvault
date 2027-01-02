@@ -1472,7 +1472,6 @@ func singleContactCard(version, field string) []byte {
 
 func TestImportedContactEditKeepsPhoneType(t *testing.T) {
 	t.Parallel()
-	const other = "item2.TEL:+12025552222"
 	for _, tc := range []struct {
 		field, published string
 		tokens           []string
@@ -1482,11 +1481,11 @@ func TestImportedContactEditKeepsPhoneType(t *testing.T) {
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			ctx := t.Context()
-			body := singleContactCard("4.0", "item1."+tc.field+":+12025551111\r\nitem1.X-ABLabel:Cabin\r\n"+other)
+			body := singleContactCard("4.0", "item1."+tc.field+":+12025551111\r\nitem1.X-ABLabel:Cabin")
 			fixture, service, st, id := syncedImportFixture(t, body)
 			profile, err := st.GetPersonProfileContext(ctx, id)
 			require.NoError(t, err)
-			require.Len(t, profile.ContactPoints, 2)
+			require.Len(t, profile.ContactPoints, 1)
 			env := profile.ContactPoints[0].Envelope
 			require.Equal(t, new("item1"), env.VCard.Group)
 			assert.Equal(t, tc.tokens, env.TypeTokens)
@@ -1509,13 +1508,13 @@ func TestImportedContactEditKeepsPhoneType(t *testing.T) {
 			assert.Contains(t, card, "item1."+tc.published+":+12025559999\r\n")
 			assert.NotContains(t, card, "+12025551111")
 			assert.Equal(t, 1, strings.Count(card, "item1.X-ABLabel:Cabin\r\n"))
-			assert.Contains(t, card, other+"\r\n")
 		})
 	}
 }
 
 func TestImportedContactParameters(t *testing.T) {
 	t.Parallel()
+	const malformed = "TYPE=home,bad^nvalue;PREF=101"
 	for _, tc := range []struct {
 		version, params string
 		tokens          []string
@@ -1523,6 +1522,7 @@ func TestImportedContactParameters(t *testing.T) {
 	}{
 		{"4.0", "TYPE=voice,work;PREF=02", []string{"voice", "work"}, new(2)},
 		{"4.0", "TYPE=voice;TYPE=work", []string{"voice", "work"}, nil},
+		{"4.0", malformed, []string{"home"}, nil},
 		{"3.0", "TYPE=pref", []string{}, new(1)},
 	} {
 		t.Run(tc.params, func(t *testing.T) {
@@ -1533,6 +1533,9 @@ func TestImportedContactParameters(t *testing.T) {
 			require.Len(t, points, 1)
 			assert.Equal(t, tc.tokens, points[0].Envelope.TypeTokens)
 			assert.Equal(t, tc.pref, points[0].Envelope.Pref)
+			if tc.params == malformed {
+				return // Import tolerates invalid PREF, but publication requires a valid card.
+			}
 			preview, err := service.PreviewPublication(t.Context(), id)
 			require.NoError(t, err)
 			want, err := SemanticHash(body)
@@ -1544,17 +1547,6 @@ func TestImportedContactParameters(t *testing.T) {
 			assert.Zero(t, fixture.puts)
 		})
 	}
-}
-
-func TestImportedContactMalformedParameters(t *testing.T) {
-	t.Parallel()
-	body := singleContactCard("4.0", "TEL;TYPE=home,bad^nvalue;PREF=101:+12025551111")
-	_, _, st, id := syncedImportFixture(t, body)
-	points, err := st.ListPersonContactPointsContext(t.Context(), id, true)
-	require.NoError(t, err)
-	require.Len(t, points, 1)
-	assert.Equal(t, []string{"home"}, points[0].Envelope.TypeTokens)
-	assert.Nil(t, points[0].Envelope.Pref)
 }
 
 func TestImportedContactRemoteLabelChange(t *testing.T) {

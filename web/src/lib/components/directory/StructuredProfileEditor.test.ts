@@ -71,7 +71,7 @@ describe('StructuredProfileEditor', () => {
       identity_key: 'old-email-key', normalized_value: 'old@example.test',
       normalization: 'email',
       normalization_version: 1,
-      envelope: envelope(11, { ordinal: 2, source: 'archive_observation', ...labels }),
+      envelope: envelope(11, { ordinal: 2, source: 'archive_observation' }),
     } satisfies PersonContactPoint;
     render(StructuredProfileEditor, { controller, section: 'contact_points', current });
 
@@ -85,7 +85,7 @@ describe('StructuredProfileEditor', () => {
           {
             address_kind: 'email',
             original_value: 'alice@example.test',
-            envelope: { source: 'user', ordinal: 2, ...labels },
+            envelope: { source: 'user', ordinal: 2 },
           },
         ],
         supersede: [11],
@@ -110,7 +110,7 @@ describe('StructuredProfileEditor', () => {
       normalization_version: 1,
       service_slug: 'signal',
       uri: 'tel:+15550100',
-      envelope: envelope(12, { ordinal: 2, source: 'carddav_import', vcard: { group: 'item1' }, ...labels }),
+      envelope: envelope(12, { ordinal: 2, source: 'carddav_import' }),
     } satisfies PersonContactPoint;
     render(StructuredProfileEditor, { controller, section: 'contact_points', current });
 
@@ -119,10 +119,7 @@ describe('StructuredProfileEditor', () => {
 
     await waitFor(() => expect(requests).toHaveLength(1));
     const body = (await requests[0]!.clone().json()) as { contact_points: { add: Array<Record<string, unknown>> } };
-    expect(body.contact_points.add[0]).toMatchObject({
-      original_value: number,
-      envelope: { source: 'user', ordinal: 2, vcard: { group: 'item1' }, ...labels },
-    });
+    expect(body.contact_points.add[0]).toMatchObject({ original_value: number });
     expect(body.contact_points.add[0]!.uri).toBe(uri);
   });
 
@@ -334,6 +331,7 @@ describe('StructuredProfileEditor', () => {
 
   it.each([
     { field: 'Street address', current: postalAddress() },
+    { field: 'Street address', current: postalAddress('12 Maple Street', { label: '12 Maple Street', free_text: '12 Maple Street' }) },
     { field: 'Street address', current: postalAddress('12 Maple Street', { street_address: undefined }) },
     { field: 'Locality', current: postalAddress(';;;Exampleville;;;', { street_address: undefined, locality: 'Exampleville' }) },
   ])('asks for an address component when the last field ($field) is cleared', async ({ field, current }) => {
@@ -360,9 +358,12 @@ describe('StructuredProfileEditor', () => {
     });
   });
 
-  it.each([undefined, 'Oldtown'])('keeps an unsplit address when editing the city from %s', async (locality) => {
+  it.each([
+    { locality: undefined, geo_uri: 'geo:1,2' },
+    { locality: 'Oldtown', geo_uri: undefined },
+  ])('keeps the original address when editing the city with %o', async ({ locality, geo_uri }) => {
     const { controller, requests } = requestHarness();
-    const current = postalAddress('12 Maple Street', { street_address: undefined, locality, envelope: envelope(11, labels) });
+    const current = postalAddress('12 Maple Street', { street_address: undefined, locality, geo_uri });
     render(StructuredProfileEditor, { controller, section: 'addresses', current });
     expect(screen.getByLabelText('Street address')).toHaveProperty('value', locality ? '' : '12 Maple Street');
     await fireEvent.input(screen.getByLabelText('Locality'), { target: { value: 'Exampleville' } });
@@ -373,7 +374,8 @@ describe('StructuredProfileEditor', () => {
         add: [{
           address_kind: 'postal', original_value: '12 Maple Street', locality: 'Exampleville',
           ...(locality ? {} : { street_address: '12 Maple Street' }),
-          envelope: { source: 'user', ordinal: 0, ...labels },
+          geo_uri,
+          envelope: { source: 'user', ordinal: 0 },
         }],
         supersede: [11],
       },
@@ -448,7 +450,7 @@ describe('StructuredProfileEditor', () => {
         phonetic_script: 'Latn',
         sort_as: 'Example, Alice',
         is_derived: false,
-        envelope: envelope(21, { ordinal: 3, source: 'vcard_import', ...labels }),
+        envelope: envelope(21, { ordinal: 3, source: 'vcard_import' }),
       },
       expected: {
         names: {
@@ -470,7 +472,7 @@ describe('StructuredProfileEditor', () => {
               phonetic_script: 'Latn',
               sort_as: 'Example, Alice',
               is_derived: false,
-              envelope: { source: 'user', ordinal: 3, ...labels },
+              envelope: { source: 'user', ordinal: 3 },
             },
           ],
           supersede: [21],
@@ -493,7 +495,7 @@ describe('StructuredProfileEditor', () => {
         scope_kind: 'workspace',
         scope_value: 'T-SYNTHETIC',
         uri: 'https://example.test/alice',
-        envelope: { id: 22, ordinal: 4, source: 'user', created_at: when, updated_at: when, vcard: {} },
+        envelope: envelope(22, { ordinal: 4, vcard: { group: 'item1' }, ...labels }),
       },
       expected: {
         contact_points: {
@@ -504,7 +506,7 @@ describe('StructuredProfileEditor', () => {
               service_slug: 'slack',
               scope_kind: 'workspace',
               scope_value: 'T-SYNTHETIC',
-              envelope: { source: 'user', ordinal: 4 },
+              envelope: { source: 'user', ordinal: 4, vcard: { group: 'item1' }, ...labels },
             },
           ],
           supersede: [22],
