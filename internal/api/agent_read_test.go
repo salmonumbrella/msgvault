@@ -1536,7 +1536,7 @@ func TestAgentCalendarEventDiscovery(t *testing.T) {
 		paths := []string{fmt.Sprintf("messages/%d", id)}
 		if withEngine {
 			opts.Engine = query.NewEngine(st.DB(), st.IsPostgreSQL())
-			paths = append(paths, fmt.Sprintf("cli/message?id=%d", id), fmt.Sprintf("cli/message/thread?id=%d", id))
+			paths = append(paths, fmt.Sprintf("cli/message?id=%d", id))
 		}
 		srv := NewServerWithOptions(opts)
 		t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
@@ -1567,6 +1567,31 @@ func TestAgentCalendarEventDiscovery(t *testing.T) {
 			}
 			if !withEngine {
 				continue
+			}
+			for _, ref := range []string{fmt.Sprintf("id=%d", id), "thread_id=event"} {
+				for _, offset := range []int{0, 2} {
+					path := fmt.Sprintf("cli/message/thread?%s&offset=%d", ref, offset)
+					t.Run(fmt.Sprintf("%s/calendar=%t", path, allowed), func(t *testing.T) {
+						r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/"+path, nil)
+						r.Header.Set(apiprotocol.AgentTokenHeader, token)
+						w := httptest.NewRecorder()
+						srv.Router().ServeHTTP(w, r)
+						if !allowed {
+							assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+							return
+						}
+						require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+						var page query.ThreadPage
+						require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+						assert.Equal(t, "event", page.SourceConversationID)
+						assert.Equal(t, int64(1), page.Total)
+						if offset == 0 {
+							assert.Contains(t, w.Body.String(), "Board meeting")
+						} else {
+							assert.Empty(t, page.Messages)
+						}
+					})
+				}
 			}
 			for path, field := range map[string]string{
 				"messages": "", "messages/changes": "", "search?q=Board": "", "messages/filter": "",

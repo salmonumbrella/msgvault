@@ -856,16 +856,17 @@ func listThreadDefinition() toolDefinition {
 		ToolListThread,
 		"List visible archived messages in one conversation in chronological order (sent_at, undated last, then id). "+
 			"SQLite compares instants to the millisecond, with ties in message-ID order. "+
-			"Pass exactly one of id or source_message_id (any message in the thread) or thread_id (provider conversation ID, such as a Gmail threadId); "+
+			"Pass exactly one of id or source_message_id (a visible message in the thread) or thread_id (provider conversation ID, such as a Gmail threadId); "+
 			"add account when a provider ID exists in more than one account. "+
-			"Page with offset until has_more is false; total counts the whole conversation. "+
+			"Page with offset until has_more is false. The total counts visible messages across all pages. "+
+			"Without calendar.event.read, results omit calendar events and event-only threads return not found. "+
 			"has_raw marks messages whose original .eml can be fetched with export_eml. "+
 			"Messages deleted from the provider stay listed with deleted_from_source_at. "+
 			"last_sync_at is the account's latest sync activity: newer replies may not be archived yet. "+
 			"Hidden duplicates are excluded; last_sync_at does not establish conversation completeness.",
 		closedObject(map[string]*jsonschema.Schema{
-			"id":                    safeIDSchema("msgvault ID of any message in the conversation"),
-			contract.ArgSourceMsgID: stringSchema("Provider ID of any message in the conversation"),
+			"id":                    safeIDSchema("msgvault ID of a visible message in the conversation"),
+			contract.ArgSourceMsgID: stringSchema("Provider ID of a visible message in the conversation"),
 			contract.ArgThreadID:    stringSchema("Provider conversation ID"),
 			contract.ArgAccount:     stringSchema("Account identifier (email address) that narrows a provider-ID lookup"),
 			contract.ArgOffset:      nonNegativeIntegerSchema("Messages to skip (default 0)", 0),
