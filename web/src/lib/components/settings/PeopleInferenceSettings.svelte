@@ -127,6 +127,7 @@
         <legend>Archive source classes</legend>
         <Checkbox label="Conversation text" checked={allowedSources.includes('conversation_text')} onchange={(checked) => setSource('conversation_text', checked)} />
         <Checkbox label="Meeting text" checked={allowedSources.includes('meeting_text')} onchange={(checked) => setSource('meeting_text', checked)} />
+        <Checkbox label="Your notes" checked={allowedSources.includes('authored_note')} onchange={(checked) => setSource('authored_note', checked)} />
       </fieldset>
       <label>Archive data since (YYYY-MM-DD)<TextInput bind:value={sourceSince} placeholder="YYYY-MM-DD" required block /></label>
       <label>Archive data until (optional, YYYY-MM-DD)<TextInput bind:value={sourceUntil} placeholder="YYYY-MM-DD" block /></label>
@@ -134,7 +135,7 @@
         <RadioGroup legend="Sensitive archive content" name="sensitive-content" required
           value={sensitiveChoice} onchange={(value) => sensitiveChoice = value ?? ''}
           options={[{ value: 'allow', label: 'Allow sensitive content' }, { value: 'exclude', label: 'Exclude sensitive content' }]} />
-        <p>Real sweeps send archive text to this provider. Excluding sensitive content permits only the synthetic check.</p>
+        <p>Real sweeps send archive text to this provider, and capturing details sends the note you choose. Excluding sensitive content permits only the synthetic check.</p>
       </div>
       <label>Retention statement<TextInput bind:value={retentionPosture} required autocomplete="off" block /></label>
       <label>Training statement<TextInput bind:value={trainingPosture} required autocomplete="off" block /></label>
@@ -192,7 +193,12 @@
               <h4>Review archive disclosure</h4>
               <p>Source classes: {disclosure.allowed_sources.join(', ') || 'None'}</p>
               <p>Date bounds: {disclosure.source_since || 'Unbounded'} to {disclosure.source_until || 'Unbounded'}</p>
-              <p>Known facts: facts you entered, imported from contacts, or got from enrichment are sent with every request. The source and date limits do not apply to them.</p>
+              {#if disclosure.allowed_sources.some((source) => source !== 'authored_note')}
+                <p>Known facts: facts you entered, imported from contacts, or got from enrichment are sent with every sweep request. The source and date limits do not apply to them.</p>
+              {/if}
+              {#if disclosure.allowed_sources.includes('authored_note')}
+                <p>Your notes: only when you ask to capture details from a note, its text and date, the person's name, and your profile fields' names, descriptions and choices are sent. Messages and saved profile values are not sent with it.</p>
+              {/if}
               <p>Sensitive content: {disclosure.allow_sensitive ? 'Allowed' : 'Excluded'}</p>
               {#if disclosure.preset_id === 'shared'}
                 <p>Provider: the provider set in {disclosure.supplier_label}</p>

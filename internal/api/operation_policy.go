@@ -218,6 +218,9 @@ var operationPolicies = map[string]OperationPolicy{
 	"listPersonAttributes": {},
 	"setPersonAttribute":   {},
 
+	"captureDayEntry":          {},
+	"listPersonNoteCaptures":   {},
+	"decideNoteCapture":        {},
 	"generatePersonBrief":      {},
 	"getPersonBrief":           {},
 	"getPersonBriefEnrollment": {},

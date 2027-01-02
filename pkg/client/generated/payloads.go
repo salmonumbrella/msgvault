@@ -94,6 +94,8 @@ type GetRemoteImageBody = RemoteImageRequest
 
 type UpdateDayEntryBody = UpdateDailyNoteEntryRequest
 
+type CaptureDayEntryBody = CaptureDayEntryRequest
+
 type CreateDayEntryBody = CreateDailyNoteEntryRequest
 
 type StageDeletionBody = StageDeletionRequest
@@ -193,6 +195,8 @@ type StartVisualAttachmentBuildBody = VisualBuildRequest
 type RetireVisualAttachmentGenerationBody = VisualRetireRequest
 
 type RetryVisualAttachmentOwnerBody = VisualRetryRequest
+
+type DecideNoteCaptureBody = DecideNoteCaptureRequest
 
 type CreateOrganizationBody = OrganizationCreateBody
 

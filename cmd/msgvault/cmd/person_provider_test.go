@@ -694,19 +694,28 @@ func TestPersonProviderReverifySelectsDisabledNamedProfile(t *testing.T) {
 }
 
 func TestPersonProviderDisclosureDestination(t *testing.T) {
+	archive := []string{"Known facts:", "Person brief:", "- person_id"}
 	for _, test := range []struct {
 		name, preset, supplier, want, absent string
+		sources                              []peoplesweep.SourceClass
+		notes, archive                       bool
 	}{
-		{"shared", "shared", "Partner", "Provider: the provider set in Partner", "Destination:"},
-		{"other", "openai", "", "Destination: https://example.test/v1", "Provider: the provider set in"},
+		{"messages", "openai", "", "Destination: https://example.test/v1", "Provider: the provider set in", []peoplesweep.SourceClass{peoplesweep.SourceConversationText}, false, true},
+		{"both", "shared", "Partner", "Provider: the provider set in Partner", "Destination:", []peoplesweep.SourceClass{peoplesweep.SourceConversationText, peoplesweep.SourceAuthoredNote}, true, true},
+		{"notes", "openai", "", "Destination: https://example.test/v1", "Provider: the provider set in", []peoplesweep.SourceClass{peoplesweep.SourceAuthoredNote}, true, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var output bytes.Buffer
 			printPersonProviderDisclosure(&output, peoplesweep.ProviderProfile{
 				PresetID: test.preset, SupplierLabel: test.supplier, Endpoint: "https://example.test/v1",
+				AllowedSources: test.sources, DisclosedPacketFields: []string{"person_id"},
 			})
 			assert.Contains(t, output.String(), test.want)
 			assert.NotContains(t, output.String(), test.absent)
+			assert.Equal(t, test.notes, strings.Contains(output.String(), "its text and date, the person's name"))
+			for _, line := range archive {
+				assert.Equal(t, test.archive, strings.Contains(output.String(), line), line)
+			}
 		})
 	}
 }

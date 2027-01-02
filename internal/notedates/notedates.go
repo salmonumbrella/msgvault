@@ -165,6 +165,8 @@ func readWeekday(word string) time.Weekday {
 	return time.Sunday
 }
 
+const MaxReminderTitleRunes = 500
+
 // ReminderTitle removes the phrase and its connecting words, preserving
 // phrasal verbs such as "check in" on either side of the date.
 func ReminderTitle(text string, m Match) string {

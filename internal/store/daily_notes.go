@@ -205,57 +205,68 @@ func (s *Store) UpdateDailyNoteEntryContext(
 	}
 	var entry *DailyNoteEntry
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		// Lock the entry before reading the body and targets that this edit replaces.
-		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET updated_at = "+s.dialect.ContentChangedNow()+" WHERE id = ?", id); err != nil {
-			return err
-		}
-		old, err := loadDailyNoteEntryTx(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		body, kind := old.Body, old.Kind
-		if update.Body != nil {
-			body = strings.TrimSpace(*update.Body)
-		}
-		if body == "" {
-			return ErrDailyNoteBodyRequired
-		}
-		if update.Kind != nil {
-			kind = *update.Kind
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET body = ?, kind = ? WHERE id = ?", body, kind, id); err != nil {
-			return err
-		}
-		targets := update.PersonIDs
-		if targets == nil {
-			targets = old.PersonIDs
-		}
-		mentions := ParseNoteMentions(body)
-		previous := ParseNoteMentions(old.Body)
-		// Merges move targets without rewriting the original text.
-		mentions = slices.DeleteFunc(mentions, func(person int64) bool {
-			_, wasMentioned := slices.BinarySearch(previous, person)
-			_, stillTarget := slices.BinarySearch(old.PersonIDs, person)
-			return wasMentioned && !stillTarget
-		})
-		targets, err = s.lockDailyNoteTargetsTx(ctx, tx, slices.Concat(targets, mentions))
-		if err != nil {
-			return err
-		}
-		// Match the merge lock order: people before target rows.
-		if _, err := tx.ExecContext(ctx, "DELETE FROM daily_note_entry_persons WHERE entry_id = ?", id); err != nil {
-			return err
-		}
-		if err := insertDailyNoteTargetsTx(ctx, tx, id, targets); err != nil {
-			return err
-		}
-		entry, err = loadDailyNoteEntryTx(ctx, tx, id)
+		var err error
+		entry, err = s.updateDailyNoteEntryTx(ctx, tx, id, update)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return entry, nil
+}
+
+func (s *Store) updateDailyNoteEntryTx(ctx context.Context, tx *loggedTx, id int64, update DailyNoteEntryUpdate) (*DailyNoteEntry, error) {
+	if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
+		return nil, err
+	}
+	// Lock the entry before reading the body and targets that this edit replaces.
+	if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET updated_at = "+s.dialect.ContentChangedNow()+" WHERE id = ?", id); err != nil {
+		return nil, err
+	}
+	old, err := loadDailyNoteEntryTx(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	body, kind := old.Body, old.Kind
+	if update.Body != nil {
+		body = strings.TrimSpace(*update.Body)
+	}
+	if body == "" {
+		return nil, ErrDailyNoteBodyRequired
+	}
+	if update.Kind != nil {
+		kind = *update.Kind
+	}
+	targets := update.PersonIDs
+	if targets == nil {
+		targets = old.PersonIDs
+	}
+	mentions := ParseNoteMentions(body)
+	previous := ParseNoteMentions(old.Body)
+	// Merges move targets without rewriting the original text.
+	mentions = slices.DeleteFunc(mentions, func(person int64) bool {
+		_, wasMentioned := slices.BinarySearch(previous, person)
+		_, stillTarget := slices.BinarySearch(old.PersonIDs, person)
+		return wasMentioned && !stillTarget
+	})
+	targets, err = s.lockDailyNoteTargetsTx(ctx, tx, slices.Concat(targets, mentions))
+	if err != nil {
+		return nil, err
+	}
+	if old.Body == body && old.Kind == kind && slices.Equal(old.PersonIDs, targets) {
+		return old, nil
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET body=?,kind=?,revision=revision+1 WHERE id=?", body, kind, id); err != nil {
+		return nil, err
+	}
+	// Match the merge lock order: people before target rows.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM daily_note_entry_persons WHERE entry_id = ?", id); err != nil {
+		return nil, err
+	}
+	if err := insertDailyNoteTargetsTx(ctx, tx, id, targets); err != nil {
+		return nil, err
+	}
+	return loadDailyNoteEntryTx(ctx, tx, id)
 }
 
 type NoteTarget struct {

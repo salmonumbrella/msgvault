@@ -86,57 +86,60 @@ func TestPersonSweepBatchPurposeMigrationPreservesExtractionRowsAndAdmitsBriefCa
 	_, err = f.Work.ReservePersonSweepBudget(t.Context(), repairRequest)
 	requirements.NoError(err)
 
-	installLegacyPersonSweepBatchPurpose(t, f.Store)
-	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		`INSERT INTO person_sweep_batches
-			(attempt_id, batch_ordinal, call_ordinal, purpose, utc_day, reservation_id,
-			 budget_fingerprint, input_hash, item_count, status,
-			 reserved_requests, reserved_input_tokens, reserved_output_tokens,
-			 reserved_cost_micro_usd)
-		 VALUES (?, 1, 0, 'brief', ?, 'brief-before-migration', 'budget', ?, 0, 'reserved', 1, 1, 1, 2)`),
-		f.AttemptID, testSweepUTCDate, strings.Repeat("a", 64))
-	requirements.Error(err, "the legacy constraint must reject a brief call")
+	ctx, st := t.Context(), f.Store
+	insert := func(batch, ordinal int, purpose string) error {
+		_, err := st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_sweep_batches
+ (attempt_id,batch_ordinal,call_ordinal,purpose,utc_day,reservation_id,budget_fingerprint,input_hash,item_count,status,reserved_requests,reserved_input_tokens,reserved_output_tokens,reserved_cost_micro_usd)
+ VALUES (?,?,?,?,?,?,'budget',?,1,'reserved',1,10,10,10)`), f.AttemptID, batch, ordinal, purpose, testSweepUTCDate, purpose, strings.Repeat("a", 64))
+		return err
+	}
+	upgrade := func(marker string) {
+		t.Helper()
+		_, err := st.DB().ExecContext(ctx, st.Rebind("DELETE FROM applied_migrations WHERE name = ?"), marker)
+		requirements.NoError(err)
+		requirements.NoError(st.InitSchema())
+	}
+	checkRows := func(want ...string) {
+		t.Helper()
+		rows, err := st.DB().QueryContext(ctx, st.Rebind(`SELECT purpose FROM person_sweep_batches
+			WHERE attempt_id = ? ORDER BY batch_ordinal, call_ordinal`), f.AttemptID)
+		requirements.NoError(err)
+		defer func() { requirements.NoError(rows.Close()) }()
+		var got []string
+		for rows.Next() {
+			var purpose string
+			requirements.NoError(rows.Scan(&purpose))
+			got = append(got, purpose)
+		}
+		requirements.NoError(rows.Err())
+		checks.Equal(want, got)
+	}
 
-	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		`DELETE FROM applied_migrations WHERE name = ?`), "person_sweep_batch_purpose_v2")
+	// A fresh archive already accepts both note capture coordinates.
+	requirements.NoError(insert(2, 0, "note_capture"))
+	requirements.NoError(insert(2, 1, "note_capture_repair"))
+	_, err = st.DB().ExecContext(ctx, st.Rebind(
+		"DELETE FROM person_sweep_batches WHERE attempt_id = ? AND batch_ordinal = 2"), f.AttemptID)
 	requirements.NoError(err)
-	requirements.NoError(f.Store.InitSchema())
 
-	var rowCount, repairCount int
-	requirements.NoError(f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`
-		SELECT COUNT(*), SUM(CASE WHEN purpose = 'repair' THEN 1 ELSE 0 END)
-		FROM person_sweep_batches WHERE attempt_id = ?`), f.AttemptID).Scan(&rowCount, &repairCount))
-	checks.Equal(2, rowCount, "the migration must preserve every extraction call")
-	checks.Equal(1, repairCount)
+	installLegacyPersonSweepBatchPurpose(t, st)
+	requirements.Error(insert(1, 0, "brief"))
+	upgrade("person_sweep_batch_purpose_v2")
+	checkRows("primary", "repair")
+	requirements.NoError(insert(1, 0, "brief"))
+	requirements.NoError(insert(1, 1, "brief_repair"))
+	requirements.Error(insert(2, 0, "brief_repair"))
+	requirements.Error(insert(2, 0, "note_capture"))
+	requirements.Error(insert(2, 1, "note_capture_repair"))
+	upgrade("person_sweep_batch_purpose_v2")
+	checkRows("primary", "repair", "brief", "brief_repair")
 
-	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		`INSERT INTO person_sweep_batches
-			(attempt_id, batch_ordinal, call_ordinal, purpose, utc_day, reservation_id,
-			 budget_fingerprint, input_hash, item_count, status,
-			 reserved_requests, reserved_input_tokens, reserved_output_tokens,
-			 reserved_cost_micro_usd)
-		 VALUES (?, 1, 0, 'brief', ?, 'brief-after-migration', 'budget', ?, 0, 'reserved', 1, 1, 1, 2)`),
-		f.AttemptID, testSweepUTCDate, strings.Repeat("a", 64))
-	requirements.NoError(err, "the migrated constraint must admit a brief call")
-	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		`INSERT INTO person_sweep_batches
-			(attempt_id, batch_ordinal, call_ordinal, purpose, utc_day, reservation_id,
-			 budget_fingerprint, input_hash, item_count, status,
-			 reserved_requests, reserved_input_tokens, reserved_output_tokens,
-			 reserved_cost_micro_usd)
-		 VALUES (?, 2, 0, 'brief_repair', ?, 'misplaced', 'budget', ?, 0, 'reserved', 1, 1, 1, 2)`),
-		f.AttemptID, testSweepUTCDate, strings.Repeat("b", 64))
-	requirements.Error(err, "a brief repair still belongs on call ordinal 1")
-
-	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		`DELETE FROM applied_migrations WHERE name = ?`), "person_sweep_batch_purpose_v2")
-	requirements.NoError(err)
-	requirements.NoError(f.Store.InitSchema(), "the migration must be idempotent")
-	var finalRows int
-	requirements.NoError(f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`
-		SELECT COUNT(*) FROM person_sweep_batches WHERE attempt_id = ?`),
-		f.AttemptID).Scan(&finalRows))
-	checks.Equal(3, finalRows)
+	upgrade("person_sweep_batch_purpose_v3")
+	requirements.NoError(insert(2, 0, "note_capture"))
+	requirements.NoError(insert(2, 1, "note_capture_repair"))
+	requirements.Error(insert(3, 1, "note_capture"))
+	requirements.Error(insert(3, 0, "note_capture_repair"))
+	checkRows("primary", "repair", "brief", "brief_repair", "note_capture", "note_capture_repair")
 }
 
 func TestPersonSweepBudgetJournalsBriefCallsAfterExtraction(t *testing.T) {

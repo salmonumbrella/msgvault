@@ -16,6 +16,7 @@ func (s *Server) directoryHandler() *directory.Handler {
 		ClockNow:             s.clockNow,
 		Store:                s.store,
 		Agenda:               s.personAgendaOperations,
+		CaptureRunner:        s.noteCaptureRunnerFunc,
 		BriefGenerator:       s.personBriefGeneratorFunc,
 		SenderAuth:           s.senderAuth,
 		Config:               s.cfg,

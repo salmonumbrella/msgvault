@@ -201,6 +201,15 @@ func (u UpdateDayEntryPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(u))
 }
 
+type CaptureDayEntryPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (c CaptureDayEntryPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
 type GetActivityDayPath struct {
 	// Date Exact local calendar date
 	Date string `json:"date" validate:"required"`
@@ -480,6 +489,15 @@ type UnlinkMessageTaskPath struct {
 
 func (u UnlinkMessageTaskPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(u))
+}
+
+type DecideNoteCapturePath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (d DecideNoteCapturePath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
 type GetOperationRunPath struct {
@@ -834,6 +852,11 @@ type ListPersonMergesPath struct {
 }
 
 type GetPersonNetworkPath struct {
+	// ID Durable person ID
+	ID int64 `json:"id"`
+}
+
+type ListPersonNoteCapturesPath struct {
 	// ID Durable person ID
 	ID int64 `json:"id"`
 }

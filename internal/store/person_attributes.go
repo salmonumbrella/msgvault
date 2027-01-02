@@ -135,52 +135,51 @@ func (s *Store) SetPersonAttributeValueContext(
 	}
 	write, err := s.runAttributeWrite(ctx, "set person attribute value", input.DryRun,
 		func(tx *loggedTx, now time.Time) (*attributeValueWrite, error) {
-			activeFrom, err := attributeActiveFrom(input.ActiveFrom, input.ActiveUntil, now)
+			definition, err := s.lockPersonAttributeDefinitionTx(ctx, tx, input.PersonID, input.DefinitionSlug)
 			if err != nil {
 				return nil, err
 			}
-			if err := s.lockPersonFactAttributeTx(
-				ctx, tx, input.PersonID, input.DefinitionSlug); err != nil {
-				return nil, err
-			}
-			definition, err := s.getAttributeDefinitionBySlugTx(
-				ctx, tx, AttributeObjectPerson, input.DefinitionSlug)
-			if err != nil {
-				return nil, err
-			}
-			if err := s.lockEmploymentPeopleTx(ctx, tx, input.PersonID); err != nil {
-				return nil, err
-			}
-			inferenceProjectionBefore, err := s.captureInferenceExportPeopleTx(ctx, tx, input.PersonID)
-			if err != nil {
-				return nil, fmt.Errorf("load inference export projection before attribute write: %w", err)
-			}
-			write, err := s.setAttributeValueTx(ctx, tx, personAttributeOwner,
-				*definition, personAttributeInput(input), activeFrom, now)
-			if err != nil {
-				return nil, err
-			}
-			if input.Source.IsDeclared() {
-				if err := s.appendManualPersonFactAttributePinTx(
-					ctx, tx, *definition, input.PersonID, personAttributeActor(input.Actor, input.Source)); err != nil {
-					return nil, err
-				}
-			}
-			if err := s.bumpPersonVCardProjectionsTx(ctx, tx, input.PersonID); err != nil {
-				return nil, err
-			}
-			if provenanceIsInferred(input.Source) {
-				if err := s.invalidateInferenceExportChangesTx(ctx, tx, inferenceProjectionBefore); err != nil {
-					return nil, err
-				}
-			} else if err := s.invalidateInferenceFullNameExposureChangesTx(
-				ctx, tx, inferenceProjectionBefore,
-			); err != nil {
-				return nil, err
-			}
-			return write, nil
+			return s.writePersonAttributeTx(ctx, tx, *definition, input, now)
 		})
 	return write.person(), err
+}
+
+func (s *Store) writePersonAttributeTx(ctx context.Context, tx *loggedTx, definition AttributeDefinition, input PersonAttributeValueInput, now time.Time) (*attributeValueWrite, error) {
+	activeFrom, err := attributeActiveFrom(input.ActiveFrom, input.ActiveUntil, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.lockEmploymentPeopleTx(ctx, tx, input.PersonID); err != nil {
+		return nil, err
+	}
+	inferenceProjectionBefore, err := s.captureInferenceExportPeopleTx(ctx, tx, input.PersonID)
+	if err != nil {
+		return nil, fmt.Errorf("load inference export projection before attribute write: %w", err)
+	}
+	write, err := s.setAttributeValueTx(ctx, tx, personAttributeOwner,
+		definition, personAttributeInput(input), activeFrom, now)
+	if err != nil {
+		return nil, err
+	}
+	if input.Source.IsDeclared() {
+		if err := s.appendManualPersonFactAttributePinTx(
+			ctx, tx, definition, input.PersonID, personAttributeActor(input.Actor, input.Source)); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.bumpPersonVCardProjectionsTx(ctx, tx, input.PersonID); err != nil {
+		return nil, err
+	}
+	if provenanceIsInferred(input.Source) {
+		if err := s.invalidateInferenceExportChangesTx(ctx, tx, inferenceProjectionBefore); err != nil {
+			return nil, err
+		}
+	} else if err := s.invalidateInferenceFullNameExposureChangesTx(
+		ctx, tx, inferenceProjectionBefore,
+	); err != nil {
+		return nil, err
+	}
+	return write, nil
 }
 
 func (s *Store) setPersonAttributeValueTx(
@@ -246,12 +245,7 @@ func (s *Store) SupersedePersonAttributeValueContext(
 	}
 	write, err := s.runAttributeWrite(ctx, "supersede person attribute value", input.DryRun,
 		func(tx *loggedTx, now time.Time) (*attributeValueWrite, error) {
-			if err := s.lockPersonFactAttributeTx(
-				ctx, tx, input.PersonID, input.DefinitionSlug); err != nil {
-				return nil, err
-			}
-			definition, err := s.getAttributeDefinitionBySlugTx(
-				ctx, tx, AttributeObjectPerson, input.DefinitionSlug)
+			definition, err := s.lockPersonAttributeDefinitionTx(ctx, tx, input.PersonID, input.DefinitionSlug)
 			if err != nil {
 				return nil, err
 			}
@@ -281,16 +275,16 @@ func (s *Store) SupersedePersonAttributeValueContext(
 	return write.person(), err
 }
 
-// lockPersonFactAttributeTx joins attribute writes to the same
+// lockPersonAttributeDefinitionTx joins attribute writes to the same
 // generation-then-target lock order used by automatic fact resolution. The
 // initial definition lookup is intentionally unlocked: taking its row lock
 // before these advisory locks would invert the automatic resolver's order.
-func (s *Store) lockPersonFactAttributeTx(
+func (s *Store) lockPersonAttributeDefinitionTx(
 	ctx context.Context, tx *loggedTx, personID int64, definitionSlug string,
-) error {
+) (*AttributeDefinition, error) {
 	if err := s.lockProfileIdentityKeyTxContext(
 		ctx, tx, "person-fact-generation", personID); err != nil {
-		return err
+		return nil, err
 	}
 	var targetKey string
 	err := tx.QueryRowContext(ctx, `
@@ -298,13 +292,16 @@ func (s *Store) lockPersonFactAttributeTx(
 		WHERE object_type = ? AND slug = ?
 	`, string(AttributeObjectPerson), definitionSlug).Scan(&targetKey)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrAttributeDefinitionNotFound
+		return nil, ErrAttributeDefinitionNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("resolve person fact target for attribute %s: %w", definitionSlug, err)
+		return nil, fmt.Errorf("resolve person fact target for attribute %s: %w", definitionSlug, err)
 	}
-	return s.lockProfileIdentityKeyTxContext(
-		ctx, tx, "person-fact-target", personID, personfacts.TargetAttribute, targetKey)
+	if err := s.lockProfileIdentityKeyTxContext(
+		ctx, tx, "person-fact-target", personID, personfacts.TargetAttribute, targetKey); err != nil {
+		return nil, err
+	}
+	return s.getAttributeDefinitionBySlugTx(ctx, tx, AttributeObjectPerson, definitionSlug)
 }
 
 func personFactAttributeTargetRef(definition AttributeDefinition) (personfacts.TargetRef, error) {

@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -51,6 +52,21 @@ func newPeopleSweepScheduledRun(
 			Limit: cfg.People.Sweep.WorkBatchSize,
 		})
 		return err
+	}
+}
+
+func newNoteCaptureManualRun(cfg *config.Config, st *store.Store) directory.NoteCaptureRunner {
+	return func(ctx context.Context, personID, entryID int64) (*store.NoteCapture, error) {
+		worker, err := newProductionPersonSweepWorker(cfg, st, os.LookupEnv)
+		if err != nil {
+			slog.ErrorContext(ctx, "failed to create note capture worker", "error", err)
+			return nil, peoplesweep.ErrNoteCaptureNotConfigured
+		}
+		id, err := worker.CaptureNote(ctx, st, personID, entryID)
+		if err != nil {
+			return nil, err
+		}
+		return st.GetNoteCaptureContext(ctx, id)
 	}
 }
 

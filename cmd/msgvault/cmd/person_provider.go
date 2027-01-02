@@ -2256,11 +2256,19 @@ func writePersonSemanticProviderStatuses(w io.Writer, statuses []personSemanticP
 // the "last time we talked" brief sends recent archive text the person wrote to
 // the same provider, under the same profile and the same consent.
 const personFactProviderDisclosureLine = "Known facts: facts you entered, imported from contacts, or got from " +
-	"enrichment are sent with every request; the source and date limits do not apply to them."
+	"enrichment are sent with every sweep request; the source and date limits do not apply to them."
 
 const personBriefProviderDisclosureLine = "Person brief: recent verbatim messages the " +
 	"person wrote, from the conversation lane only, are sent to the same " +
 	"provider under this consent"
+
+const personNoteProviderDisclosureLine = "Your notes: only when you ask to capture details from a note, its text and date, " +
+	"the person's name, and your profile fields' names, descriptions and choices are sent. " +
+	"Messages and saved profile values are not sent with it."
+
+func readsArchiveText(profile peoplesweep.ProviderProfile) bool {
+	return !slices.Equal(profile.AllowedSources, []peoplesweep.SourceClass{peoplesweep.SourceAuthoredNote})
+}
 
 func printPersonProviderPolicyBase(w io.Writer, profile peoplesweep.ProviderProfile) {
 	dateRange := profile.SourceSince + " through " + profile.SourceUntil
@@ -2299,7 +2307,9 @@ func printPersonProviderPolicyBase(w io.Writer, profile peoplesweep.ProviderProf
 		profile.RetentionPosture, profile.TrainingPosture)
 	_, _ = fmt.Fprintf(w, "Allowed sources: %s\n", strings.Join(sources, ", "))
 	_, _ = fmt.Fprintf(w, "Source dates: %s\n", dateRange)
-	_, _ = fmt.Fprintln(w, personFactProviderDisclosureLine)
+	if readsArchiveText(profile) {
+		_, _ = fmt.Fprintln(w, personFactProviderDisclosureLine)
+	}
 	_, _ = fmt.Fprintf(w, "Sensitive content: %s\n", sensitive)
 }
 
@@ -2307,6 +2317,12 @@ func printPersonProviderDisclosure(w io.Writer, profile peoplesweep.ProviderProf
 	printPersonProviderPolicyBase(w, profile)
 	_, _ = fmt.Fprintf(w, "Packet renderer: %s\n", profile.PacketRendererPolicy)
 	_, _ = fmt.Fprintf(w, "Extraction program fingerprint: %s\n", profile.ProgramFingerprint)
+	if slices.Contains(profile.AllowedSources, peoplesweep.SourceAuthoredNote) {
+		_, _ = fmt.Fprintln(w, personNoteProviderDisclosureLine)
+	}
+	if !readsArchiveText(profile) {
+		return
+	}
 	_, _ = fmt.Fprintln(w, personBriefProviderDisclosureLine)
 	_, _ = fmt.Fprintln(w, "Disclosed packet field classes:")
 	for _, field := range profile.DisclosedPacketFields {

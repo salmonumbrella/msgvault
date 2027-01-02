@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-24"
+last_edited: "2027-01-01"
 title: Profile Automation
 description: Maintain tracked people's profile facts from archive evidence and inspect why a value changed.
 ---
@@ -263,6 +263,111 @@ profile that has never been approved.
 
 Revoking sweep consent does not revoke the separate consent for semantic
 person embeddings or external enrichment.
+
+## Capture details from a note
+
+On unreleased `main`, you can turn a [dated note](people.md#keep-dated-notes)
+into profile details. Your people provider reads one note and suggests what to
+save, quoting the note's exact words for each suggestion. Nothing is saved to
+the profile until you accept it. Capture works from the command line and the
+[API](../api-server.md#note-captures).
+
+### Allow a provider to read your notes
+
+Notes stay off until you allow them for a provider. The provider must also
+allow sensitive text, and its dates must include the note's date.
+
+- **New provider:** in **Settings → People**, select **Your notes** under
+  **Archive source classes** when you add the provider. With
+  `person provider add`, pass `--source authored_note` and
+  `--allow-sensitive`. Then check the provider, grant consent, and select it as
+  described in [Configure a provider](#configure-a-provider).
+- **Existing provider:** use `person provider set` on the daemon host. The
+  `--source` list replaces the old one, so repeat every source you want to
+  keep:
+
+```bash
+msgvault person provider set glm --source conversation_text \
+  --source meeting_text --source authored_note --allow-sensitive --yes
+msgvault person provider consent glm
+msgvault person provider consent glm --yes
+msgvault daemon restart
+```
+
+`set` checks the provider and revokes its old consent. The first `consent`
+command shows what you are agreeing to, including what a capture sends, and the
+second grants it. Sweeps and briefs never read your dated notes, even when notes
+are allowed. If `authored_note` is the only source, `person sweep run` reports
+that there is nothing to sweep. With only notes allowed, msgvault won't refresh
+or withdraw existing briefs or details from messages until you allow conversation
+or meeting text again, but you can drop a brief with
+`msgvault person brief reject <person-id>`.
+
+### Capture and review
+
+1. Find the note's ID. The timeline shows it beside each note, such as
+   `[note:42]`:
+
+   ```bash
+   msgvault timeline --with person:7 --date 2026-12-30
+   ```
+
+2. Capture the note for a person linked to it. You don't need to track them:
+
+   ```bash
+   msgvault person note capture 42 --person 7
+   ```
+
+   ```text
+   Capture 9 for person 7 (proposed)
+   1. date birthday May 14 (now May 15) — "birthday is May 14" [pending]
+   2. category wine — "loves natural wine" [pending]
+   3. reminder Send the photos due 2027-01-05 — "Send the photos next Tuesday" [pending]
+   4. mention Sam — "met Sam" [pending]
+   Decide with msgvault person note decide 9 --accept 4=<person-id> or --reject <item-id>
+   ```
+
+3. Accept or reject items by number. To accept a mention, add the ID of the
+   saved person it refers to. Here, `4=17` links the note to person 17:
+
+   ```bash
+   msgvault person note decide 9 --accept 1,3,4=17 --reject 2
+   ```
+
+Items you leave out stay pending. Run `msgvault person note list 7 --status proposed`
+to read those suggestions again without calling the provider. Omit `--status proposed`
+to see all recent captures for person 7. Add `--json` for JSON output.
+
+Each saved field, date, category, and reminder records which note it came from.
+
+`now` shows the value the profile had when you captured the note. Accepting
+replaces a birthday or a field that holds one value, and the old value stays in
+history. Other dates, categories, and fields that hold several values gain an
+entry. Relative dates in reminders count from the note's date. If msgvault
+left out suggestions, such as those whose quote isn't in the note, the output
+says how many.
+
+### What the provider receives
+
+Each capture sends the note's text and date, the person's name, and the list of
+profile fields the provider can suggest, with their descriptions and choices.
+Names you mentioned in the note are part of its text. Your other notes,
+messages, and the profile's current values are not sent.
+
+If the provider's answer is invalid, msgvault asks it once more. Both requests
+count toward your [people budgets](../configuration.md#peoplesweepbudgets).
+
+### If something changed
+
+- **You edited the note, or its linked people changed:** the capture becomes
+  `stale`. You can still reject items, but accepting one saves nothing. Capture
+  the note again.
+- **The profile value changed after the capture:** that item shows
+  `changed_since_capture` and isn't saved. Capture the note again.
+- **The profile already has the value:** the item shows `already_present`, and
+  nothing is added twice.
+- **You deleted the note:** its captures are deleted too. Details you accepted
+  stay on the profile.
 
 ## Run and inspect a sweep
 

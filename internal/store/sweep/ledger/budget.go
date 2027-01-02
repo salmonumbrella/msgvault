@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	BatchRunning   = "running"
-	BatchFailed    = "failed"
-	BatchCancelled = "cancelled"
+	NoteCaptureAttemptSQL = "lease_fence = 0 AND cursor_envelope_json = '[]'"
+	BatchRunning          = "running"
+	BatchFailed           = "failed"
+	BatchCancelled        = "cancelled"
 )
 
 type Attempt struct {
@@ -26,6 +27,7 @@ type Attempt struct {
 	Status              peoplesweep.AttemptStatus
 	FailureClass        peoplesweep.FailureClass
 	leaseCurrent        bool
+	NoteCapture         bool
 }
 
 func LockAttempt(
@@ -37,7 +39,7 @@ func LockAttempt(
 			return Attempt{}, fmt.Errorf("lock person sweep attempt: %w", err)
 		}
 	}
-	query := `SELECT run_id, person_id, lease_fence, provider_fingerprint, status, failure_class
+	query := `SELECT run_id, person_id, lease_fence, provider_fingerprint, status, failure_class, ` + NoteCaptureAttemptSQL + `
 	          FROM person_sweep_attempts WHERE id = ?`
 	if tx.Postgres {
 		query += " FOR UPDATE"
@@ -45,7 +47,7 @@ func LockAttempt(
 	var attempt Attempt
 	if err := tx.QueryRowContext(ctx, query, attemptID).Scan(&attempt.RunID,
 		&attempt.PersonID, &attempt.LeaseFence, &attempt.ProviderFingerprint,
-		&attempt.Status, &attempt.FailureClass); err != nil {
+		&attempt.Status, &attempt.FailureClass, &attempt.NoteCapture); err != nil {
 		return Attempt{}, fmt.Errorf("load person sweep attempt: %w", err)
 	}
 	return attempt, nil
@@ -138,6 +140,8 @@ func RepairPurpose(leadPurpose string) (string, bool) {
 	switch leadPurpose {
 	case peoplesweep.ProviderCallPurposePrimary:
 		return peoplesweep.ProviderCallPurposeRepair, true
+	case peoplesweep.ProviderCallPurposeNoteCapture:
+		return peoplesweep.ProviderCallPurposeNoteCaptureRepair, true
 	case peoplesweep.ProviderCallPurposeBrief:
 		return peoplesweep.ProviderCallPurposeBriefRepair, true
 	default:

@@ -333,6 +333,10 @@ var registry = map[string]TableSpec{
 		TableName: "person_reminders", KeyColumn: "id", Snapshot: true,
 		PersonReferences: []Reference{directPersonReference(PersonIDColumn)},
 	},
+	"person_note_captures": {
+		TableName: "person_note_captures", KeyColumn: "id", Snapshot: true,
+		PersonReferences: []Reference{directPersonReference(PersonIDColumn)},
+	},
 	"person_dates": {
 		TableName: "person_dates", KeyColumn: "id", Snapshot: true,
 		PersonReferences: []Reference{directPersonReference("person_id")},

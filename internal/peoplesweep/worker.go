@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -456,6 +457,9 @@ func (w *Worker) Run(ctx context.Context, request RunRequest) (RunResult, error)
 		if err := w.refuseForcedBrief(ctx, request.PersonID, profile); err != nil {
 			return RunResult{}, err
 		}
+	}
+	if len(profile.AllowedSources) == 0 {
+		return RunResult{}, nil
 	}
 	limit := request.Limit
 	if limit <= 0 || limit > w.Config.WorkBatchSize {
@@ -1317,6 +1321,8 @@ func (w *Worker) ready(ctx context.Context) (ProviderProfile, personfacts.Catalo
 	if err != nil {
 		return ProviderProfile{}, personfacts.Catalog{}, time.Time{}, err
 	}
+	// Notes require a manual capture. Keep the full consent fingerprint.
+	profile.AllowedSources = slices.DeleteFunc(slices.Clone(profile.AllowedSources), func(source SourceClass) bool { return source == SourceAuthoredNote })
 	return profile, catalog, w.now(), nil
 }
 

@@ -116,6 +116,7 @@ const (
 	// v2: the provider call journal accepts the person brief purposes
 	// alongside the extraction pair.
 	migrationPersonSweepBatchPurposeV2 = "person_sweep_batch_purpose_v2"
+	migrationPersonSweepBatchPurposeV3 = "person_sweep_batch_purpose_v3"
 	// The fact ledger records a claim the person brief proposed with its own
 	// origin, and an attempt records why a brief call produced no version.
 	migrationPersonFactClaimOriginBrief     = "person_fact_claim_origin_brief_v1"

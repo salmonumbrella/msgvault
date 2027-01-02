@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/msgvault/internal/peoplesweep"
 	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/store/dbcore"
+	"go.kenn.io/msgvault/internal/store/sweep/ledger"
 )
 
 // RecoverPersonSweepRunsContext reclaims daemon-owned sweep leases through
@@ -72,6 +73,12 @@ func (s *Store) RecoverPersonSweepRunsContext(ctx context.Context) (int64, error
 				s.db.Now()), lease.personID); err != nil {
 				return fmt.Errorf("release recovered person sweep lease: %w", err)
 			}
+		}
+		if err := s.finalizeAbandonedAttempts(ctx, tx, ledger.NoteCaptureAttemptSQL); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE person_note_captures SET status='failed', failure_class='lease_lost' WHERE status='running'"); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, fmt.Sprintf(`UPDATE person_sweep_runs SET
 			status = CASE WHEN success_count > 0 THEN 'partial' ELSE 'failed' END,
@@ -275,7 +282,7 @@ func (s *Store) PersonSweepOperationalStatus(
 	attemptErr := s.db.QueryRowContext(ctx, `
 		SELECT failure_class, COALESCE(completed_at, started_at)
 		FROM person_sweep_attempts
-		WHERE failure_class <> ''
+		WHERE failure_class <> '' AND NOT (`+ledger.NoteCaptureAttemptSQL+`)
 		ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT 1`,
 	).Scan(&attemptFailure, &attemptFailedAt)
 	if attemptErr != nil && !errors.Is(attemptErr, sql.ErrNoRows) {

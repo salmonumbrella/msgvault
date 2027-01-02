@@ -1340,6 +1340,11 @@ func (g GetPersonNetworkQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
+type ListPersonNoteCapturesQuery struct {
+	// Status Filter by capture status
+	Status *string `json:"status,omitempty"`
+}
+
 type AppendPersonNoteQuery struct {
 	// DryRun Validate and preview without writing
 	DryRun *bool `json:"dry_run,omitempty"`

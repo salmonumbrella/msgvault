@@ -296,10 +296,9 @@ func writeEntry(b *strings.Builder, e Entry, loc *time.Location, showDate bool) 
 			if dateLabel == "" {
 				dateLabel = localTime.Format(time.DateOnly)
 			}
-			fmt.Fprintf(b, "%s %s [note] %s\n", marker, dateLabel, n.Body.Text)
-			return
+			marker += " " + dateLabel
 		}
-		fmt.Fprintf(b, "%s [note] %s\n", marker, n.Body.Text)
+		fmt.Fprintf(b, "%s [%s] %s\n", marker, e.Ref, n.Body.Text)
 	}
 }
 

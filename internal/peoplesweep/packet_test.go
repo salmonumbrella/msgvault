@@ -306,7 +306,7 @@ func packetTestEvidence(messageID int64, lane SourceClass, excerpt string) Evide
 		SourceMessageID: "source-message", SpanEnd: len([]rune(excerpt)),
 	}
 	switch lane {
-	case SourceConversationText, SourceMeetingText:
+	case SourceConversationText, SourceMeetingText, SourceAuthoredNote:
 	case SourceDocumentText:
 		ref.AttachmentID = messageID + 100
 		ref.OccurrenceKey = "occurrence"

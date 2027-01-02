@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/msgvault/internal/peoplesweep"
 	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/store/dbcore"
+	"go.kenn.io/msgvault/internal/store/sweep/ledger"
 )
 
 // ErrOperationRunNotFound reports that a valid operation run ID has no row in
@@ -522,6 +523,7 @@ func (l *Log) personSweepOperationPositionCondition(
 
 func personSweepOperationStatusQuery(columns, textCollation, condition string) string {
 	return `SELECT ` + columns + ` FROM person_sweep_runs r WHERE ` + condition +
+		` AND NOT EXISTS (SELECT 1 FROM person_sweep_attempts a WHERE a.run_id = r.id AND ` + ledger.NoteCaptureAttemptSQL + `)` +
 		` ORDER BY r.started_at DESC, r.id` + textCollation + ` DESC LIMIT 1`
 }
 

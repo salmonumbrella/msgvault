@@ -120,17 +120,20 @@ func BriefJSONSchema() jsontext.Value {
 // BriefProgramFingerprint identifies the frozen brief instructions and schema
 // exactly as ProgramFingerprint identifies the extraction program.
 func BriefProgramFingerprint() string {
+	return structuredFingerprint(BriefProgramID, BriefProgramVersion, briefProgramText, briefSchema)
+}
+func structuredFingerprint(id, version, instructions string, schema jsontext.Value) string {
 	canonical, err := json.Marshal(struct {
 		ProgramID      string         `json:"program_id"`
 		ProgramVersion string         `json:"program_version"`
 		Instructions   string         `json:"instructions"`
 		Schema         jsontext.Value `json:"schema"`
 	}{
-		ProgramID: BriefProgramID, ProgramVersion: BriefProgramVersion,
-		Instructions: briefProgramText, Schema: briefSchema,
+		ProgramID: id, ProgramVersion: version,
+		Instructions: instructions, Schema: schema,
 	}, json.Deterministic(true))
 	if err != nil {
-		panic("marshal frozen person brief program: " + err.Error())
+		panic("marshal frozen structured program: " + err.Error())
 	}
 	digest := sha256.Sum256(canonical)
 	return hex.EncodeToString(digest[:])

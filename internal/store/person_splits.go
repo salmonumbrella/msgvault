@@ -348,6 +348,9 @@ func (s *Store) splitPersonMergeOnce(
 					personmerge.ErrSplitParticipants)
 			}
 		}
+		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET revision=revision+1 WHERE id IN (SELECT entry_id FROM daily_note_entry_persons WHERE person_id=?)", newPersonID); err != nil {
+			return err
+		}
 		var ownershipQuery strings.Builder
 		ownershipQuery.WriteString(`UPDATE carddav_resources SET owns_display_name = FALSE WHERE person_id = ?`)
 		ownershipArgs := []any{newPersonID}

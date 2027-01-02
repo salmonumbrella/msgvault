@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go.kenn.io/msgvault/internal/notedates"
 )
 
 // PersonReminder includes the current display name and the date after any snooze.
@@ -73,7 +75,7 @@ func scanReminder(row scanner) (*PersonReminder, error) {
 }
 
 func validReminderTitle(title string) bool {
-	return title != "" && utf8.RuneCountInString(title) <= 500
+	return title != "" && utf8.RuneCountInString(title) <= notedates.MaxReminderTitleRunes
 }
 
 func (s *Store) CreatePersonReminderContext(ctx context.Context, input PersonReminderInput) (*PersonReminder, error) {
@@ -84,56 +86,61 @@ func (s *Store) CreatePersonReminderContext(ctx context.Context, input PersonRem
 	}
 	var result *PersonReminder
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		sourceID := input.SourceEntryID
-		if input.SourceEntry != nil {
-			note := *input.SourceEntry
-			note.PersonIDs = []int64{input.PersonID}
-			entry, err := s.createDailyNoteEntryTx(ctx, tx, note)
-			if err != nil {
-				return err
-			}
-			sourceID = &entry.ID
-		}
-		var name string
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE(display_name, '') FROM persons WHERE id = ?`+s.dialect.SelectForUpdate(), input.PersonID).Scan(&name)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrPersonNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if input.SourceEntryID != nil {
-			// Keep the source alive without blocking an edit waiting for the person.
-			lock := ""
-			if s.dialect.DriverName() == postgresDriverName {
-				lock = " FOR KEY SHARE"
-			}
-			var entryID int64
-			err = tx.QueryRowContext(ctx, `SELECT id FROM daily_note_entries WHERE id = ?`+lock, *input.SourceEntryID).Scan(&entryID)
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrDailyNoteEntryNotFound
-			}
-			if err != nil {
-				return err
-			}
-		}
-		if input.DryRun {
-			result = &PersonReminder{
-				PersonID: input.PersonID, PersonName: name, Title: title,
-				DueDate: input.DueDate, EffectiveDate: input.DueDate, SourceEntryID: input.SourceEntryID,
-			}
-			return nil
-		}
-		var id int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO person_reminders (person_id, title, due_date, source_entry_id)
-            VALUES (?, ?, ?, ?) RETURNING id`, input.PersonID, title, input.DueDate, sourceID).Scan(&id)
-		if err != nil {
-			return err
-		}
-		result, err = scanReminder(tx.QueryRowContext(ctx, reminderSelect+" WHERE r.id = ?", id))
+		var err error
+		result, err = s.createPersonReminderTx(ctx, tx, input, title)
 		return err
 	})
 	return result, err
+}
+
+func (s *Store) createPersonReminderTx(ctx context.Context, tx *loggedTx, input PersonReminderInput, title string) (*PersonReminder, error) {
+	sourceID := input.SourceEntryID
+	if input.SourceEntry != nil {
+		note := *input.SourceEntry
+		note.PersonIDs = []int64{input.PersonID}
+		entry, err := s.createDailyNoteEntryTx(ctx, tx, note)
+		if err != nil {
+			return nil, err
+		}
+		sourceID = &entry.ID
+	}
+	var name string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(display_name, '') FROM persons WHERE id = ?`+s.dialect.SelectForUpdate(), input.PersonID).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrPersonNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if input.SourceEntryID != nil {
+		// Keep the source alive without blocking an edit waiting for the person.
+		lock := ""
+		if s.dialect.DriverName() == postgresDriverName {
+			lock = " FOR KEY SHARE"
+		}
+		var entryID int64
+		err = tx.QueryRowContext(ctx, `SELECT id FROM daily_note_entries WHERE id = ?`+lock, *input.SourceEntryID).Scan(&entryID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrDailyNoteEntryNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if input.DryRun {
+		result := &PersonReminder{
+			PersonID: input.PersonID, PersonName: name, Title: title,
+			DueDate: input.DueDate, EffectiveDate: input.DueDate, SourceEntryID: input.SourceEntryID,
+		}
+		return result, nil
+	}
+	var id int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO person_reminders (person_id, title, due_date, source_entry_id)
+            VALUES (?, ?, ?, ?) RETURNING id`, input.PersonID, title, input.DueDate, sourceID).Scan(&id)
+	if err != nil {
+		return nil, err
+	}
+	return scanReminder(tx.QueryRowContext(ctx, reminderSelect+" WHERE r.id = ?", id))
 }
 
 func (s *Store) ListPersonRemindersContext(ctx context.Context, filter PersonReminderFilter) ([]PersonReminder, error) {

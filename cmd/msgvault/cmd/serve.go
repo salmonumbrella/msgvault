@@ -1468,6 +1468,7 @@ func newServeRuntime(ctx context.Context, lc fx.Lifecycle, in serveInputs, start
 		// generation: POST /api/v1/people/{id}/brief/generate reports
 		// unavailable in every process that does not.
 		apiServer.SetPersonBriefGenerator(newPersonBriefManualRun(cfg, s))
+		apiServer.SetNoteCaptureRunner(newNoteCaptureManualRun(cfg, s))
 	}
 
 	r := &serveRuntime{
@@ -3130,6 +3131,13 @@ func (a *storeAPIAdapter) ExplainPersonTierContext(
 	ctx context.Context, personID int64, options store.PersonTierOptions,
 ) (*store.PersonTierExplanation, error) {
 	return a.store.ExplainPersonTierContext(ctx, personID, options)
+}
+
+func (a *storeAPIAdapter) ListPersonNoteCapturesContext(ctx context.Context, id int64, status string, limit int) ([]store.NoteCapture, error) {
+	return a.store.ListPersonNoteCapturesContext(ctx, id, status, limit)
+}
+func (a *storeAPIAdapter) DecideNoteCaptureContext(ctx context.Context, id int64, decisions []store.NoteCaptureDecision) (*store.NoteCapture, error) {
+	return a.store.DecideNoteCaptureContext(ctx, id, decisions)
 }
 
 func (a *storeAPIAdapter) GetPersonBriefContext(

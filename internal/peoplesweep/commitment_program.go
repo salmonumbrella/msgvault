@@ -201,22 +201,11 @@ func ParseCommitments(output jsontext.Value, sources []CommitmentSource) ([]Comm
 // cite finds the quote in the author's own text. Only whitespace may differ,
 // since a model often joins lines that an email wrapped.
 func (source CommitmentSource) cite(quote string) (CommitmentPromise, bool) {
-	words := strings.Fields(quote)
-	if len(words) == 0 {
-		return CommitmentPromise{}, false
-	}
-	pattern := make([]string, len(words))
-	for i, word := range words {
-		pattern[i] = regexp.QuoteMeta(word)
-	}
-	expression, err := regexp.Compile(strings.Join(pattern, `[\s\p{Z}]+`))
-	if err != nil {
-		return CommitmentPromise{}, false
-	}
-	at := expression.FindStringIndex(source.Authored)
+	at := quoteRange(source.Authored, quote, false)
 	if at == nil {
 		return CommitmentPromise{}, false
 	}
+	words := strings.Fields(quote)
 	// Blanked history reads as whitespace, so check the original passage too.
 	cited := source.Body[at[0]:at[1]]
 	runes := utf8.RuneCountInString(cited)
@@ -255,4 +244,32 @@ func (c *CommitmentConfig) Validate(budget BudgetConfig) error {
 		return errors.New("[people.sweep.commitments] limits must be positive and fit the per-person budget (max_items <= 2000, max_bytes from 1024 through 122880, max_output_tokens <= 32768)")
 	}
 	return nil
+}
+
+// quoteRange returns byte offsets into the supplied text. Only mail citations
+// may cross whitespace changed by line wrapping.
+func quoteRange(text, quote string, exact bool) []int {
+	if exact {
+		if strings.TrimSpace(quote) == "" {
+			return nil
+		}
+		start := strings.Index(text, quote)
+		if start < 0 {
+			return nil
+		}
+		return []int{start, start + len(quote)}
+	}
+	words := strings.Fields(quote)
+	if len(words) == 0 {
+		return nil
+	}
+	pattern := make([]string, len(words))
+	for i, word := range words {
+		pattern[i] = regexp.QuoteMeta(word)
+	}
+	expression, err := regexp.Compile(strings.Join(pattern, `[\s\p{Z}]+`))
+	if err != nil {
+		return nil
+	}
+	return expression.FindStringIndex(text)
 }

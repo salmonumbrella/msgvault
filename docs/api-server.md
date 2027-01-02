@@ -1221,6 +1221,70 @@ These owner-only operations manage [dated notes](usage/people.md#keep-dated-note
   the targets. Everyone mentioned in the resulting `body` stays linked, even
   if omitted from `person_ids`.
 
+### Note captures
+
+These owner-only operations suggest profile details from a dated note and save
+the ones you accept. See
+[Capture details from a note](usage/people-automation.md#capture-details-from-a-note)
+for setup and what the provider receives.
+
+- `POST /api/v1/days/entries/{id}/capture` takes `{"person_id":7}`, sends the
+  note to the selected people provider, and waits for the capture.
+- `GET /api/v1/people/{id}/note-captures` returns up to 100 `captures`, newest
+  first. Filter with `status`: `running`, `proposed`, `reviewed`, `stale`, or
+  `failed`.
+- `POST /api/v1/note-captures/{id}/decisions` accepts or rejects items and
+  returns the updated capture.
+
+```json
+{
+  "decisions": [
+    {"item_id": 1, "accept": true},
+    {"item_id": 2, "accept": false},
+    {"item_id": 4, "accept": true, "person_id": 17}
+  ]
+}
+```
+
+`accept` is required. An accepted `mention` needs `person_id`; other items
+refuse it. To correct an item as you accept it, send its full `proposal` with a
+new `value`, `date_label`, `year`, `month`, `day`, or `days`. Keep `kind`,
+`quote`, `target_key`, and `date_kind` unchanged. A reminder starts with the
+title and date read from the quote at capture. You can edit its `title`
+(1–500 characters after trimming) or `due_date` (a calendar date in
+`YYYY-MM-DD` format). Invalid edits return 400 before any decision is saved.
+
+A capture has `id`, `person_id`, `entry_id`, `status`, `dropped_count`, and
+`items`. `dropped_count` is how many suggestions msgvault left out because they
+didn't match the note or fit the profile. Each item has an `id`, a `proposal`
+with its `quote`, and a `decision` of `pending`, `accepted`, `rejected`, or
+`failed`. `current_value` is the value the profile had at capture. `quote_start`
+and `quote_end` are byte positions in the note text, where a mention reads as
+`@Example Person`.
+
+Each item is saved separately, so check every `outcome`, even after a 200:
+
+| `outcome` | Meaning |
+|---|---|
+| `saved` | Saved; `applied_ref` names the saved record |
+| `already_present` | The profile already had it; nothing was added |
+| `changed_since_capture` | The note or the profile value changed; nothing was saved |
+| `invalid` | The value isn't valid; nothing was saved |
+
+Repeating a decision returns its first result. To retry a `failed` item,
+capture the note again.
+
+| Status | Code | What to do |
+|---|---|---|
+| `400` | `bad_request` | Follow the message, which names the item to correct; no decision was saved |
+| `404` | `note_capture_not_found` | Check the note, capture, and person IDs |
+| `409` | `note_capture_not_configured` | Check a provider, grant consent, and select it; restart the daemon if you changed the provider |
+| `409` | `note_capture_source_not_allowed` | Run `msgvault person provider set <name>` with every `--source` to keep plus `--source authored_note`, grant consent, and restart the daemon |
+| `409` | `note_capture_policy_refused` | Follow the message: allow sensitive text, choose a note within the provider's dates, or shorten the note |
+| `422` | `note_capture_entry_mismatch` | Choose a person linked to the note, or retry if the note just changed |
+| `429` | `note_capture_budget_exhausted` | Raise the people budget or try again tomorrow |
+| `502` | `note_capture_provider_failed` | Check the provider and capture the note again; the request still counts toward the budget |
+
 ### Person reminders
 
 These owner-only operations use calendar dates (`YYYY-MM-DD`). Relative

@@ -125,7 +125,7 @@ func (s *Store) StartPersonSweepAttempt(
 ) error {
 	if strings.TrimSpace(input.ID) == "" || strings.TrimSpace(input.RunID) == "" ||
 		input.PersonID <= 0 || input.LeaseFence < 0 || input.StartedAt.IsZero() ||
-		!validPersonSweepRunMode(input.Mode) || len(input.CursorEnvelope) == 0 {
+		!validPersonSweepRunMode(input.Mode) || input.CursorEnvelope == nil {
 		return errors.New("start person sweep attempt: complete valid input is required")
 	}
 	envelope, err := json.Marshal(input.CursorEnvelope, json.Deterministic(true))
@@ -154,6 +154,9 @@ func (s *Store) StartPersonSweepAttempt(
 		}
 		if runStatus != peoplesweep.RunRunning || runMode != input.Mode {
 			return errors.New("start person sweep attempt: run is not compatible and running")
+		}
+		if len(input.CursorEnvelope) == 0 && (program != peoplesweep.NoteCaptureProgramFingerprint() || input.LeaseFence != 0) {
+			return errors.New("only note captures can omit sweep cursors")
 		}
 		for _, cursor := range input.CursorEnvelope {
 			if keyErr := validatePersonSweepCursorKey(cursor.Key); keyErr != nil {

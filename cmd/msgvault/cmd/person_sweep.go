@@ -325,6 +325,13 @@ func personSweepForwardEnv(
 }
 
 func writePersonSweepRun(w io.Writer, output personSweepRunOutput) error {
+	if output.RunID == "" {
+		_, err := fmt.Fprintln(w, "Nothing to sweep: the selected provider may read only your notes.")
+		if err != nil {
+			return fmt.Errorf("write person sweep run: %w", err)
+		}
+		return nil
+	}
 	_, err := fmt.Fprintf(w, "Run %s: attempted=%d succeeded=%d projected_writes=%d\n",
 		output.RunID, output.PeopleAttempted, output.PeopleSucceeded, output.ProjectedWrites)
 	if err != nil {

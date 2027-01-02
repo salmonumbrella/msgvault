@@ -516,6 +516,7 @@ type Server struct {
 	// worker, which makes POST /people/{id}/brief/generate report unavailable.
 	personBriefGeneratorMu sync.RWMutex
 	personBriefGenerator   directory.PersonBriefGenerator
+	noteCaptureRunner      directory.NoteCaptureRunner
 	// peopleInferenceHTTPClient is the HTTP transport for synthetic provider
 	// checks. Nil uses the process default; tests route fixed vendor hosts to
 	// local HTTP fixtures without changing the configured egress policy.
@@ -542,6 +543,18 @@ func (s *Server) personBriefGeneratorFunc() directory.PersonBriefGenerator {
 	s.personBriefGeneratorMu.RLock()
 	defer s.personBriefGeneratorMu.RUnlock()
 	return s.personBriefGenerator
+}
+
+func (s *Server) SetNoteCaptureRunner(run directory.NoteCaptureRunner) {
+	s.personBriefGeneratorMu.Lock()
+	defer s.personBriefGeneratorMu.Unlock()
+	s.noteCaptureRunner = run
+}
+
+func (s *Server) noteCaptureRunnerFunc() directory.NoteCaptureRunner {
+	s.personBriefGeneratorMu.RLock()
+	defer s.personBriefGeneratorMu.RUnlock()
+	return s.noteCaptureRunner
 }
 
 // clockNow returns the current wall time, honoring the test-injected clock.
@@ -1490,7 +1503,7 @@ func isLongDaemonRequest(path string) bool {
 		"/api/v1/cli/verify":
 		return true
 	default:
-		return isPersonBriefGeneratePath(path)
+		return isPersonBriefGeneratePath(path) || providerCallPath(path, "/api/v1/days/entries/", "/capture")
 	}
 }
 
@@ -1499,8 +1512,10 @@ func isLongDaemonRequest(path string) bool {
 // already caught up, one bounded extraction page), so it must not be cut off
 // by the standard per-request deadline. The operation gate still serializes it.
 func isPersonBriefGeneratePath(path string) bool {
-	const prefix = "/api/v1/people/"
-	const suffix = "/brief/generate"
+	return providerCallPath(path, "/api/v1/people/", "/brief/generate")
+}
+
+func providerCallPath(path, prefix, suffix string) bool {
 	// The length guard comes first because prefix and suffix are the same
 	// length: "/api/v1/people/brief/generate" satisfies both HasPrefix and
 	// HasSuffix while being shorter than the two together, so slicing it
