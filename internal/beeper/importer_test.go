@@ -1196,7 +1196,7 @@ func TestImportResumeAfterLimit(t *testing.T) {
 
 func TestImportKeepsSenderAfterPhoneChange(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"full", "reaction"} {
+	for _, mode := range []string{"full", "reaction", "interrupted sender fill"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			const boID = "@signal_bo:beeper.local"
@@ -1206,6 +1206,9 @@ func TestImportKeepsSenderAfterPhoneChange(t *testing.T) {
 			ann, bo := chat.Participants[1], map[string]any{"id": boID, "fullName": "Bo"}
 			ann["phoneNumber"], bo["phoneNumber"] = "+12025550101", "+12025550102"
 			chat.Participants = append(chat.Participants, bo)
+			if mode == "interrupted sender fill" {
+				chat.Msgs[1].SenderID, chat.Msgs[1].SenderName = "", ""
+			}
 			f.AddChat(chat)
 			imp, st, done := newTestImporter(t, f)
 			defer done()
@@ -1214,6 +1217,15 @@ func TestImportKeepsSenderAfterPhoneChange(t *testing.T) {
 			annPID := participantForBeeperUser(t, st, chat.Msgs[0].SenderID)
 			boPID := participantForBeeperUser(t, st, boID)
 			require.NotEqual(t, annPID, boPID)
+			if mode == "interrupted sender fill" {
+				// Save Ann on the row but leave the original copy without a sender ID.
+				require.False(t, archivedSender(t, st, chat.Msgs[1].ID).Valid)
+				chat.Msgs[1].SenderID, chat.Msgs[1].SenderName = chat.Msgs[0].SenderID, "Ann"
+				release := failWrites(t, st, "message_raw", "INSERT")
+				_, err = imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: true})
+				require.ErrorContains(t, err, "forced write failure")
+				release()
+			}
 			for _, m := range chat.Msgs {
 				require.Equal(t, annPID, archivedSender(t, st, m.ID).Int64)
 			}
@@ -1223,7 +1235,7 @@ func TestImportKeepsSenderAfterPhoneChange(t *testing.T) {
 			if mode == "full" {
 				// Simulate an interrupted write for the second message only.
 				deleteRawMessage(t, st, chat.Msgs[1].ID)
-			} else {
+			} else if mode == "reaction" {
 				chat.Msgs[0].Reactions = []map[string]any{
 					{"id": boID, "reactionKey": "👍", "participantID": boID, "emoji": true},
 				}
@@ -1232,13 +1244,13 @@ func TestImportKeepsSenderAfterPhoneChange(t *testing.T) {
 					Type: "REACTION", IsHidden: true, LinkedMessageID: chat.Msgs[0].ID,
 				})
 			}
-			sum, err := imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: mode == "full"})
+			sum, err := imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: mode != "reaction"})
 			require.NoError(t, err)
 			if mode == "reaction" {
 				require.EqualValues(t, 1, sum.ReactionsRefreshed)
 			}
 			assert.Equal(t, annPID, archivedSender(t, st, chat.Msgs[0].ID).Int64)
-			if mode == "full" {
+			if mode != "reaction" {
 				assert.Equal(t, annPID, archivedSender(t, st, chat.Msgs[1].ID).Int64)
 				chat.Msgs[0].SenderID = boID
 				_, err = imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: true})

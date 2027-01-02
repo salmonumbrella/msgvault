@@ -2604,7 +2604,7 @@ func (imp *Importer) persistMessage(ctx context.Context, cc *chatScope, m *wire.
 		prior := archived[m.ID]
 		if prior.SenderID.Valid && prior.SenderID.Int64 != senderPID {
 			var saved wire.Message
-			if json.Unmarshal(prior.Raw, &saved) != nil || saved.SenderID == m.SenderID {
+			if json.Unmarshal(prior.Raw, &saved) != nil || saved.SenderID == "" || saved.SenderID == m.SenderID {
 				senderPID = prior.SenderID.Int64
 			}
 		}
