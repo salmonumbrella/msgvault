@@ -18,33 +18,6 @@ import (
 var _ vector.DocumentPublisher = (*Backend)(nil)
 var _ vector.DocumentJournalLifecycle = (*Backend)(nil)
 
-// SQLite can reuse a deleted message ID. Release ownership even when the
-// build stopped before publishing any chunks, keeping the sequence fences.
-func pruneOrphanMetadata(ctx context.Context, tx *sql.Tx) error {
-	for _, prefix := range []string{"message:", "context:message:", "context:meeting:", "context:chat:"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM vec.embedding_checkpoints
-			WHERE owner LIKE ? AND NOT EXISTS (
-				SELECT 1 FROM messages WHERE id = substr(owner, length(rtrim(owner, '0123456789')) + 1)
-			)`, prefix+"%"); err != nil {
-			return fmt.Errorf("delete orphan embedding checkpoints: %w", err)
-		}
-	}
-	// A partially deleted chat window still owns its surviving messages.
-	if _, err := tx.ExecContext(ctx, `UPDATE vec.embedding_documents SET state='tombstoned'
-		WHERE (generation_id, document_key) IN (
-			SELECT dm.generation_id, dm.document_key FROM vec.embedding_document_members dm
-			LEFT JOIN messages m ON m.id = dm.message_id
-			GROUP BY dm.generation_id, dm.document_key HAVING COUNT(m.id) = 0
-		)`); err != nil {
-		return fmt.Errorf("retire orphan embedding documents: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM vec.embedding_document_members AS dm
-		WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id=dm.message_id)`); err != nil {
-		return fmt.Errorf("delete orphan document memberships: %w", err)
-	}
-	return nil
-}
-
 // PublishScope replaces the complete current document set for scopeKey in one
 // vectors.db transaction. It deletes vectors only through membership rows
 // that still name an old document, then assigns replacement ownership before

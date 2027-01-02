@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- Removing an account now clears its message vectors even when search is off. A new message can no longer match removed text just because SQLite reused its ID.
+- Removing an account now clears its vectors at once, so a mail sync right afterward can't make a new message match removed text.

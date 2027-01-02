@@ -1,5 +1,5 @@
 ---
-last_edited: "2027-01-01"
+last_edited: "2026-12-29"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -7523,9 +7523,8 @@ Attachment files are removed only when no other account references the same
 content hash. The daemon rebuilds the shared Parquet analytics cache
 automatically.
 
-Removing an account clears its message vectors even when search is off. The
-daemon's cleanup, which runs every minute, clears its picture vectors. If the
-command warns that vector cleanup failed, run `msgvault embeddings prune`
+Removing an account clears its vectors at once, even when search is off.
+If the command warns that search cleanup failed, run `msgvault embeddings prune`
 before syncing or importing.
 
 A sign-in stays stored while anything else in msgvault still uses it, and the

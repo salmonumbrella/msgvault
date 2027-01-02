@@ -248,28 +248,21 @@ func runEmbeddingsPrune(cmd *cobra.Command, _ []string) error {
 		return errors.New("configuration is unavailable")
 	}
 
-	pruned, err := pruneRemovedVectors(cmd.Context(), state.archive, false)
+	backend, closeBackend, err := openEmbeddingsBackend(cmd.Context())
 	if err != nil {
 		return err
 	}
+	defer closeBackend()
+	pruner, ok := backend.(vector.OrphanEmbeddingPruner)
+	if !ok {
+		return errors.New("configured vector backend does not support orphan pruning")
+	}
+	pruned, err := pruner.PruneOrphanEmbeddings(cmd.Context())
+	if err != nil {
+		return fmt.Errorf("prune orphan embeddings: %w", err)
+	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pruned %d orphan message embedding(s).\n", pruned)
 	return nil
-}
-
-func pruneRemovedVectors(ctx context.Context, st *store.Store, allowMissing bool) (int64, error) {
-	lanes, closeLanes, err := openConversationPolicyCleanupLanes(ctx, st)
-	if lanes.nativeMissing && !allowMissing && lanes.sqlitePath != "" {
-		return 0, fmt.Errorf("vectors.db not found at %s", lanes.sqlitePath)
-	}
-	if err != nil || lanes.nativeMissing {
-		return 0, err
-	}
-	defer func() { _ = closeLanes() }()
-	pruner, ok := lanes.Embeddings.(vector.OrphanEmbeddingPruner)
-	if !ok {
-		return 0, errors.New("configured vector backend does not support orphan pruning")
-	}
-	return pruner.PruneOrphanEmbeddings(ctx)
 }
 
 // errRetireActiveGeneration explains the consequence of retiring the

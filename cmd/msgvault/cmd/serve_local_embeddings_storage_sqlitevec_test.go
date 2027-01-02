@@ -25,6 +25,7 @@ func TestRemoveAccountForgetsReusedMessageID(t *testing.T) {
 	require.Len(t, before, 1)
 	f.cfg.Vector.Enabled = false
 	require.NoError(t, executeRemoveAccount(f.ctx, t, "archive@example.test"))
+	// A direct store write, like a scheduled Gmail or IMAP sync, runs no cleanup first.
 	_, id, err := testutil.CreateIndexedSourceMessage(f.ctx, f.store, "new@example.test", "later", "Train", "Train timetable")
 	require.NoError(t, err)
 	require.Equal(t, before[0].MessageID, id)

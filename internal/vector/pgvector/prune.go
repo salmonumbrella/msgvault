@@ -32,17 +32,8 @@ func PruneOrphanEmbeddings(ctx context.Context, db *sql.DB, schema string) (int6
 	if _, err := tx.ExecContext(ctx, `SELECT id FROM index_generations ORDER BY id FOR UPDATE`); err != nil {
 		return 0, fmt.Errorf("lock generations for orphan prune: %w", err)
 	}
-	// Account removal opens existing indexes without upgrading older schemas.
-	var checkpoints bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('embedding_checkpoints') IS NOT NULL`).Scan(&checkpoints); err != nil {
-		return 0, fmt.Errorf("check embedding checkpoints: %w", err)
-	}
-	if checkpoints {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM embedding_checkpoints c
-			WHERE c.owner ~ '^(message|context:message|context:meeting|context:chat:[0-9]+:v[0-9]+):[0-9]+$'
-			  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = substring(c.owner from '[0-9]+$')::bigint)`); err != nil {
-			return 0, fmt.Errorf("delete orphan embedding checkpoints: %w", err)
-		}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM embedding_checkpoints c WHERE c.owner LIKE 'message:%' AND NOT EXISTS (SELECT 1 FROM messages m WHERE 'message:' || m.id = c.owner)`); err != nil {
+		return 0, fmt.Errorf("delete orphan embedding checkpoints: %w", err)
 	}
 
 	var pruned int64

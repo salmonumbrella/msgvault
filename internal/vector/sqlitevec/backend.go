@@ -2107,8 +2107,6 @@ func (b *Backend) pruneEmbeddingBatch(ctx context.Context, policy, resetProgress
 	)`
 	if policy {
 		orphanWhere = `e.message_id IN (SELECT candidate.message_id FROM vec.embeddings candidate WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.id=candidate.message_id AND ` + store.FullMessageWhere("m") + `) GROUP BY candidate.message_id ORDER BY candidate.message_id LIMIT 500)`
-	} else if err := pruneOrphanMetadata(ctx, tx); err != nil {
-		return 0, 0, err
 	}
 
 	if policy {
