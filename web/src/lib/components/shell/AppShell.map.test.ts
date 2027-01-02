@@ -16,6 +16,8 @@ let saved = { revision: 1, views: [lisbon] };
 let failing: 'GET' | 'PUT' | null = null;
 /** Refuses a save as made from an old list. */
 let conflicting = false;
+/** Keeps a save waiting for its answer. */
+let holding: Promise<void> | null = null;
 const client = createAPIClient(async (input) => {
   const request = input as Request;
   const path = new URL(request.url).pathname;
@@ -25,6 +27,7 @@ const client = createAPIClient(async (input) => {
     if (request.method === 'PUT') {
       if (conflicting) return Response.json({ error: 'map_views_changed' }, { status: 409 });
       const next = await request.json();
+      await holding;
       saved = { ...next, revision: next.revision + 1 };
     }
     return Response.json(saved);
@@ -40,6 +43,8 @@ describe('AppShell on Map', () => {
   afterEach(() => {
     failing = null;
     conflicting = false;
+    holding = null;
+    vi.useRealTimers();
     for (const flash of getFlashes()) dismissFlash(flash.id);
   });
 
@@ -125,6 +130,32 @@ describe('AppShell on Map', () => {
     await fireEvent.input(filter(), { target: { value: 'anab' } });
     await waitFor(() => expect(state.current).toMatchObject({ mapView: null, mapQuery: 'anab' }));
     expect(screen.getByRole('button', { name: 'Views' })).toBeTruthy();
+    done();
+  });
+
+  it('keeps the view and its filter when it is chosen again over words still being typed', async () => {
+    const { state, done } = await openLisbon();
+    const row = await within(await openPanel()).findByRole('button', { name: 'Lisbon' });
+    vi.useFakeTimers();
+    await fireEvent.input(filter(), { target: { value: 'zed' } });
+    await fireEvent.click(row);
+    // Past the typing delay, the words typed before choosing don't take the view back.
+    await vi.advanceTimersByTimeAsync(300);
+    expect(state.current).toMatchObject({ mapView: 1, mapQuery: 'ana' });
+    done();
+  });
+
+  it('leaves the view when the filter changes while it is being updated', async () => {
+    const { state, done } = await openLisbon();
+    let answer = () => {};
+    holding = new Promise<void>((resolve) => { answer = resolve; });
+    await openPanel();
+    await fireEvent.click(screen.getByRole('button', { name: 'Update “Lisbon” to this map' }));
+    await fireEvent.input(filter(), { target: { value: 'zed' } });
+    answer();
+    await waitFor(() => expect(state.current.mapQuery).toBe('zed'));
+    expect(state.current.mapView).toBeNull();
+    expect(saved.views).toEqual([{ ...lisbon, west: -10, south: 35, east: -8, north: 42 }]);
     done();
   });
 

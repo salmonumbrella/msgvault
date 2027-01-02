@@ -149,6 +149,7 @@
   }
 
   function chooseView(next: MapView): void {
+    beforeRead();
     views.choose(next);
     opened = next.id;
     const target = canvas?.showArea(area(next));
@@ -167,8 +168,10 @@
     if (next.query !== query.trim()) onViewChange({ mapView: next.id, mapQuery: next.query }, 'replace');
   }
 
-  /** Names a view just saved from the screen. */
+  /** Names a view just saved from the screen, unless the filter has changed since. */
   function keepView(saved: MapView): void {
+    beforeRead();
+    if (saved.query !== query.trim()) return;
     opened = saved.id;
     onViewChange({ mapView: saved.id }, 'replace');
   }
