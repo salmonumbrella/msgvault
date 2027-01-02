@@ -1,16 +1,10 @@
 <script lang="ts">
-  import { listDirectoryPeople as generatedListDirectoryPeople } from '../../api/generated/api/api';
-  import {
-    debounce,
-    type TypeaheadOption,
-  } from '@kenn-io/kit-ui';
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
   import { formatPartialDate as partialDate } from '../../directory/dates';
   import type { DirectoryEntityController } from '../../directory/entity-controller.svelte';
   import type {
     CreatePersonRelationshipRequest,
-    DirectoryPerson,
     PatchPersonRelationshipRequest,
     PersonRelationship,
     PersonRelationshipView,
@@ -21,15 +15,13 @@
   import DateField from '../common/DateField.svelte';
   import DateRange from '../common/DateRange.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
-  import IdentityAvatar from '../common/IdentityAvatar.svelte';
+  import PersonPicker from '../common/PersonPicker.svelte';
   import { sourcePhrase } from './history-format';
   import { sentenceCase } from '../../explore/labels';
   import ConflictNotice from '../common/ConflictNotice.svelte';
   import { connectionFacts } from '../../directory/conflict';
   import { WriteAttempt } from '../../directory/write-attempt.svelte';
   import { relationshipPhrase, relationshipTypeOptions, type RelationshipChoice } from '../../directory/relationship-type-options';
-  const SEARCH_LIMIT = 20;
-  const SEARCH_DEBOUNCE_MS = 250;
   interface Props {
     client: APIClient;
     controller: DirectoryEntityController;
@@ -52,11 +44,6 @@
   let initialRelationship = $state(initialView?.relationship);
   let opened = $state<Prepared<PersonRelationship>>();
   let counterpartID = $state<number | null>(initialView?.counterpart_person_id ?? null);
-  let people = $state<DirectoryPerson[]>([]);
-  let searching = $state(false);
-  let searchError = $state('');
-  let lookupQuery: string | undefined;
-  let searchText = $state('');
   let typeQuery = $state('');
   let sentence: HTMLDivElement | undefined = $state();
   let choice = $state('');
@@ -83,24 +70,8 @@
   const locked = $derived(attempt.busy || committed || controller.createBlocked.relationships);
   const cannotReopen = $derived(!!(attempt.prepared?.data.end_date ?? initialRelationship?.end_date) && !endDate.trim());
 
-  let searchAbort: AbortController | undefined;
-  let searchGeneration = 0;
-  const peopleOptions = $derived(
-    people.map(
-      (person): TypeaheadOption => ({
-        name: String(person.id),
-        label: person.display_name?.trim() || 'Unnamed person',
-        meta: person.organizations.join(', '),
-      }),
-    ),
-  );
-  const debouncedSearch = debounce((value: string) => void searchPeople(value), SEARCH_DEBOUNCE_MS);
   onMount(() => {
     if (initialView) void prepare();
-  });
-  onDestroy(() => {
-    debouncedSearch.cancel();
-    searchAbort?.abort();
   });
   async function prepare(): Promise<void> {
     if (!initialView) return;
@@ -110,52 +81,6 @@
     startDate = partialDate(opened.data.start_date);
     endDate = partialDate(opened.data.end_date);
     notes = opened.data.notes ?? '';
-  }
-  async function searchPeople(value: string): Promise<void> {
-    const query = value.trim();
-    searchAbort?.abort();
-    const abort = new AbortController();
-    searchAbort = abort;
-    const generation = ++searchGeneration;
-    searching = true;
-    searchError = '';
-    try {
-      const response = await generatedListDirectoryPeople(
-        { ...(query ? { q: query } : {}), sort: 'last_contact_desc', limit: SEARCH_LIMIT },
-        {
-          ...client,
-          signal: abort.signal,
-        },
-      );
-      if (abort.signal.aborted || generation !== searchGeneration) return;
-      if (response.data) {
-        people = (response.data.people ?? []).filter((person) => person.id !== personID);
-      } else {
-        searchError = failureMessage(response.error, response.response.status);
-      }
-    } catch (cause: unknown) {
-      if (!abort.signal.aborted && generation === searchGeneration) searchError = failureMessage(cause, 0);
-    } finally {
-      if (generation === searchGeneration) searching = false;
-    }
-  }
-  function handleQuery(value: string): void {
-    const query = value.trim();
-    searchText = query;
-    if (query === lookupQuery && !searchError) return;
-    debouncedSearch.cancel();
-    searchAbort?.abort();
-    searchGeneration++;
-    lookupQuery = query;
-    people = [];
-    searchError = '';
-    searching = true;
-    if (query) debouncedSearch(query);
-    else void searchPeople('');
-  }
-  function selectCounterpart(value: string): void {
-    const id = Number(value);
-    counterpartID = id;
   }
   async function submit(): Promise<void> {
     if (
@@ -197,12 +122,6 @@
   function requestClose(): void {
     if (!attempt.busy) { attempt.reset(); onClose(); }
   }
-  function failureMessage(value: unknown, status: number): string {
-    if (typeof value === 'object' && value !== null && 'message' in value && typeof value.message === 'string')
-      return value.message;
-    if (value instanceof Error && value.message) return value.message;
-    return status ? `The server answered ${status}.` : 'No response from the server.';
-  }
 </script>
 
 <Dialog title={initialRelationship ? 'Edit connection' : 'Add connection'} onclose={requestClose}
@@ -232,14 +151,8 @@
             </span>
             </span>
             <span class="people-picker">
-              <FieldPicker remote options={peopleOptions} value={counterpartID === null ? '' : String(counterpartID)}
-                panelAnchor={sentence} disabled={locked}
-                fallbackLabel="Person" placeholder="Person" title="Person"
-                emptyLabel={searchError ? '' : searchText ? `No one matches “${searchText}”` : 'No other saved people'}
-                loading={searching} loadingLabel="Searching…" onquery={handleQuery} error={searchError ? "Couldn't search people." : ''} errorDetails={searchError} onretry={() => void searchPeople(searchText)}
-                onselect={selectCounterpart}>
-                {#snippet icon(option)}<IdentityAvatar label={option.label} seed={option.name} size={24} />{/snippet}
-              </FieldPicker>
+              <PersonPicker {client} value={counterpartID} excludeIDs={[personID]} panelAnchor={sentence}
+                disabled={locked} onselect={id => { counterpartID = id; }} />
             </span>
           </div>
         {/if}

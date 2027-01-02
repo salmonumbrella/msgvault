@@ -3,12 +3,12 @@
   import type { Snippet } from 'svelte';
   import InlineNotice from './InlineNotice.svelte';
 
-  let { options, value, onselect, placeholder, fallbackLabel = '', title = placeholder,
+  let { options, value, onselect, placeholder, fallbackLabel = '', title = placeholder, ariaDescribedby,
     loading = false, loadingLabel, error = '', errorDetails, onretry, onquery, emptyLabel = 'No matches',
     oncreate, createLabel, existingLabel, creation, creating = false, onexisting,
     icon, panelAnchor, disabled = false, remote = false, highlightFirstOption = false, onmanage, manageLabel = 'Manage fields…' }: {
     options: TypeaheadOption[]; value: string; onselect: (value: string) => void | Promise<void>;
-    placeholder: string; fallbackLabel?: string; title?: string; loading?: boolean; loadingLabel?: string;
+    placeholder: string; fallbackLabel?: string; title?: string; ariaDescribedby?: string; loading?: boolean; loadingLabel?: string;
     error?: string; errorDetails?: string; onretry?: () => void; onquery?: (query: string) => void; emptyLabel?: string;
     oncreate?: (query: string) => void; createLabel?: string; existingLabel?: string; creation?: Snippet; creating?: boolean;
     onexisting?: () => void; icon?: Snippet<[TypeaheadOption]>; panelAnchor?: HTMLElement;
@@ -24,7 +24,7 @@
 
 {#snippet headerRow()}{#if error}<InlineNotice message={error} details={errorDetails} actionLabel={onretry ? 'Retry' : undefined} onaction={onretry} />{:else}<span class="no-matches">{emptyLabel}</span>{/if}{/snippet}
 <div class="field-picker" role="group" aria-label={title}>
-  <Typeahead options={listed} {value} {placeholder} {fallbackLabel} {title} disabled={disabled || creating}
+  <Typeahead options={listed} {value} {placeholder} {fallbackLabel} {title} {ariaDescribedby} disabled={disabled || creating}
     {loading} {loadingLabel} {panelAnchor} {highlightFirstOption} {icon}
     remote={remote || !!onmanage} emptyLabel={error ? '' : emptyLabel} allowCustom={!!oncreate && !options.some(option => option.label.trim().toLowerCase() === query.trim().toLowerCase())} customLabel={createLabel}
     onquery={value => { query = value; onquery?.(value); }} onselect={async name => { if (name === manageID) onmanage?.(); else if (oncreate && !options.some(option => option.name === name)) oncreate(name); else await onselect(name); }}

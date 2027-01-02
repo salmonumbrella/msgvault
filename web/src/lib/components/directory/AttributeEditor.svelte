@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Calendar, Checkbox, NumberInput, TextInput, todayStr } from '@kenn-io/kit-ui';
+  import { Button, Calendar, Checkbox, todayStr } from '@kenn-io/kit-ui';
   import { onMount, tick, untrack } from 'svelte';
 
   import type {
@@ -7,7 +7,8 @@
     AttributeValue as GeneratedAttributeValue,
     PersonAttributeValue as GeneratedPersonAttributeValue,
   } from '../../api/generated/models';
-  import { editorKind } from './attribute-value';
+  import AttributeValueInput from './AttributeValueInput.svelte';
+  import { editorKind, isRFC3339 } from './attribute-value';
   import { attributeTextLength, trimAttributeText } from '../../directory/attribute-text';
   import type { SetPersonAttributeRequest } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
@@ -93,12 +94,6 @@
   );
   const normalizedTextDraft = $derived(trimAttributeText(draft));
   const trimmedCharacterCount = $derived(attributeTextLength(normalizedTextDraft));
-
-  function numericDraft(text: string): number | null {
-    if (text.trim() === '') return null;
-    const parsed = Number(text);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
 
   function defaultDraft(value: AttributeDefinition): string {
     if (value.is_sensitive) return '';
@@ -206,25 +201,6 @@
     return { type: 'timestamp', timestamp: value };
   }
 
-  function isRFC3339(value: string): boolean {
-    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(value);
-    if (!match) return false;
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    const day = Number(match[3]);
-    const hour = Number(match[4]);
-    const minute = Number(match[5]);
-    const second = Number(match[6]);
-    const offsetHour = match[7] === undefined ? 0 : Number(match[7]);
-    const offsetMinute = match[8] === undefined ? 0 : Number(match[8]);
-    if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) {
-      return false;
-    }
-    const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-    const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    return day >= 1 && day <= daysInMonth[month - 1]!;
-  }
-
   function jsonValue(value: string): AttributeValue | undefined {
     let parsed: unknown;
     try {
@@ -313,21 +289,6 @@
         bind:checked={booleanDraft}
         disabled={!definitionAllowsSet}
       />
-    {:else if kind === 'choice'}
-      <label for={inputID}>{initialDefinition.label}</label>
-      <select
-        id={inputID}
-        bind:value={draft}
-        aria-describedby={initialDefinition.value_type === 'text' && initialDefinition.options?.max_length
-          ? constraintID
-          : undefined}
-        disabled={!definitionAllowsSet}
-      >
-        <option value="" disabled>Select a value</option>
-        {#each initialDefinition.options?.choices ?? [] as choice (choice.value)}
-          <option value={choice.value}>{choice.label}</option>
-        {/each}
-      </select>
     {:else if kind === 'date'}
       <fieldset>
         <legend>{initialDefinition.label}</legend>
@@ -340,72 +301,13 @@
           }}
         />
       </fieldset>
-    {:else if kind === 'timestamp'}
-      <label for={inputID}>{initialDefinition.label}</label>
-      <TextInput
-        id={inputID}
-        bind:value={draft}
-        placeholder="2026-08-28T14:30:45Z"
-        block
-        size="lg"
-        disabled={!definitionAllowsSet}
-      />
-    {:else if kind === 'json'}
-      <label for={inputID}>{initialDefinition.label}</label>
-      <textarea id={inputID} bind:value={draft} spellcheck="false" disabled={!definitionAllowsSet}></textarea>
-    {:else if kind === 'number'}
-      <label for={inputID}>{initialDefinition.label}</label>
-      <div class="number-control">
-        <NumberInput
-          id={inputID}
-          value={numericDraft(draft)}
-          step={initialDefinition.value_type === 'integer' ? 1 : 0.01}
-          oninput={(value) => {
-            draft = value === null ? '' : String(value);
-          }}
-          disabled={!definitionAllowsSet}
-          block
-          size="lg"
-        />
-        {#if initialDefinition.options?.unit}<span>{initialDefinition.options.unit}</span>{/if}
-      </div>
-    {:else if kind === 'person'}
-      <label for={inputID}>{initialDefinition.label}</label>
-      <NumberInput
-        id={inputID}
-        min={1}
-        step={1}
-        value={numericDraft(draft)}
-        oninput={(value) => {
-          draft = value === null ? '' : String(value);
-        }}
-        disabled={!definitionAllowsSet}
-        block
-        size="lg"
-      />
-    {:else if initialDefinition.field_type === 'textarea'}
-      <label for={inputID}>{initialDefinition.label}</label>
-      <textarea
-        id={inputID}
-        bind:value={draft}
-        aria-describedby={initialDefinition.options?.max_length ? constraintID : undefined}
-        disabled={!definitionAllowsSet}
-      ></textarea>
     {:else}
       <label for={inputID}>{initialDefinition.label}</label>
-      <TextInput
-        id={inputID}
+      <AttributeValueInput
+        definition={initialDefinition}
+        {inputID}
         bind:value={draft}
-        type={initialDefinition.field_type === 'email'
-          ? 'email'
-          : initialDefinition.field_type === 'url'
-            ? 'url'
-            : initialDefinition.field_type === 'phone'
-              ? 'tel'
-              : 'text'}
-        ariaDescribedby={initialDefinition.options?.max_length ? constraintID : undefined}
-        block
-        size="lg"
+        ariaDescribedby={initialDefinition.value_type === 'text' && initialDefinition.options?.max_length ? constraintID : undefined}
         disabled={!definitionAllowsSet}
       />
     {/if}
@@ -467,30 +369,6 @@
     font-weight: 600;
     line-height: var(--type-meta-line);
   }
-  select,
-  textarea {
-    box-sizing: border-box;
-    width: 100%;
-    min-height: var(--field-h);
-    padding: 0 var(--space-box);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: var(--field-font-size);
-    line-height: var(--type-body-line);
-  }
-  textarea {
-    min-height: 80px;
-    padding: var(--space-group) var(--space-box);
-    resize: vertical;
-  }
-  select:focus-visible,
-  textarea:focus-visible {
-    outline: var(--focus-ring);
-    outline-offset: 2px;
-  }
   fieldset {
     margin: 0;
     padding: var(--space-box);
@@ -506,17 +384,6 @@
     margin: 0;
     font-size: var(--type-small-size);
     line-height: var(--type-small-line);
-  }
-  .number-control {
-    display: flex;
-    align-items: center;
-    gap: var(--space-group);
-    color: var(--text-muted);
-    font-size: var(--type-meta-size);
-  }
-  .number-control :global(.kit-number-input) {
-    flex: 1;
-    min-width: 0;
   }
   .editor-actions {
     display: flex;
