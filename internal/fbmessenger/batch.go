@@ -3,6 +3,7 @@ package fbmessenger
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -25,6 +26,7 @@ type pendingAttachment struct {
 	write        store.AttachmentWrite
 	contentHash  string
 	existingHash string
+	storeFailed  bool
 }
 
 // stored reports whether the attachment's file is in the attachment store.
@@ -123,8 +125,14 @@ func prepareAttachments(ctx context.Context, attachments []Attachment, attachmen
 		}
 		if p.stored() {
 			p.write.ContentHash = contentHash
-		} else if contentHash == "" {
-			p.existingHash = hashAttachmentSource(att)
+		} else {
+			if attachmentsDir != "" && att.AbsPath != "" {
+				info, err := os.Lstat(att.AbsPath)
+				p.storeFailed = err == nil && info.Mode().IsRegular()
+			}
+			if contentHash == "" {
+				p.existingHash = hashAttachmentSource(att)
+			}
 		}
 		prepared[i] = p
 	}

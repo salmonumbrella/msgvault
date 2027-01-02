@@ -200,6 +200,26 @@ func TestImportDYI_CorruptE2EEThread(t *testing.T) {
 	assert.Equal(t, 1, summary.Errors)
 }
 
+func TestImportDYI_UnreadableThread(t *testing.T) {
+	root := writeMultiThreadFixture(t, 2)
+	dir := filepath.Join(root, "your_activity_across_facebook/messages/inbox/thread_00_OK")
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if _, err := os.ReadDir(dir); err == nil {
+		t.Skip("directory permissions do not prevent listing")
+	}
+	summary := importFixture(t, testutil.NewTestStore(t), root)
+	assert.Equal(t, 1, summary.Errors)
+	assert.EqualValues(t, 1, summary.MessagesAdded)
+}
+
+func TestDiscover_UnreadableSection(t *testing.T) {
+	root := writeMultiThreadFixture(t, 1)
+	testutil.WriteFile(t, root, "your_activity_across_facebook/messages/message_requests", nil)
+	_, err := Discover(root)
+	require.ErrorContains(t, err, "message_requests")
+}
+
 func TestImportDYI_CorruptSkipped(t *testing.T) {
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
@@ -371,8 +391,9 @@ func TestImportDYI_AttachmentStorageFailureKeepsSyntheticPlaceholder(t *testing.
 		Format:   formatAuto,
 		NoResume: true,
 	}
-	_, err := ImportDYI(t.Context(), st, opts)
+	summary, err := ImportDYI(t.Context(), st, opts)
 	require.NoError(err)
+	assert.Zero(summary.Errors)
 
 	messageID := messageIDAt(t, st, "inbox/bob_XYZ789", 0)
 
@@ -391,8 +412,9 @@ func TestImportDYI_AttachmentStorageFailureKeepsSyntheticPlaceholder(t *testing.
 	badAttachRoot := filepath.Join(t.TempDir(), "attachments-file")
 	require.NoError(os.WriteFile(badAttachRoot, []byte("not a directory"), 0600), "write bad attachment root")
 	opts.AttachmentsDir = badAttachRoot
-	_, err = ImportDYI(t.Context(), st, opts)
+	summary, err = ImportDYI(t.Context(), st, opts)
 	require.NoError(err)
+	assert.Equal(1, summary.Errors)
 
 	var count int
 	err = st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COUNT(*) FROM attachments WHERE message_id = ?"), messageID).Scan(&count)
@@ -416,8 +438,9 @@ func TestImportDYI_AttachmentStorageFailureKeepsSyntheticPlaceholder(t *testing.
 
 	goodAttachRoot := t.TempDir()
 	opts.AttachmentsDir = goodAttachRoot
-	_, err = ImportDYI(t.Context(), st, opts)
+	summary, err = ImportDYI(t.Context(), st, opts)
 	require.NoError(err)
+	assert.Zero(summary.Errors)
 
 	err = st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COUNT(*) FROM attachments WHERE message_id = ?"), messageID).Scan(&count)
 	require.NoError(err, "count attachments after successful storage")
@@ -673,6 +696,7 @@ func TestImportDYI_AttachmentSymlinkRejected(t *testing.T) {
 	})
 	require.NoError(err)
 	assert.False(summary.HardErrors, "HardErrors")
+	assert.Zero(summary.Errors)
 	var sp, ch string
 	err = st.DB().QueryRowContext(t.Context(), "SELECT storage_path, content_hash FROM attachments LIMIT 1").Scan(&sp, &ch)
 	require.NoError(err)
@@ -711,6 +735,7 @@ func TestImportDYI_MissingAttachment(t *testing.T) {
 	})
 	require.NoError(err)
 	assert.False(summary.HardErrors, "HardErrors")
+	assert.Zero(summary.Errors)
 	var sp, ch string
 	err = st.DB().QueryRowContext(t.Context(), "SELECT storage_path, content_hash FROM attachments LIMIT 1").Scan(&sp, &ch)
 	require.NoError(err)
@@ -1197,6 +1222,12 @@ func seedInterruptedImport(t *testing.T, st *store.Store, root string, saved fbm
 		saved.RootDir = root
 		saved.ThreadPrefix = threadPrefixes(threads)[saved.ThreadIndex]
 	}
+	seedMessengerCheckpoint(t, st, saved)
+}
+
+func seedMessengerCheckpoint(t *testing.T, st *store.Store, saved any) {
+	t.Helper()
+	require := require.New(t)
 	src, err := st.GetOrCreateSource("facebook_messenger", "test.user@facebook.messenger")
 	require.NoError(err)
 	syncID, err := st.StartSync(src.ID, "import-messenger")
@@ -1205,6 +1236,23 @@ func seedInterruptedImport(t *testing.T, st *store.Store, root string, saved fbm
 	require.NoError(err)
 	require.NoError(st.UpdateSyncCheckpoint(syncID, &store.Checkpoint{PageToken: string(token)}))
 	require.NoError(st.FailSync(syncID, "context canceled"))
+}
+
+func TestImportDYI_ResumeRechecksLegacyPrefix(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root, err := filepath.Abs("testdata/corrupt")
+	require.NoError(t, err)
+	threads, err := Discover(root)
+	require.NoError(t, err)
+	require.Equal(t, "broken_BAD", threads[0].Name)
+	seedMessengerCheckpoint(t, st, map[string]any{
+		"root_dir": root, "thread_index": 1, "thread_prefix": threadPrefixes(threads)[1],
+	})
+
+	summary := importFixture(t, st, root)
+	assert.False(t, summary.WasResumed)
+	assert.Equal(t, 1, summary.Errors)
+	assert.EqualValues(t, 1, summary.MessagesAdded)
 }
 
 // TestImportDYI_ResumeFromCheckpoint seeds a failed sync with a prior

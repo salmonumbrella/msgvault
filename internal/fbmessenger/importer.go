@@ -46,7 +46,8 @@ type fbmessengerCheckpoint struct {
 	UnreadDateExample string `json:"unread_date_example,omitempty"`
 	RootDir           string `json:"root_dir"`
 	ThreadIndex       int    `json:"thread_index"`
-	ThreadPrefix      string `json:"thread_prefix"`
+	// Older thread_prefix checkpoints could advance past corrupt threads.
+	ThreadPrefix string `json:"thread_prefix_v2"`
 }
 
 // ImportOptions configures ImportDYI.
@@ -311,12 +312,13 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		}
 
 		summary.ThreadsProcessed++
-		errorsBefore := summary.Errors
+		// Unread dates are carried forward in the checkpoint.
+		errorsBefore := summary.Errors - summary.UnreadDates
 		if !retry {
 			summary.resumeFrom = checkpointAt(threadIdx, prefixes, summary)
 		}
 		err := importThread(ctx, st, source.ID, td, effective, format, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, &cp)
-		retry = retry || err != nil || summary.Errors > errorsBefore
+		retry = retry || err != nil || summary.Errors-summary.UnreadDates > errorsBefore
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				syncErr = err
@@ -786,6 +788,8 @@ func writeThreadToStore(
 		for _, att := range p.attachments {
 			if att.stored() {
 				summary.AttachmentsStored++
+			} else if att.storeFailed {
+				summary.Errors++
 			}
 		}
 		summary.ReactionsAdded += len(p.reactions)

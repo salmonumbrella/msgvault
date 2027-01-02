@@ -48,10 +48,8 @@ func TestImportWhatsAppReportsMessageFailure(t *testing.T) {
 		WHEN NEW.source_message_id = 'message-incoming' BEGIN SELECT RAISE(ABORT, 'message failure'); END`)
 	require.NoError(t, err)
 	key := testutil.WriteFile(t, t.TempDir(), "key.txt", []byte(strings.Repeat("abcd", 16)))
-	out, _, err := f.run(t.Context(), "import-whatsapp", "--phone=+12025550123", "--key-file="+key,
+	out := f.expectOneImportError(t, newImportWhatsAppCmd(forwardImport), "--phone=+12025550123", "--key-file="+key,
 		"../../../internal/whatsapp/testdata/msgstore.db.crypt15")
-	require.ErrorContains(t, err, "import completed with 1 error")
-	assert.Equal(t, 1, ExitCode(err))
 	assert.Contains(t, out, "Errors:         1")
 	assert.Equal(t, 1, f.count(t, "messages"))
 	f.assertBuilds(t, 1)

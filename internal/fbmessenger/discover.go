@@ -3,7 +3,9 @@ package fbmessenger
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -75,8 +77,11 @@ func Discover(root string) ([]ThreadDir, error) {
 		for _, section := range knownSections {
 			sectionDir := filepath.Join(candidate, section)
 			entries, err := os.ReadDir(sectionDir)
-			if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
 				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("fbmessenger: list section: %w", err)
 			}
 			for _, entry := range entries {
 				if !entry.IsDir() {
@@ -273,7 +278,8 @@ func isKnownMetadataFile(name string) bool {
 func detectFormat(threadPath string) (string, bool) {
 	entries, err := os.ReadDir(threadPath)
 	if err != nil {
-		return "", false
+		// Let the selected parser report the unreadable thread.
+		return "both", true
 	}
 	hasJSON, hasHTML := false, false
 	for _, e := range entries {

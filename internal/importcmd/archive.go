@@ -124,5 +124,9 @@ func (a Archive) chatImportResult(count int64) error {
 		return nil
 	}
 	a.printf("Import complete (with errors).\n")
+	return importCountError(count)
+}
+
+func importCountError(count int64) error {
 	return fmt.Errorf("import completed with %d %s", count, clioutput.Plural(count, "error", "errors"))
 }

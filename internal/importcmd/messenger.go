@@ -65,7 +65,7 @@ func (a Archive) Messenger(ctx context.Context, opts MessengerOptions) error {
 	a.printf("  Files skipped:  %d (unrecognized siblings)\n", summary.FilesSkipped)
 	a.printf("  Messages:       %d processed, %d added, %d skipped\n",
 		summary.MessagesProcessed, summary.MessagesAdded, summary.MessagesSkipped)
-	if summary.Errors > 0 {
+	if summary.MessagesSkipped > 0 || summary.HardErrors {
 		a.printf("  To retry failed threads and skipped messages, run the import again.\n")
 	}
 	if summary.UnreadDates > 0 {

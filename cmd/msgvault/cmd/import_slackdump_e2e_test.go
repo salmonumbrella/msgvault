@@ -143,9 +143,7 @@ func TestImportSlackdumpReportsIndexFailure(t *testing.T) {
 		CREATE TRIGGER reject BEFORE INSERT ON messages_fts
 		WHEN NEW.body LIKE 'first day%' BEGIN SELECT RAISE(ABORT, 'index failure'); END`)
 	require.NoError(t, err)
-	out, _, err := f.run(t.Context(), "import-slackdump", "--me=UALICE", slackdumpFixture)
-	require.ErrorContains(t, err, "import completed with 1 error")
-	assert.Equal(t, 1, ExitCode(err))
+	out := f.expectOneImportError(t, newImportSlackdumpCmd(forwardImport), "--me=UALICE", slackdumpFixture)
 	assert.Contains(t, out, "Errors:        1")
 	assert.Equal(t, 6, f.count(t, "messages"))
 	assert.Equal(t, 5, f.count(t, "messages_fts"))

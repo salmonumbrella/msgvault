@@ -108,6 +108,7 @@ func TestImportMessenger_UnreadDates(t *testing.T) {
 	}
 	out, stderr, err := f.run(t.Context(), "import-messenger", "--me=bob@facebook.messenger", root)
 	require.ErrorContains(t, err, "import completed with 2 errors", stderr)
+	assert.NotContains(t, out, "To retry")
 	assert.Contains(t, out, `Unread dates:   2 messages skipped, for example "Jan 06, 2025 10:00:15 am"`)
 }
 
@@ -131,9 +132,8 @@ func TestImportMessengerResumesAfterPanic(t *testing.T) {
 
 func TestImportMessengerCorruptThread(t *testing.T) {
 	f := newDaemonImportFixture(t)
-	out, _, err := f.run(t.Context(), "import-messenger", "--me=test.user@facebook.messenger", "../../../internal/fbmessenger/testdata/corrupt")
-	require.ErrorContains(t, err, "import completed with 1 error")
-	assert.Equal(t, 1, ExitCode(err))
+	out := f.expectOneImportError(t, newImportMessengerCmd(forwardImport), "--me=test.user@facebook.messenger", "../../../internal/fbmessenger/testdata/corrupt")
+	assert.NotContains(t, out, "To retry")
 	assert.Contains(t, out, "Threads:        2 processed, 1 skipped")
 	assert.Contains(t, out, "Errors:         1")
 	assert.Equal(t, 1, f.count(t, "messages"))
