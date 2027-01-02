@@ -991,6 +991,7 @@ func TestSQLiteEngine_GetDeletionTargetsByAggregateSearch_List(t *testing.T) {
 	listID := "<dev@example.test>"
 	_, err := env.DB.ExecContext(t.Context(), `UPDATE messages SET list_id = ? WHERE id IN (1, 2)`, listID)
 	require.NoError(err)
+	env.EnableFTS()
 
 	targets, err := env.Engine.GetDeletionTargetsByAggregateSearch(
 		env.Ctx, "Hello", MessageFilter{MessageType: MessageTypeEmail}, ViewLists, listID,
@@ -999,6 +1000,14 @@ func TestSQLiteEngine_GetDeletionTargetsByAggregateSearch_List(t *testing.T) {
 	ids, err := deletionTargetSourceMessageIDs(targets, nil)
 	require.NoError(err)
 	assert.ElementsMatch([]string{"msg1", "msg2"}, ids)
+
+	filter := MessageFilter{SearchRow: &SearchRow{View: ViewLists}}
+	result, err := env.Engine.SearchDeepWithStats(env.Ctx, search.ParseOR("Hello"), filter, 10, 0)
+	require.NoError(err)
+	assert.Zero(result.TotalCount)
+	targets, err = env.Engine.GetDeletionTargetsByAggregateSearch(env.Ctx, "Hello", MessageFilter{}, ViewLists, "")
+	require.NoError(err)
+	assert.Empty(targets)
 }
 
 func TestSQLiteEngine_GetDeletionTargetsByAggregateSearch_TimeGranularity(t *testing.T) {

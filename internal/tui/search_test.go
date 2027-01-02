@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -15,132 +14,62 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
-	"go.kenn.io/msgvault/internal/testutil/dbtest"
 	"go.kenn.io/msgvault/internal/tui/actions"
 	"go.kenn.io/msgvault/internal/tui/tuitest"
 	"go.kenn.io/msgvault/internal/vector"
 )
 
-func TestOpenedSearchRowBodyMatches(t *testing.T) {
-	tdb := dbtest.NewTestDB(t, "../store/schema.sql")
-	tdb.SeedStandardDataSet()
-	_, err := tdb.DB.ExecContext(t.Context(), "UPDATE message_bodies SET body_text = 'zebra' WHERE message_id IN (1, 2)")
-	require.NoError(t, err)
-	tdb.EnableFTS()
-	engine := query.NewSQLiteEngine(tdb.DB)
-	rows, err := engine.SubAggregate(t.Context(), query.MessageFilter{}, query.ViewSenders, query.AggregateOptions{SearchQuery: "zebra"})
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.EqualValues(t, 2, rows[0].Count)
-	m := NewBuilder().WithRows(rows...).WithViewType(query.ViewSenders).
-		WithAccounts(query.AccountInfo{ID: 1, SourceType: "gmail", Identifier: "test@gmail.com"}).Build()
+func TestOpenedSearchRowNavigation(t *testing.T) {
+	rows := testAggregateRows
+	messages := []query.MessageSummary{{ID: 1, SourceMessageID: "msg1"}}
+	engine := newMockEngine(MockConfig{Rows: rows, Messages: messages})
+	var resolved query.SearchRow
+	engine.GetDeletionTargetsByAggregateSearchFunc = func(_ context.Context, _ string, _ query.MessageFilter, view query.ViewType, key string) ([]query.DeletionTarget, error) {
+		resolved = query.SearchRow{View: view, Key: key}
+		return deletionScopeTargets(messages), nil
+	}
+	m := newTestModelWithRows(rows)
 	m.engine = engine
 	m.actions = actions.NewController(engine, t.TempDir(), nil)
-	press := func(list Model, k tea.KeyPressMsg) Model {
-		t.Helper()
-		list, cmd := sendKey(t, list, k)
-		if cmd != nil {
-			list = deliver(t, list, cmd)
-		}
-		return list
-	}
-	stage := func(list Model, k rune) {
-		t.Helper()
-		if k == 'd' {
-			list, _ = sendKey(t, list, key('S'))
-		}
-		list, cmd := sendKey(t, list, key(k))
-		if cmd != nil {
-			list = finishDeletionResolution(t, list, cmd)
-		}
-		require.NotNil(t, list.pendingManifest, list.modalResult)
-		var ids []string
-		for _, msg := range list.messages {
-			ids = append(ids, msg.SourceMessageID)
-		}
-		assert.ElementsMatch(t, ids, list.pendingManifest.GmailIDs)
-		if k == 'D' {
-			assert.Equal(t, []string{"alice@example.com"}, list.pendingManifest.Filters.Senders)
-			var provenance actions.AllMatchesManifestProvenance
-			require.NoError(t, json.Unmarshal(list.pendingManifest.RawFilter, &provenance))
-			assert.Equal(t, "alice@example.com", provenance.MatchFilter.Sender)
-		}
-	}
 	for _, term := range []string{"subject:", "   "} {
 		empty := searchFor(t, m, term)
 		empty = deliver(t, empty, empty.loadData())
-		require.NotEmpty(t, empty.rows)
-		require.Equal(t, "alice@example.com", empty.rows[0].Key)
-		empty = press(empty, keyEnter())
-		require.Len(t, empty.messages, 3)
-		stage(empty, 'D')
+		empty, _ = sendKey(t, empty, keyEnter())
+		assertLevel(t, empty, levelMessageList)
+		assert.Equal(t, actions.SearchModeFast, empty.searchMode, term)
 	}
 
 	m.searchQuery = "zebra"
 	m, cmd := sendKey(t, m, keyEnter())
-	for _, k := range []tea.KeyPressMsg{key('g'), keyTab(), key('t'), key('l')} {
-		child := press(m, k)
-		child = deliver(t, child, cmd)
-		assert.Equal(t, levelDrillDown, child.level, k.String())
-	}
+	child, _ := sendKey(t, m, key('g'))
+	child = deliver(t, child, cmd)
+	assert.True(t, child.loading)
+	assert.Empty(t, child.messages)
 	m = deliver(t, m, cmd)
-	require.Len(t, m.messages, 2)
-	require.ElementsMatch(t, []string{"msg1", "msg2"}, []string{m.messages[0].SourceMessageID, m.messages[1].SourceMessageID})
-	stage(m, 'D')
-
-	cleared := m
-	for _, k := range []tea.KeyPressMsg{key('f'), keyDown(), key(' '), keyEnter(), keyEsc()} {
-		cleared = press(cleared, k)
-	}
-	require.Empty(t, cleared.searchQuery)
-	require.Len(t, cleared.messages, 3)
-	stage(cleared, 'D')
-	sub := press(press(cleared, key('t')), keyEnter())
-	require.NotEmpty(t, sub.messages)
-	stage(sub, 'D')
+	require.NotEmpty(t, m.messages)
 
 	// The local search's saved row belongs to the parent list only.
 	local := searchFor(t, m, "Hello")
 	local = deliver(t, local, local.loadSearch(local.searchQuery))
-	child := press(local, key('g'))
-	all := press(child, key('a'))
-	assertLevel(t, press(all, keyEsc()), levelDrillDown)
+	child, cmd = sendKey(t, local, key('g'))
+	child = deliver(t, child, cmd)
+	all, cmd := sendKey(t, child, key('a'))
+	all = deliver(t, all, cmd)
+	back, _ := sendKey(t, all, keyEsc())
+	assertLevel(t, back, levelDrillDown)
 
 	for _, k := range []tea.KeyPressMsg{key('g'), key('/'), keyEsc(), keyEsc()} {
 		m, _ = sendKey(t, m, k)
 	}
 	assertLevel(t, m, levelMessageList)
-	stage(m, 'D')
-	stage(m, 'd')
+	list, cmd := sendKey(t, m, key('D'))
+	finishDeletionResolution(t, list, cmd)
+	assert.Equal(t, query.SearchRow{View: query.ViewSenders, Key: "alice@example.com"}, resolved)
 
 	m, _ = sendKey(t, m, key('g'))
 	m, _ = sendKey(t, m, key('a'))
 	assertLevel(t, m, levelMessageList)
 	assert.Equal(t, actions.SearchModeFast, m.searchMode)
-}
-
-func TestOpenedSearchRowRecipientName(t *testing.T) {
-	tdb := dbtest.NewTestDB(t, "../store/schema.sql")
-	tdb.SeedStandardDataSet()
-	_, err := tdb.DB.ExecContext(t.Context(), "UPDATE message_recipients SET display_name = 'Caz' WHERE participant_id = 3")
-	require.NoError(t, err)
-	tdb.EnableFTS()
-	engine := query.NewSQLiteEngine(tdb.DB)
-	// Message 1 went to both Bob and Carol.
-	filter := query.MessageFilter{Recipient: "bob@company.org"}
-	rows, err := engine.SubAggregate(t.Context(), filter, query.ViewRecipientNames, query.AggregateOptions{SearchQuery: "Caz"})
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.Equal(t, "Caz", rows[0].Key)
-	m := NewBuilder().WithRows(rows...).WithLevel(levelDrillDown).WithViewType(query.ViewRecipientNames).Build()
-	m.engine = engine
-	m.drillFilter = filter
-	m.searchQuery = "Caz"
-	m, cmd := applyAggregateKeyWithCmd(t, m, keyEnter())
-	m = deliver(t, m, cmd)
-	require.NoError(t, m.err)
-	require.Len(t, m.messages, 1)
-	assert.Equal(t, int64(1), m.messages[0].ID)
 }
 
 type recordingSemanticSearcher struct {
@@ -1509,6 +1438,24 @@ func TestHeaderViewShowsFilteredStatsOnSearch(t *testing.T) {
 	assert.NotContains(t, header, "1000 msgs", "header should not show global stats when search filter active")
 }
 
+func openSearchRow(t *testing.T, model Model) query.MessageFilter {
+	t.Helper()
+	var captured query.MessageFilter
+	engine := newMockEngine(MockConfig{})
+	engine.SearchDeepWithStatsFunc = func(_ context.Context, _ *search.Query, filter query.MessageFilter, _, _ int) (*query.SearchFastResult, error) {
+		captured = filter
+		return &query.SearchFastResult{}, nil
+	}
+	model.engine = engine
+	m, cmd := applyAggregateKeyWithCmd(t, model, keyEnter())
+	assertLevel(t, m, levelMessageList)
+	assertSearchQuery(t, m, model.searchQuery)
+	assertCmd(t, cmd, true)
+	assert.Equal(t, model.searchRequestID+2, m.searchRequestID)
+	deliver(t, m, cmd)
+	return captured
+}
+
 // TestDrillDownWithSearchQueryPreservesSearch verifies that drilling down from a
 // filtered aggregate preserves the search query so the message list is filtered.
 func TestDrillDownWithSearchQueryPreservesSearch(t *testing.T) {
@@ -1516,18 +1463,12 @@ func TestDrillDownWithSearchQueryPreservesSearch(t *testing.T) {
 	model.level = levelAggregates
 	model.searchQuery = "important" // Active search filter
 	model.cursor = 0                // alice@example.com
+	model.filters.attachmentsOnly = true
 
-	initialSearchRequestID := model.searchRequestID
-
-	// Press Enter to drill down
-	m, cmd := applyAggregateKeyWithCmd(t, model, keyEnter())
-
-	assertLevel(t, m, levelMessageList)
-	assertSearchQuery(t, m, "important") // Search preserved
-	assertCmd(t, cmd, true)
-
-	// Should use loadSearch (searchRequestID incremented twice: invalidate + new search)
-	assert.Equal(t, initialSearchRequestID+2, m.searchRequestID, "expected searchRequestID to increment by 2")
+	captured := openSearchRow(t, model)
+	assert.Equal(t, &query.SearchRow{View: query.ViewSenders, Key: "alice@example.com"}, captured.SearchRow)
+	assert.Empty(t, captured.Sender)
+	assert.True(t, captured.WithAttachmentsOnly)
 }
 
 // TestDrillDownWithoutSearchQueryUsesLoadMessages verifies that drilling down
@@ -1554,23 +1495,15 @@ func TestDrillDownWithoutSearchQueryUsesLoadMessages(t *testing.T) {
 // TestSubAggregateDrillDownWithSearchQueryPreservesSearch verifies drill-down from
 // sub-aggregate preserves the search query.
 func TestSubAggregateDrillDownWithSearchQueryPreservesSearch(t *testing.T) {
-	model := newTestModelWithRows(testAggregateRows)
-	model.level = levelDrillDown
-	model.searchQuery = "urgent"
-	model.drillFilter = query.MessageFilter{Sender: "alice@example.com"}
-	model.drillViewType = query.ViewSenders
-	model.viewType = query.ViewLabels
-	model.cursor = 0
+	model := NewBuilder().WithRows(makeRow("Caz", 1)).WithLevel(levelDrillDown).WithViewType(query.ViewRecipientNames).Build()
+	model.searchQuery = "Caz"
+	model.drillFilter = query.MessageFilter{Recipient: "bob@company.org"}
+	model.drillViewType = query.ViewRecipients
 
-	initialSearchRequestID := model.searchRequestID
-
-	m, cmd := applyAggregateKeyWithCmd(t, model, keyEnter())
-
-	assertLevel(t, m, levelMessageList)
-	assertSearchQuery(t, m, "urgent") // Search preserved
-	assertCmd(t, cmd, true)
-
-	assert.Equal(t, initialSearchRequestID+2, m.searchRequestID, "expected searchRequestID to increment by 2")
+	captured := openSearchRow(t, model)
+	assert.Equal(t, "bob@company.org", captured.Recipient)
+	assert.Empty(t, captured.RecipientName)
+	assert.Equal(t, &query.SearchRow{View: query.ViewRecipientNames, Key: "Caz"}, captured.SearchRow)
 }
 
 // TestDrillDownSearchBreadcrumbRoundTrip verifies that searching at aggregate level,

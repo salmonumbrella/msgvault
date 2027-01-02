@@ -277,18 +277,17 @@ func TestTKeyClearsMarksOnCycle(t *testing.T) {
 	engine.GetDeletionTargetsByFilterFunc = func(_ context.Context, f query.MessageFilter) ([]query.DeletionTarget, error) {
 		return deletionScopeTargets([]query.MessageSummary{{ID: 1, SourceMessageID: f.TimeRange.Period}}), nil
 	}
-	m := NewBuilder().WithRows(makeRow("2026-03", 2)).WithViewType(query.ViewTime).Build()
+	m := NewBuilder().WithRows(makeRow("2026-03-01", 2)).WithViewType(query.ViewTime).Build()
 	m.actions = actions.NewController(engine, t.TempDir(), nil)
 	m.resetViewState()
-	m.timeGranularity = query.TimeMonth
+	m.timeGranularity = query.TimeDay
 	m, _ = sendKey(t, m, key(' '))
-	require.True(t, m.selection.aggregateKeys["2026-03"])
-	for _, row := range []query.AggregateRow{makeRow("2026-03-01", 1), makeRow("2026", 4)} {
-		m, _ = sendKey(t, m, key('t'))
-		m = sendMsg(t, m, dataLoadedMsg{rows: []query.AggregateRow{row}, requestID: m.aggregateRequestID})
-	}
+	require.True(t, m.selection.aggregateKeys["2026-03-01"])
+
+	m, _ = sendKey(t, m, key('t'))
 	require.Equal(t, query.TimeYear, m.timeGranularity)
 	assert.Empty(t, m.selection.aggregateKeys)
+	m = sendMsg(t, m, dataLoadedMsg{rows: []query.AggregateRow{makeRow("2026", 4)}, requestID: m.aggregateRequestID})
 	m, _ = sendKey(t, m, key('d'))
 	require.NotNil(t, m.pendingManifest, m.modalResult)
 	assert.Equal(t, []string{"2026"}, m.pendingManifest.GmailIDs)
