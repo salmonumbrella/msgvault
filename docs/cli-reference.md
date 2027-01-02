@@ -188,16 +188,16 @@ Warnings or progress lines may precede the final error line. Draft reconciliatio
 failures keep their existing structured payload on stderr. Automate on
 `error.code` and the exit code rather than human message prose.
 
-Local invocation errors and direct API commands return the specific exit codes
-below. Commands whose work runs in the daemon or in a process it starts stream
-their error output to stderr, and exit `1` on runtime failure (while local
-flag/argument validation still exits `2` or `3`, paused syncs report `75` or a
-paused outcome, and signals exit `130`).
+Local invocation errors, direct API commands, and daemon-run commands return
+the classified exit codes below (falling back to `1` only for internal or
+unclassified failures or when talking to an older daemon that does not emit an
+exit code; paused syncs report `75` or a paused outcome, and signals exit
+`130`).
 
 | Exit | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Internal or unclassified failure, or a failure while the daemon ran the command |
+| 1 | Internal or unclassified failure |
 | 2 | Usage error (unknown command/flag, wrong argument count, missing required flag) |
 | 3 | Invalid value |
 | 4 | Missing resource |
@@ -3820,8 +3820,9 @@ msgvault import instagram --account <handle> --self-name "<export display name>"
 | Flag | Default | Description |
 |---|---|---|
 | `--account` | (required) | Account handle; lowercased with a leading `@` removed |
-| `--self-name` | (required) | Exact decoded export display name used to mark sent messages; does not confirm identity |
+| `--self-name` | (required) | Exact decoded export display name used to mark sent messages |
 | `--limit` | `0` | Maximum new messages per run; zero imports all; negatives rejected |
+| `--no-default-identity` | `false` | Do not auto-confirm the account owner's default identity for this source |
 
 Each run rereads the export with content-derived message keys, adding missing
 messages and media without deleting archived rows or stored blobs. Only
@@ -7911,9 +7912,11 @@ them. Fast search and sender totals update after the next cache refresh.
 share one database compaction. `--undo`
 clears the mark. The command changes nothing unless every ID names an archived
 message, and it never contacts message providers. Re-syncing live sources whose
-importers restore reappearing messages (such as Slack, Discord, Signal, msmail,
+importers restore reappearing messages (such as Slack, Discord, msmail,
 CalDAV, or inline) clears the mark if the message is synced again before
-`msgvault gc` runs.
+`msgvault gc` runs. Signal Android backup imports keep deletion marks across
+reruns so older backups cannot restore messages deleted for everyone; clear a
+manual mark on a Signal message with `--undo`.
 
 ```bash
 msgvault deletion mark --ids 101,102,103
