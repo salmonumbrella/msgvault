@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"go.kenn.io/msgvault/internal/api/idletrack"
 	"io"
 	"log/slog"
 	"net"
@@ -24,13 +25,21 @@ import (
 	"github.com/google/uuid"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/telemetry/posthog"
+	"go.kenn.io/kit/textcut"
 	"go.kenn.io/msgvault/internal/agentgrant"
+	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/api/directory"
+	"go.kenn.io/msgvault/internal/api/inlinecache"
+	"go.kenn.io/msgvault/internal/api/mediasearch"
+	"go.kenn.io/msgvault/internal/api/operationhistory"
+	"go.kenn.io/msgvault/internal/api/readgate"
+	"go.kenn.io/msgvault/internal/api/taskbackend"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonauth"
+	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/mcpevents"
 	"go.kenn.io/msgvault/internal/operations"
-	"go.kenn.io/msgvault/internal/personagenda"
 	"go.kenn.io/msgvault/internal/providercredentials"
 	"go.kenn.io/msgvault/internal/provideridentity"
 	"go.kenn.io/msgvault/internal/query"
@@ -39,10 +48,11 @@ import (
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/sqltrace"
+	"go.kenn.io/msgvault/internal/store/visibility"
 	"go.kenn.io/msgvault/internal/syncalert"
 	"go.kenn.io/msgvault/internal/taskclient"
 	"go.kenn.io/msgvault/internal/tasklinks"
-	"go.kenn.io/msgvault/internal/textutil"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/hybrid"
 	"go.kenn.io/msgvault/internal/vector/visual"
@@ -79,23 +89,7 @@ type MessageIdentityStore interface {
 	MatchMessageIdentitiesContext(ctx context.Context, messageIDs []int64) (map[int64]store.MessageIdentityMatch, error)
 }
 
-type TaskLinkOperations interface {
-	Create(ctx context.Context, key string, create taskclient.TaskCreate, identity tasklinks.MessageIdentity, addedAt time.Time) (taskclient.Task, error)
-	Link(ctx context.Context, taskID string, identity tasklinks.MessageIdentity, addedAt time.Time) (taskclient.Task, error)
-	Unlink(ctx context.Context, taskID string, identity tasklinks.MessageIdentity) (taskclient.Task, error)
-	Lookup(ctx context.Context, identity tasklinks.MessageIdentity) tasklinks.LookupResult
-	Search(ctx context.Context, query string) ([]tasklinks.TaskSummary, bool, error)
-}
-
 type TaskIdentityResolver func(context.Context, *APIMessage) (tasklinks.MessageIdentity, error)
-
-type PersonAgendaOperations interface {
-	List(ctx context.Context, personID int64) (personagenda.Result, error)
-	Create(ctx context.Context, personID int64, idempotencyKey string, input personagenda.CreateInput) (personagenda.Item, error)
-	Link(ctx context.Context, personID int64, taskID, list string) (personagenda.Item, error)
-	Update(ctx context.Context, personID int64, taskID string, input personagenda.UpdateInput) (personagenda.Item, error)
-	Unlink(ctx context.Context, personID int64, taskID string) (personagenda.Item, error)
-}
 
 // ctxMessageSearcher is an optional extension of MessageStore for stores that
 // accept a context on the search path. handleSearch prefers it so an
@@ -109,7 +103,7 @@ type ctxMessageSearcher interface {
 
 // CtxMessageStore is an optional extension of MessageStore for stores that
 // accept a context on the non-search read paths. Request handlers prefer it so
-// the request_id carried on r.Context() (via store.WithRequestID) reaches every
+// the request_id carried on r.Context() (via sqltrace.WithRequestID) reaches every
 // request-owned SQL query for slow/error logging, and so an abandoned request
 // cancels the underlying queries. Shared stats refreshes retain the initiating
 // request's ID but use the server lifetime for cancellation. Stores that predate
@@ -143,6 +137,9 @@ func (s *Server) listMessages(ctx context.Context, offset, limit int, sourceIDs 
 
 // getMessage calls the context-aware store variant when available.
 func (s *Server) getMessage(ctx context.Context, id int64) (*APIMessage, error) {
+	if err := visibility.CheckMessage(ctx, s.store, id); err != nil {
+		return nil, err
+	}
 	if cs, ok := s.store.(CtxMessageStore); ok {
 		return cs.GetMessageContext(ctx, id)
 	}
@@ -206,6 +203,7 @@ var _ ArchiveIdentifier = (*store.Store)(nil)
 // SourceStatusStore defines the source/sync read operations used by the
 // source status endpoint.
 type SourceStatusStore interface {
+	LastSourceSyncsContext(ctx context.Context) (map[int64]time.Time, error)
 	ListSources(sourceType string) ([]*store.Source, error)
 	ListSourcesContext(ctx context.Context, sourceType string) ([]*store.Source, error)
 	GetActiveSyncReadOnly(ctx context.Context, sourceID int64) (*store.SyncRun, error)
@@ -278,12 +276,12 @@ type Server struct {
 	}
 	nativeMCP nativeMCPHandlers
 
-	// statsSnapshots bounds /stats latency under load (see snapshotCache).
+	// statsSnapshots bounds /stats latency under load (see readgate.SnapshotCache).
 	// Background computations run on importContext, the server-lifetime
 	// context that Shutdown cancels.
-	statsSnapshots snapshotCache[*StoreStats]
+	statsSnapshots readgate.SnapshotCache[*StoreStats]
 	// virtualAccountSnapshots bounds the account picker catalog the same way.
-	virtualAccountSnapshots  snapshotCache[map[int64][]store.VirtualAccount]
+	virtualAccountSnapshots  readgate.SnapshotCache[map[int64][]store.VirtualAccount]
 	statsSnapshotWait        time.Duration
 	identityCacheRefreshWait time.Duration
 	identityRefresh          identityCacheRefresher
@@ -294,6 +292,7 @@ type Server struct {
 	store                  MessageStore
 	analyticsState         atomic.Pointer[analyticsEngineState]
 	savedViewStore         SavedViewStore
+	peopleInferenceStore   PeopleInferenceStore
 	sqlQueryRunner         SQLQueryRunner
 	archiveSQLQueryRunner  SQLQueryRunner
 	cacheBuildStatusReader CacheBuildStatusReader
@@ -337,27 +336,33 @@ type Server struct {
 	changesRateLimiter        *RateLimiter
 	changesSlots              *semaphore.Weighted
 	changesScanBudget         int
+	verificationBatchSize     int
 	mediaSearchRateLimiter    *RateLimiter
 	mediaSearchSlots          *semaphore.Weighted
 	visualCoverageRateLimiter *RateLimiter
 	visualCoverageSlots       *semaphore.Weighted
 	messageExportSlots        *semaphore.Weighted
 	routeSlotWait             time.Duration
-	idleTracker               *IdleTracker
+	idleTracker               *idletrack.Tracker
 	operationGate             OperationGate
 	archiveUpgradePendingFunc func() bool
 	archiveUpgradeFailedFunc  func() bool
 	operationHistoryReader    operations.HistoryReader
+	operationKeyring          operationhistory.Keyring
 	accountRepairs            map[int64]*accountAttributionRepairJob
 	importContext             context.Context
 	cancelImports             context.CancelFunc
 	importMu                  sync.Mutex
 	importsClosed             bool
+	loopCache                 loops.Cache
 	loopEvidenceRunning       bool
 	loopEvidencePending       []int64
 	importWG                  sync.WaitGroup
 	localEmbeddings           LocalEmbeddingsController
 	localSetup                LocalEmbeddingsStatus
+	localSetupCancel          context.CancelFunc
+	localSetupDone            chan struct{}
+	localDisabling            bool
 	// ftsIndexComplete memoizes that the FTS index is fully populated so
 	// handleCLISearch stops probing on every request. NeedsFTSBackfill runs an
 	// anti-join that scans every message when the index is complete (the
@@ -463,15 +468,15 @@ type Server struct {
 	// POST /api/v1/backup/freeze/begin. backupReads tracks and gates HTTP API
 	// reads across that window. See backup_freeze.go.
 	backupFreeze backupFreezeState
-	backupReads  backupReadGate
+	backupReads  readgate.Gate
 	// blobStore serves attachment bytes for handleCLIAttachment. Nil in tests
 	// and embedded callers that construct a Server without options, which
 	// fall back to the legacy loose-file open.
 	blobStore AttachmentBlobStore
 	// messageRecordings joins recordings with Docbank transcripts. Nil serves
 	// an empty list.
-	messageRecordings        *MessageRecordingReader
-	docbankAttachments       *DocbankAttachmentReader
+	messageRecordings        *mediasearch.MessageRecordingReader
+	docbankAttachments       *mediasearch.DocbankAttachmentReader
 	mcpEvents                *mcpevents.Service
 	analyticsRefreshPending  func() bool
 	syncAlerts               func() syncalert.Snapshot
@@ -481,8 +486,8 @@ type Server struct {
 	// resolver and dialer.
 	remoteImages *remoteimage.Fetcher
 	// inlineCache parses each message's raw MIME once and serves every cid: from
-	// that result, collapsing the per-cid fan-out (see inline_cache.go).
-	inlineCache *inlineParseCache
+	// that result, collapsing the per-cid fan-out (see package inlinecache).
+	inlineCache *inlinecache.Cache
 	spaHandler  http.Handler
 	// telemetryCapture serves POST /api/v1/telemetry/events.
 	telemetryCapture http.Handler
@@ -500,8 +505,8 @@ type Server struct {
 	// taskIntegrationProbe performs server-side discovery and capability
 	// validation. It is never exposed to the browser with its credentials.
 	taskIntegrationProbe     TaskIntegrationProbe
-	taskLinkOperations       TaskLinkOperations
-	personAgendaOperations   PersonAgendaOperations
+	taskLinkOperations       taskbackend.LinkOperations
+	personAgendaOperations   directory.PersonAgendaOperations
 	kataIssueOperations      KataIssueOperations
 	taskIdentityResolver     TaskIdentityResolver
 	fastmailInventoryFactory provideridentity.Factory
@@ -511,7 +516,7 @@ type Server struct {
 	// daemon's people sweep worker. Nil in every process that does not own the
 	// worker, which makes POST /people/{id}/brief/generate report unavailable.
 	personBriefGeneratorMu sync.RWMutex
-	personBriefGenerator   PersonBriefGenerator
+	personBriefGenerator   directory.PersonBriefGenerator
 	// peopleInferenceHTTPClient is the HTTP transport for synthetic provider
 	// checks. Nil uses the process default; tests route fixed vendor hosts to
 	// local HTTP fixtures without changing the configured egress policy.
@@ -528,13 +533,13 @@ type Server struct {
 
 // SetPersonBriefGenerator installs the daemon's manual brief runner. The
 // daemon calls it once at startup when the people sweep is enabled.
-func (s *Server) SetPersonBriefGenerator(generate PersonBriefGenerator) {
+func (s *Server) SetPersonBriefGenerator(generate directory.PersonBriefGenerator) {
 	s.personBriefGeneratorMu.Lock()
 	s.personBriefGenerator = generate
 	s.personBriefGeneratorMu.Unlock()
 }
 
-func (s *Server) personBriefGeneratorFunc() PersonBriefGenerator {
+func (s *Server) personBriefGeneratorFunc() directory.PersonBriefGenerator {
 	s.personBriefGeneratorMu.RLock()
 	defer s.personBriefGeneratorMu.RUnlock()
 	return s.personBriefGenerator
@@ -591,7 +596,9 @@ type ServerOptions struct {
 	// SavedViewStore owns durable analytical view definitions. It is separate
 	// from the minimal MessageStore so API consumers do not need to implement
 	// unrelated persistence methods.
-	SavedViewStore         SavedViewStore
+	SavedViewStore SavedViewStore
+	// PeopleInferenceStore defaults to Store when it implements PeopleInferenceStore.
+	PeopleInferenceStore   PeopleInferenceStore
 	Engine                 query.Engine // Optional: query engine for aggregates and TUI support
 	SQLQueryRunner         SQLQueryRunner
 	ArchiveSQLQueryRunner  SQLQueryRunner
@@ -616,7 +623,7 @@ type ServerOptions struct {
 	// and scheduled synchronization.
 	CardDAV               *CardDAVController
 	Logger                *slog.Logger
-	IdleTracker           *IdleTracker
+	IdleTracker           *idletrack.Tracker
 	OperationGate         OperationGate
 	ArchiveUpgradePending func() bool
 	ArchiveUpgradeFailed  func() bool
@@ -631,8 +638,8 @@ type ServerOptions struct {
 	BlobStore AttachmentBlobStore
 	// MessageRecordings reads recordings and their Docbank transcripts for
 	// GET /api/v1/messages/{id}/recordings. Nil serves an empty list.
-	MessageRecordings  *MessageRecordingReader
-	DocbankAttachments *DocbankAttachmentReader
+	MessageRecordings  *mediasearch.MessageRecordingReader
+	DocbankAttachments *mediasearch.DocbankAttachmentReader
 	// SyncAlerts returns failing and attention-requiring sources for /health
 	// and source status. Nil reports none.
 	SyncAlerts func() syncalert.Snapshot
@@ -671,9 +678,9 @@ type ServerOptions struct {
 	// TaskIntegrationProbe overrides provider-neutral task discovery for tests.
 	// Nil uses taskclient.Evaluate.
 	TaskIntegrationProbe   TaskIntegrationProbe
-	TaskLinkOperations     TaskLinkOperations
+	TaskLinkOperations     taskbackend.LinkOperations
 	TaskIdentityResolver   TaskIdentityResolver
-	PersonAgendaOperations PersonAgendaOperations
+	PersonAgendaOperations directory.PersonAgendaOperations
 	KataIssueOperations    KataIssueOperations
 	// FastmailInventoryFactory is the provider-read seam used by identity
 	// discovery. Nil constructs the production JMAP client.
@@ -686,6 +693,9 @@ type ServerOptions struct {
 	// TelegramChats lists the chats of Telegram accounts for Settings.
 	// Nil makes the listing unavailable.
 	TelegramChats TelegramChats
+	// Clock overrides the wall clock for handlers that compute date-relative
+	// analytical views (such as relationship decay). Nil uses time.Now.
+	Clock func() time.Time
 }
 
 // NewServer creates a new API server.
@@ -700,6 +710,9 @@ func NewServer(cfg *config.Config, store MessageStore, sched SyncScheduler, logg
 
 // NewServerWithOptions creates a new API server with full options including query engine.
 func NewServerWithOptions(opts ServerOptions) *Server {
+	if opts.PeopleInferenceStore == nil {
+		opts.PeopleInferenceStore, _ = opts.Store.(PeopleInferenceStore)
+	}
 	// Before vector initialization, configuration still describes which lanes
 	// are enabled. A supplied runtime keeps its resolved configuration.
 	if opts.Backend == nil && !opts.VectorCfg.AnyLaneEnabled() {
@@ -723,6 +736,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		senderAuthPins:            opts.Config.SenderAuth.Pins(),
 		store:                     opts.Store,
 		savedViewStore:            opts.SavedViewStore,
+		peopleInferenceStore:      opts.PeopleInferenceStore,
 		sqlQueryRunner:            opts.SQLQueryRunner,
 		archiveSQLQueryRunner:     opts.ArchiveSQLQueryRunner,
 		cacheBuildStatusReader:    opts.CacheBuildStatusReader,
@@ -749,11 +763,12 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		archiveUpgradePendingFunc: opts.ArchiveUpgradePending,
 		archiveUpgradeFailedFunc:  opts.ArchiveUpgradeFailed,
 		operationHistoryReader:    opts.OperationHistoryReader,
+		operationKeyring:          operationKeyring(opts.Store),
 		importContext:             importContext,
 		cancelImports:             cancelImports,
-		statsSnapshots:            snapshotCache[*StoreStats]{logger: opts.Logger},
-		virtualAccountSnapshots: snapshotCache[map[int64][]store.VirtualAccount]{
-			logger: opts.Logger, freshFor: virtualAccountCatalogFreshFor,
+		statsSnapshots:            readgate.SnapshotCache[*StoreStats]{Logger: opts.Logger},
+		virtualAccountSnapshots: readgate.SnapshotCache[map[int64][]store.VirtualAccount]{
+			Logger: opts.Logger, FreshFor: virtualAccountCatalogFreshFor,
 		},
 		statsSnapshotWait:        statsSnapshotWait,
 		identityCacheRefreshWait: identityCacheRefreshWait,
@@ -764,7 +779,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		syncAlerts:               opts.SyncAlerts,
 		onSourceLifecycleChanged: opts.OnSourceLifecycleChanged,
 		remoteImages:             remoteimage.NewFetcher(),
-		inlineCache:              newInlineParseCache(inlineCacheMaxEntries, inlineCacheMaxBytes),
+		inlineCache:              inlinecache.New(inlinecache.MaxEntries, inlinecache.MaxBytes),
 		spaHandler:               opts.SPAHandler,
 		telemetryCapture:         opts.TelemetryCapture,
 		sessions:                 newSessionStore(defaultSessionTTL),
@@ -786,6 +801,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		fastmailInventoryFactory: fastmailInventoryFactory,
 		gmailProfileAddress:      opts.GmailProfileAddress,
 		telegramChats:            opts.TelegramChats,
+		clock:                    opts.Clock,
 		started:                  make(chan struct{}),
 		readSnapshotSlots:        make(chan struct{}, readSnapshotConcurrency),
 		mcpEvents:                opts.MCPEvents,
@@ -803,10 +819,10 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		s.taskIdentityResolver = s.resolveTaskMessageIdentity
 	}
 	if s.taskLinkOperations == nil {
-		s.taskLinkOperations = newTaskLinkBackend(opts.Config)
+		s.taskLinkOperations = taskbackend.New(opts.Config)
 	}
 	if s.personAgendaOperations == nil {
-		s.personAgendaOperations = newPersonAgendaBackend(opts.Config, opts.Store)
+		s.personAgendaOperations = directory.NewPersonAgendaBackend(opts.Config, opts.Store)
 	}
 	if s.kataIssueOperations == nil {
 		s.kataIssueOperations = newKataIssueBackend(opts.Config, opts.Store, s.logger)
@@ -855,6 +871,8 @@ func (s *Server) setupRouter() http.Handler {
 	router := sharedRouter(sharedRouterKey{daemonVersion: s.daemonVersion})
 	mux := http.NewServeMux()
 	s.registerPprofHandlers(mux)
+	// Only the bundled Web UI claims the notice, so the API contract omits it.
+	mux.HandleFunc("POST "+promoClaimPath, s.handlePromoClaim)
 	s.mountNativeMCP(mux)
 
 	// Registered API, debug, OpenAPI, and docs routes retain priority over the
@@ -894,6 +912,7 @@ func (s *Server) setupRouter() http.Handler {
 		mux.ServeHTTP(w, r)
 	})
 	h = s.analyticsEngineMiddleware(h)
+	h = s.agentTokenUseMiddleware(h)
 	h = operationGateMiddlewareWithUpgradeFailed(s.operationGate, s.requestGateEligible, s.archiveUpgradeFailedFunc)(h)
 	h = s.cardDAVUpgradePauseMiddleware(h)
 	h = s.csrfMiddleware(h)
@@ -1049,16 +1068,16 @@ func (s *Server) StartOnListener(ln net.Listener) error {
 	s.listenerBound = true
 	s.server = server
 	s.serverMu.Unlock()
-	if backend, ok := s.store.(interface{ IsPostgreSQL() bool }); ok && backend.IsPostgreSQL() {
-		if cliStore, ok := s.store.(CLIStore); ok {
-			s.importMu.Lock()
-			if !s.importsClosed {
-				s.importWG.Go(func() {
-					s.ensureCLISearchIndexAsync(bindCLIStoreContext(s.importContext, cliStore), true)
-				})
-			}
-			s.importMu.Unlock()
+	// Only a CLI search looks for missing index entries. Without this check,
+	// searches from the web UI and API would miss those messages silently.
+	if cliStore, ok := s.store.(CLIStore); ok {
+		s.importMu.Lock()
+		if !s.importsClosed {
+			s.importWG.Go(func() {
+				s.ensureCLISearchIndexAsync(bindCLIStoreContext(s.importContext, cliStore), true)
+			})
 		}
+		s.importMu.Unlock()
 	}
 	s.signalStarted(nil)
 
@@ -1464,6 +1483,7 @@ func isLongDaemonRequest(path string) bool {
 		"/api/v1/cli/rebuild-fts",
 		"/api/v1/cli/repair-encoding",
 		"/api/v1/cli/repair-message",
+		"/api/v1/cli/draft",
 		"/api/v1/cli/run",
 		"/api/v1/cli/search",
 		"/api/v1/cli/sync",
@@ -1521,7 +1541,7 @@ func (s *Server) loggerMiddleware(next http.Handler) http.Handler {
 				"method", r.Method,
 				"remote_addr", r.RemoteAddr,
 				"query_shape", queryShape,
-				pathKey, loggedPath(r),
+				apiwire.PathKey, loggedPath(r),
 				"status", ww.Status(),
 				"bytes", ww.BytesWritten(),
 				"duration", time.Since(start),
@@ -1559,7 +1579,7 @@ func (s *Server) watchInProgressRequest(r *http.Request, start time.Time) func()
 					"method", method,
 					"remote_addr", remoteAddr,
 					"query_shape", queryShape,
-					pathKey, path,
+					apiwire.PathKey, path,
 					"request_id", requestID,
 					"elapsed", time.Since(start),
 				)
@@ -1581,11 +1601,11 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 			if recovered := recover(); recovered != nil {
 				s.logger.Error("panic serving request",
 					"panic", recovered,
-					pathKey, loggedPath(r),
+					apiwire.PathKey, loggedPath(r),
 					"request_id", requestIDFromContext(r.Context()),
 				)
 				if !ww.WroteHeader() {
-					writeError(ww, http.StatusInternalServerError, "internal_error", "Internal server error")
+					apiwire.WriteError(ww, http.StatusInternalServerError, "internal_error", "Internal server error")
 				}
 			}
 		}()
@@ -1597,7 +1617,7 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 // are authenticated, so its length cannot be left to the caller.
 func loggedPath(r *http.Request) string {
 	const maxBytes = 512
-	if path := textutil.PrefixBytes(r.URL.Path, maxBytes); len(path) < len(r.URL.Path) {
+	if path := textcut.PrefixBytes(r.URL.Path, maxBytes); len(path) < len(r.URL.Path) {
 		return path + "…"
 	}
 	return r.URL.Path
@@ -1623,7 +1643,7 @@ func requestIDMiddleware(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
 		// Also stash it where the SQL logger reads it, so a "sql slow"
 		// line can be correlated with this request's "http request" line.
-		ctx = store.WithRequestID(ctx, id)
+		ctx = sqltrace.WithRequestID(ctx, id)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -1727,18 +1747,18 @@ func (s *Server) loopbackRateLimitExemptWithAuth(r *http.Request, auth requestAu
 
 func (s *Server) logUnauthorizedAPIRequest(r *http.Request) {
 	s.logger.Warn("unauthorized API request",
-		pathKey, loggedPath(r),
+		apiwire.PathKey, loggedPath(r),
 		"remote_addr", r.RemoteAddr,
 	)
 }
 
 func (s *Server) handleDaemonRestart(w http.ResponseWriter, r *http.Request) {
 	if s.restartFunc == nil || s.shutdownFunc == nil {
-		writeError(w, http.StatusServiceUnavailable, "restart_unavailable", "Restart is not available")
+		apiwire.WriteError(w, http.StatusServiceUnavailable, "restart_unavailable", "Restart is not available")
 		return
 	}
 	if err := s.restartFunc(r.Context()); err != nil {
-		writeError(w, http.StatusBadRequest, "restart_invalid_config", err.Error())
+		apiwire.WriteError(w, http.StatusBadRequest, "restart_invalid_config", err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -1748,18 +1768,18 @@ func (s *Server) handleDaemonRestart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDaemonShutdown(w http.ResponseWriter, r *http.Request) {
 	callerAuthorized := s.requestAuthentication(r).Mode == AuthModeCaller
 	if s.shutdownFunc == nil || (!callerAuthorized && s.shutdownToken == "") {
-		writeError(w, http.StatusNotFound, "shutdown_unavailable", "Daemon shutdown is not available")
+		apiwire.WriteError(w, http.StatusNotFound, "shutdown_unavailable", "Daemon shutdown is not available")
 		return
 	}
 
 	got := r.Header.Get(DaemonShutdownTokenHeader)
 	if !callerAuthorized && subtle.ConstantTimeCompare([]byte(got), []byte(s.shutdownToken)) != 1 {
 		s.logger.Warn("unauthorized daemon shutdown request", "remote_addr", r.RemoteAddr)
-		writeError(w, http.StatusUnauthorized, "unauthorized", "Invalid or missing daemon shutdown token")
+		apiwire.WriteError(w, http.StatusUnauthorized, "unauthorized", "Invalid or missing daemon shutdown token")
 		return
 	}
 
-	w.Header().Set("Content-Type", applicationJSONMediaType)
+	w.Header().Set("Content-Type", apiwire.JSONMediaType)
 	w.WriteHeader(http.StatusAccepted)
 	_, _ = w.Write([]byte(`{"status":"shutting_down"}`))
 	go s.shutdownFunc()
@@ -1771,7 +1791,7 @@ func (s *Server) RuntimeToken() string { return s.shutdownToken }
 
 func (s *Server) handleDaemonIdentity(w http.ResponseWriter, r *http.Request) {
 	if s.shutdownToken == "" {
-		writeError(w, http.StatusNotFound, "identity_unavailable", "Daemon identity proof is not available")
+		apiwire.WriteError(w, http.StatusNotFound, "identity_unavailable", "Daemon identity proof is not available")
 		return
 	}
 	proof, err := daemonauth.Proof(
@@ -1780,7 +1800,7 @@ func (s *Server) handleDaemonIdentity(w http.ResponseWriter, r *http.Request) {
 		os.Getpid(),
 	)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_challenge", "Invalid daemon identity challenge")
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_challenge", "Invalid daemon identity challenge")
 		return
 	}
 	w.Header().Set(DaemonIdentityProofHeader, proof)
@@ -1793,7 +1813,7 @@ func (s *Server) handleDaemonIdentity(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.refreshVectorStatus(r.Context())
 	alerts := s.syncAlertSnapshot()
-	writeJSON(w, http.StatusOK, HealthResponse{
+	apiwire.WriteJSON(w, http.StatusOK, HealthResponse{
 		Status:          healthStatus(alerts.Failing, alerts.Attention),
 		Vector:          s.vectorHealthPublic(),
 		Operation:       s.operationBusyHealth(),
@@ -1811,7 +1831,7 @@ func (s *Server) handleAuthenticatedHealth(w http.ResponseWriter, r *http.Reques
 	alerts := s.syncAlertSnapshot()
 	auth := s.requestAuthentication(r)
 	if auth.Mode == AuthModeDelegated || auth.Mode == AuthModeRemoteClient || sourcescope.Restricted(r.Context()) {
-		writeJSON(w, http.StatusOK, HealthResponse{
+		apiwire.WriteJSON(w, http.StatusOK, HealthResponse{
 			Status:           healthStatus(alerts.Failing, alerts.Attention),
 			Vector:           s.vectorHealthPublic(),
 			Operation:        s.operationBusyHealth(),
@@ -1820,7 +1840,7 @@ func (s *Server) handleAuthenticatedHealth(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, HealthResponse{
+	apiwire.WriteJSON(w, http.StatusOK, HealthResponse{
 		Status:           healthStatus(alerts.Failing, alerts.Attention),
 		Vector:           s.vectorHealth(),
 		Operation:        s.operationHealth(),
@@ -2013,5 +2033,5 @@ func (s *Server) operationGateHolder() (string, time.Time, bool) {
 // standard JSON ErrorResponse envelope so clients that parse the documented
 // error shape do not choke on Go's default text/plain 404.
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotFound, "not_found", "No route matches "+r.Method+" "+r.URL.Path)
+	apiwire.WriteError(w, http.StatusNotFound, "not_found", "No route matches "+r.Method+" "+r.URL.Path)
 }

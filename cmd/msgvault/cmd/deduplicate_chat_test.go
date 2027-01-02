@@ -15,8 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/daemonanalytics"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestDeduplicateChatFlagsAndDaemonTransport(t *testing.T) {
@@ -101,36 +103,40 @@ func chatCLIArchiveFixture(t *testing.T, rooms []string) (*config.Config, *store
 }
 
 func TestDeduplicateChatCLIWithSyntheticArchive(t *testing.T) {
-	resetDeduplicateRoutingGlobals(t)
-	markDaemonCLISubprocessForTest(t)
 	cfg, src, ids := chatCLIArchiveFixture(t, []string{"archive", "live"})
-	ctx := testInvocationContext(t.Context(), cfg, invocationOptions{})
-	run := func(args ...string) {
+	st, err := store.OpenContext(t.Context(), cfg.DatabaseDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	adapter := &storeAPIAdapter{config: cfg, store: st}
+	run := func(args ...string) string {
 		t.Helper()
-		cmd := newDeduplicateRoutingTestCommand()
-		cmd.SetContext(ctx)
-		cmd.SetArgs(args)
-		require.NoError(t, cmd.Execute())
+		out, err := maintenanceOutput(t.Context(), adapter, append([]string{"deduplicate"}, args...)...)
+		require.NoError(t, err, out)
+		return out
 	}
-	done := captureStdout(t)
-	run("--account", src.Identifier, "--across-conversations", "--dry-run")
-	output := done()
+	output := run("--account", src.Identifier, "--across-conversations", "--dry-run")
 	match := regexp.MustCompile(`; --pair ([0-9]+:[0-9]+:[a-f0-9]{64})`).FindStringSubmatch(output)
 	require.Len(t, match, 2)
 	token := match[1]
-	resetDeduplicateRoutingGlobals(t)
+
 	run("--account", src.Identifier, "--across-conversations", "--dry-run", "--yes", "--pair", token)
-	st, err := store.OpenContext(t.Context(), cfg.DatabaseDSN())
-	require.NoError(t, err)
 	var hidden bool
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT deleted_at IS NOT NULL FROM messages WHERE id=?`), ids[0]).Scan(&hidden))
 	assert.False(t, hidden)
-	require.NoError(t, st.Close())
-	resetDeduplicateRoutingGlobals(t)
-	run("--account", src.Identifier, "--across-conversations", "--yes", "--no-backup", "--pair", token)
-	st, err = store.OpenContext(t.Context(), cfg.DatabaseDSN())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = adapter.RunCLICommand(ctx, api.CLIRunRequest{Args: []string{"deduplicate", "--account", src.Identifier, "--across-conversations", "--yes", "--pair", token}}, func(event api.CLIRunEvent) error {
+		if strings.Contains(event.Data, "Backing up database") {
+			cancel()
+		}
+		return nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	backups, err := filepath.Glob(cfg.DatabaseDSN() + ".dedup-backup-*")
 	require.NoError(t, err)
-	defer func() { require.NoError(t, st.Close()) }()
+	assert.Empty(t, backups)
+
+	run("--account", src.Identifier, "--across-conversations", "--yes", "--no-backup", "--pair", token)
 	var batch string
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COALESCE(delete_batch_id,'') FROM messages WHERE id=?`), ids[0]).Scan(&batch))
 	assert.NotEmpty(t, batch)
@@ -139,23 +145,17 @@ func TestDeduplicateChatCLIWithSyntheticArchive(t *testing.T) {
 }
 
 func TestDeduplicateChatAmbiguousPreviewHasNoToken(t *testing.T) {
-	resetDeduplicateRoutingGlobals(t)
-	markDaemonCLISubprocessForTest(t)
 	cfg, src, _ := chatCLIArchiveFixture(t, []string{"archive", "live", "competing"})
-	cmd := newDeduplicateRoutingTestCommand()
-	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
-	cmd.SetArgs([]string{"--account", src.Identifier, "--across-conversations", "--dry-run"})
-	done := captureStdout(t)
-	err := cmd.Execute()
-	output := done()
+	st, err := store.OpenContext(t.Context(), cfg.DatabaseDSN())
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	output, err := maintenanceOutput(t.Context(), &storeAPIAdapter{config: cfg, store: st}, "deduplicate", "--account", src.Identifier, "--across-conversations", "--dry-run")
+	require.NoError(t, err, output)
 	assert.Contains(t, output, "possible overlap 1 (needs review 1)")
 	assert.NotContains(t, output, "; --pair ")
 }
 
 func TestDeduplicateChatRejectsOtherProviderBeforeBackup(t *testing.T) {
-	resetDeduplicateRoutingGlobals(t)
-	markDaemonCLISubprocessForTest(t)
 	dir := t.TempDir()
 	cfg := config.NewDefaultConfig()
 	cfg.HomeDir, cfg.Data.DataDir, cfg.Data.DatabaseURL = dir, dir, ""
@@ -164,19 +164,16 @@ func TestDeduplicateChatRejectsOtherProviderBeforeBackup(t *testing.T) {
 	require.NoError(t, st.InitSchemaContext(t.Context()))
 	src, err := st.GetOrCreateSource("slack", "synthetic-chat")
 	require.NoError(t, err)
-	require.NoError(t, st.Close())
-	cmd := newDeduplicateRoutingTestCommand()
-	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
-	cmd.SetArgs([]string{"--account", src.Identifier, "--across-conversations", "--yes", "--pair", "1:2:0000000000000000000000000000000000000000000000000000000000000000"})
-	require.ErrorContains(t, cmd.Execute(), "Beeper")
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	output, err := maintenanceOutput(t.Context(), &storeAPIAdapter{config: cfg, store: st}, "deduplicate", "--account", src.Identifier, "--across-conversations", "--yes", "--pair", "1:2:"+strings.Repeat("0", 64))
+	require.Error(t, err)
+	assert.Contains(t, output, "Beeper")
 	backups, err := filepath.Glob(cfg.DatabaseDSN() + ".dedup-backup-*")
 	require.NoError(t, err)
 	assert.Empty(t, backups)
 }
 
 func TestDeduplicateChatResolvesBeeperAccountOverlappingNonBeeper(t *testing.T) {
-	resetDeduplicateRoutingGlobals(t)
-	markDaemonCLISubprocessForTest(t)
 	cfg, src, _ := chatCLIArchiveFixture(t, []string{"archive", "live"})
 	st, err := store.OpenContext(t.Context(), cfg.DatabaseDSN())
 	require.NoError(t, err)
@@ -185,36 +182,20 @@ func TestDeduplicateChatResolvesBeeperAccountOverlappingNonBeeper(t *testing.T) 
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sources SET display_name = ? WHERE id IN (?, ?)`), "Shared Name", src.ID, other.ID)
 	require.NoError(t, err)
-	require.NoError(t, st.Close())
-
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	adapter := &storeAPIAdapter{config: cfg, store: st}
 	for _, accountArg := range []string{src.Identifier, "Shared Name"} {
-		t.Run("resolves beeper by "+accountArg, func(t *testing.T) {
-			resetDeduplicateRoutingGlobals(t)
-			cmd := newDeduplicateRoutingTestCommand()
-			cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
-			cmd.SetArgs([]string{"--account", accountArg, "--across-conversations", "--dry-run"})
-			done := captureStdout(t)
-			err := cmd.Execute()
-			output := done()
-			require.NoError(t, err)
-			assert.Contains(t, output, "; --pair ")
-		})
+		output, err := maintenanceOutput(t.Context(), adapter, "deduplicate", "--account", accountArg, "--across-conversations", "--dry-run")
+		require.NoError(t, err, output)
+		assert.Contains(t, output, "; --pair ")
 	}
-
-	// Two Beeper sources sharing a display name must still fail as ambiguous.
-	st, err = store.OpenContext(t.Context(), cfg.DatabaseDSN())
-	require.NoError(t, err)
 	secondBeeper, err := st.GetOrCreateSource("beeper", "second-beeper")
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE sources SET display_name = ? WHERE id = ?`), "Shared Name", secondBeeper.ID)
 	require.NoError(t, err)
-	require.NoError(t, st.Close())
-
-	resetDeduplicateRoutingGlobals(t)
-	cmd := newDeduplicateRoutingTestCommand()
-	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
-	cmd.SetArgs([]string{"--account", "Shared Name", "--across-conversations", "--dry-run"})
-	require.ErrorContains(t, cmd.Execute(), "multiple Beeper sources")
+	output, err := maintenanceOutput(t.Context(), adapter, "deduplicate", "--account", "Shared Name", "--across-conversations", "--dry-run")
+	require.Error(t, err)
+	assert.Contains(t, output, "multiple Beeper sources")
 }
 
 func TestDeduplicateDaemonQueuesCacheAndActivityOnlyOnWrites(t *testing.T) {
@@ -246,15 +227,15 @@ func TestDeduplicateDaemonQueuesCacheAndActivityOnlyOnWrites(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				var cacheRuns, activityRuns atomic.Int32
-				var gotMode buildCacheMode
-				jobs := newCacheBuildJobs(t.Context(), nil, func(_ context.Context, mode buildCacheMode) error {
+				var gotMode daemonanalytics.RefreshMode
+				jobs := daemonanalytics.NewJobs(t.Context(), nil, nil, func(_ context.Context, mode daemonanalytics.RefreshMode) error {
 					gotMode = mode
 					cacheRuns.Add(1)
 					return nil
 				})
 				sched := scheduler.New(nil)
 				t.Cleanup(func() {
-					jobs.waitContext(context.WithoutCancel(t.Context()))
+					jobs.WaitContext(context.WithoutCancel(t.Context()))
 					<-sched.Stop().Done()
 				})
 				require.NoError(t, sched.AddJob(scheduler.Job{
@@ -270,18 +251,17 @@ func TestDeduplicateDaemonQueuesCacheAndActivityOnlyOnWrites(t *testing.T) {
 					cacheJobs:           jobs,
 					embeddingsScheduler: sched,
 				}
-				require.NoError(t, adapter.runCLICommandWithRunner(
-					t.Context(),
-					api.CLIRunRequest{Args: tc.args},
-					nil,
-					func(context.Context, []string, map[string]string, string, func(string, string) error) error {
-						return nil
-					},
-				))
+				// The synthetic source is absent. Even a failed write must schedule
+				// refresh because earlier batches may already have committed.
+				adapter.store = testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+				output, err := maintenanceOutput(t.Context(), adapter, tc.args...)
+				if err != nil {
+					require.ErrorContains(t, err, cliSubprocessExitSentinel, output)
+				}
 				synctest.Wait()
 				assert.Equal(t, tc.wantCache, cacheRuns.Load(), "analytics cache refresh count")
 				if tc.wantCache > 0 {
-					assert.Equal(t, buildCacheModeAuto, gotMode, "deduplicate refresh bypasses min_rebuild_interval")
+					assert.Equal(t, daemonanalytics.RefreshAuto, gotMode, "deduplicate refresh bypasses min_rebuild_interval")
 				}
 				assert.Equal(t, tc.wantActivity, activityRuns.Load(), "activity projection count")
 			})

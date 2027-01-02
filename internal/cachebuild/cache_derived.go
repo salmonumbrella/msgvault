@@ -12,7 +12,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/duckdbutil"
 	"go.kenn.io/msgvault/internal/identityindex"
-	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/query/cachepub"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -35,25 +35,25 @@ func refreshDerivedDatasetsOnly(
 	repairRelated bool,
 	builderOverrides ...duckdbutil.BuilderOverrides,
 ) (result *Result, buildErr error) {
-	readiness, err := query.InspectCacheReadiness(analyticsDir)
+	readiness, err := cachepub.InspectCacheReadiness(analyticsDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: inspect committed cache: %w",
 			ErrDerivedRefreshRequiresFullBuild, err)
 	}
-	if readiness != query.CacheReady {
+	if readiness != cachepub.CacheReady {
 		return nil, fmt.Errorf("%w: cache is %s",
 			ErrDerivedRefreshRequiresFullBuild, readiness)
 	}
-	state, err := query.ReadCacheSyncState(analyticsDir)
+	state, err := cachepub.ReadCacheSyncState(analyticsDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: read committed marker: %w",
 			ErrDerivedRefreshRequiresFullBuild, err)
 	}
-	if state.SchemaVersion != query.CacheSchemaVersion {
+	if state.SchemaVersion != cachepub.CacheSchemaVersion {
 		return nil, fmt.Errorf("%w: cache schema v%d, need v%d",
 			ErrDerivedRefreshRequiresFullBuild,
 			state.SchemaVersion,
-			query.CacheSchemaVersion,
+			cachepub.CacheSchemaVersion,
 		)
 	}
 
@@ -156,7 +156,7 @@ func refreshDerivedDatasetsOnly(
 	if derivedRefreshBeforeSnapshotHook != nil {
 		derivedRefreshBeforeSnapshotHook()
 	}
-	sourceSnapshot, err := openCacheSourceSnapshot(ctx, duckDB, dbPath)
+	sourceSnapshot, err := openCacheSourceSnapshot(ctx, duckDB, dbPath, staging.root)
 	if err != nil {
 		return nil, err
 	}
@@ -262,9 +262,9 @@ func refreshDerivedDatasetsOnly(
 			return nil, err
 		}
 	}
-	groupPath := strings.ReplaceAll(filepath.ToSlash(filepath.Join(analyticsDir, identityindex.DatasetMeetingGroups, "*.parquet")), "'", "''")
+	groupPath := quoteCacheSQL(duckdbutil.ParquetGlob(analyticsDir, identityindex.DatasetMeetingGroups, "*.parquet"))
 	var meetingGroupsChanged bool
-	groupDiff := `SELECT EXISTS ((SELECT message_id, group_id FROM tmp_meeting_groups EXCEPT SELECT message_id, group_id FROM read_parquet('` + groupPath + `')) UNION ALL (SELECT message_id, group_id FROM read_parquet('` + groupPath + `') EXCEPT SELECT message_id, group_id FROM tmp_meeting_groups))`
+	groupDiff := `SELECT EXISTS ((SELECT message_id, group_id FROM tmp_meeting_groups EXCEPT SELECT message_id, group_id FROM read_parquet('` + groupPath + `', hive_partitioning=false)) UNION ALL (SELECT message_id, group_id FROM read_parquet('` + groupPath + `', hive_partitioning=false) EXCEPT SELECT message_id, group_id FROM tmp_meeting_groups))`
 	if err := exportDB.QueryRowContext(ctx, groupDiff).Scan(&meetingGroupsChanged); err != nil {
 		return nil, fmt.Errorf("compare meeting groups: %w", err)
 	}
@@ -482,7 +482,7 @@ func fingerprintConversationParticipantsFromSnapshot(
 	db sqlRunner,
 	lastMessageID int64,
 ) (string, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`
+	return identityindex.FingerprintDuckDB(ctx, db, identityindex.FingerprintConversationParticipants, fmt.Sprintf(`
 		SELECT cp.conversation_id::BIGINT, cp.participant_id::BIGINT
 		FROM sqlite_db.conversation_participants cp
 		WHERE EXISTS (
@@ -494,15 +494,6 @@ func fingerprintConversationParticipantsFromSnapshot(
 		)
 		ORDER BY cp.conversation_id, cp.participant_id
 	`, exportableMessageWhere("m")), lastMessageID)
-	if err != nil {
-		return "", fmt.Errorf("query conversation participants from source snapshot: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	fingerprint, err := identityindex.FingerprintConversationParticipants(rows)
-	if rowsErr := rows.Err(); rowsErr != nil && err == nil {
-		return "", fmt.Errorf("iterate source conversation participants: %w", rowsErr)
-	}
-	return fingerprint, err
 }
 
 // fingerprintConversationTypesFromSnapshot mirrors
@@ -516,7 +507,7 @@ func fingerprintConversationTypesFromSnapshot(
 	db sqlRunner,
 	lastMessageID int64,
 ) (string, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`
+	return identityindex.FingerprintDuckDB(ctx, db, identityindex.FingerprintConversationMetadata, fmt.Sprintf(`
 		SELECT c.id::BIGINT,
 		       COALESCE(TRY_CAST(c.conversation_type AS VARCHAR), 'email_thread'),
 		       COALESCE(TRY_CAST(c.title AS VARCHAR), '')
@@ -530,15 +521,6 @@ func fingerprintConversationTypesFromSnapshot(
 		)
 		ORDER BY c.id
 	`, exportableMessageWhere("m")), lastMessageID)
-	if err != nil {
-		return "", fmt.Errorf("query conversation metadata from source snapshot: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	fingerprint, err := identityindex.FingerprintConversationMetadata(rows)
-	if rowsErr := rows.Err(); rowsErr != nil && err == nil {
-		return "", fmt.Errorf("iterate source conversation metadata: %w", rowsErr)
-	}
-	return fingerprint, err
 }
 
 // stageParticipantClusters loads the Go-computed clusters into a DuckDB temp
@@ -649,7 +631,7 @@ func publishDerivedCache(
 	staging *cacheStaging,
 	analyticsDir string,
 	plan cachePublishPlan,
-	state query.CacheSyncState,
+	state cachepub.CacheSyncState,
 ) error {
 	data, err := json.Marshal(state, json.Deterministic(true))
 	if err != nil {
@@ -676,7 +658,7 @@ func publishDerivedCache(
 // verifyRelatedOnlyAdditions prevents a refresh from acknowledging an
 // exportable message above the cached boundary. Changes within the boundary
 // are caught by the message-facts journal before this check.
-func verifyRelatedOnlyAdditions(ctx context.Context, snapshot *cacheSourceSnapshot, state query.CacheSyncState) error {
+func verifyRelatedOnlyAdditions(ctx context.Context, snapshot *cacheSourceSnapshot, state cachepub.CacheSyncState) error {
 	var uncachedExportable bool
 	if err := snapshot.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM messages WHERE id > ? AND `+
 		exportableMessageWhere("")+`)`, state.LastMessageID).Scan(&uncachedExportable); err != nil {
@@ -701,7 +683,7 @@ func stageUnsentMessages(ctx context.Context, snapshot *cacheSourceSnapshot, thr
 	if _, err := db.ExecContext(ctx, "CREATE TEMP TABLE tmp_unsent_messages AS SELECT message_id::BIGINT AS message_id FROM "+relation); err != nil {
 		return "", fmt.Errorf("stage unsent messages: %w", err)
 	}
-	fingerprint, err := messageIDsFingerprint(ctx, db, "SELECT message_id FROM tmp_unsent_messages ORDER BY message_id")
+	fingerprint, err := identityindex.FingerprintDuckDB(ctx, db, identityindex.FingerprintMessageIDs, "SELECT message_id FROM tmp_unsent_messages ORDER BY message_id")
 	if err != nil {
 		return "", fmt.Errorf("fingerprint staged unsent messages: %w", err)
 	}

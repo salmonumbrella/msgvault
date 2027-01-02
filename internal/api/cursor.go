@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -191,7 +192,7 @@ func parseChangesCursorVersion(prefix string) (int, bool) {
 }
 
 func changesCursorError(detail string) error {
-	return newParamError("cursor", `query parameter "cursor" `+detail)
+	return apiwire.NewParamError("cursor", `query parameter "cursor" `+detail)
 }
 
 // queryChangesStartNow validates the initial position separately from the
@@ -201,21 +202,21 @@ func queryChangesStartNow(r *http.Request) (bool, error) {
 	// start=now request into a walk from the beginning.
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return false, newParamError("query", "message change query is malformed")
+		return false, apiwire.NewParamError("query", "message change query is malformed")
 	}
 	values, present := q["start"]
 	if !present {
 		return false, nil
 	}
 	if len(values) != 1 || (values[0] != "beginning" && values[0] != "now") {
-		return false, newParamError("start", "start must be beginning or now")
+		return false, apiwire.NewParamError("start", "start must be beginning or now")
 	}
 	if values[0] == "beginning" {
 		return false, nil
 	}
 	for _, cursor := range q["cursor"] {
 		if cursor != "" {
-			return false, newParamError("start", "start=now cannot be combined with a cursor")
+			return false, apiwire.NewParamError("start", "start=now cannot be combined with a cursor")
 		}
 	}
 	return true, nil

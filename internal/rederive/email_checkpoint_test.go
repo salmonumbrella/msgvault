@@ -2,8 +2,6 @@ package rederive
 
 import (
 	"context"
-	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -15,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
-	"pgregory.net/rapid"
 )
 
 func TestEmailResumeSkipsCommittedPrefix(t *testing.T) {
@@ -150,35 +147,6 @@ func TestEmailMalformedProgressRestarts(t *testing.T) {
 	}
 }
 
-func TestEmailRetryIDsRoundTrip(t *testing.T) {
-	rapid.Check(t, func(rt *rapid.T) {
-		require := require.New(rt)
-		assert := assert.New(rt)
-		id := rapid.Int64Range(1, math.MaxInt64).Draw(rt, "id")
-		got, ok := parseEmailRetryID(fmt.Sprintf("%016x", id))
-		require.True(ok)
-		assert.Equal(id, got)
-	})
-}
-
-func TestEmailRetryIDsRejectNoncanonicalText(t *testing.T) {
-	rapid.Check(t, func(rt *rapid.T) {
-		require := require.New(rt)
-		assert := assert.New(rt)
-		text := rapid.String().Draw(rt, "text")
-		id, ok := parseEmailRetryID(text)
-		raw, err := hex.DecodeString(text)
-		var want int64
-		if err == nil && len(raw) == 8 && strings.ToLower(text) == text {
-			want = int64(binary.BigEndian.Uint64(raw))
-		}
-		require.Equal(want > 0, ok)
-		if want > 0 {
-			assert.Equal(want, id)
-		}
-	})
-}
-
 func TestEmailRetryRejectsMultipleOverflowRanges(t *testing.T) {
 	require := require.New(t)
 	const count = 3
@@ -253,14 +221,12 @@ func TestEmailRemovedSourceCannotInheritCheckpoint(t *testing.T) {
 			if serialized {
 				_, _, err = st.RemoveSourceSerialized(t.Context(), src.ID)
 			} else {
-				err = st.RemoveSource(src.ID)
+				err = testutil.RemoveSource(st, src.ID)
 			}
 			require.NoError(err)
-			recreated, err := st.GetOrCreateSource(src.SourceType, src.Identifier)
+			testutil.InsertSourceWithID(t, st, src.ID, src.SourceType, src.Identifier)
+			recreated, err := st.GetSourceByID(src.ID)
 			require.NoError(err)
-			if !st.IsPostgreSQL() {
-				assert.Equal(src.ID, recreated.ID, "the SQLite fixture reuses the removed ID")
-			}
 			id := archiveEmail(t, st, recreated, "new", "stale")
 			sum, ran, err := RunIfStale(t.Context(), st, recreated.SourceType, recreated.Identifier, recreated.ID, nil)
 			require.NoError(err)

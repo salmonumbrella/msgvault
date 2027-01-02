@@ -1,7 +1,10 @@
+import { themeFirstPaint } from '@kenn-io/kit-ui/vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { globSync, readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { globSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import pdfjs from 'pdfjs-dist/package.json';
 import { defineConfig } from 'vitest/config';
+import { themeOptions } from './src/lib/theme/options';
 
 // These files need a fresh module cache. A module mock cannot replace a module
 // that an earlier file loaded, and a helper that registers its own hooks
@@ -25,7 +28,26 @@ const isolatedTests = globSync('src/**/*.test.ts')
 const watching = !process.argv.includes('run') || process.argv.some((arg) => /^(-w|--watch)/.test(arg));
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [
+    svelte(),
+    themeFirstPaint(themeOptions),
+    {
+      name: 'pdfjs-resources',
+      generateBundle(_, bundle) {
+        // PDF.js constructs these URLs at runtime, so Vite can't infer them for the release manifest.
+        const entry = Object.values(bundle).find((chunk) => chunk.type === 'chunk' && chunk.isEntry);
+        if (!entry || entry.type !== 'chunk' || !entry.viteMetadata) throw new Error('Missing web entry');
+        for (const folder of ['cmaps', 'standard_fonts', 'wasm']) {
+          const directory = join('node_modules/pdfjs-dist', folder);
+          for (const name of readdirSync(directory)) {
+            const fileName = `pdfjs/${pdfjs.version}/${folder}/${name}`;
+            this.emitFile({ type: 'asset', fileName, source: readFileSync(join(directory, name)) });
+            entry.viteMetadata.importedAssets.add(fileName);
+          }
+        }
+      }
+    }
+  ],
   define: {
     // For browsers that cannot list time zones: the list of the runtime that
     // built the app.

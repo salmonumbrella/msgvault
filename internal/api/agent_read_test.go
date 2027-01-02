@@ -19,11 +19,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/agentgrant"
+	"go.kenn.io/msgvault/internal/api/apitest"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
 	msgexport "go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/gcal"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/vector"
@@ -119,10 +121,10 @@ func TestAgentReadAuthorization(t *testing.T) {
 		if len(members) == 0 {
 			members = []int64{src.ID}
 		}
-		_, err := st.CreateCollection(coll.name, "", members)
+		_, err := st.CreateCollectionContext(t.Context(), coll.name, "", members)
 		requirements.NoError(err)
 		if len(coll.ids) == 0 {
-			requirements.NoError(st.RemoveSourcesFromCollection(coll.name, members))
+			requirements.NoError(st.RemoveSourcesFromCollectionContext(t.Context(), coll.name, members))
 		}
 	}
 	requirements.NoError(os.MkdirAll(cfg.AttachmentsDir(), 0700))
@@ -166,6 +168,7 @@ func TestAgentReadAuthorization(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			requirements := require.New(t)
 
+			require.NoError(t, testutil.CheckMessageCodes(t.Context(), st))
 			_, secret, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.Permission(tc.permission)}, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}}, time.Time{})
 			requirements.NoError(err)
 			for _, access := range []struct {
@@ -237,6 +240,7 @@ func TestAgentReadAuthorization(t *testing.T) {
 		}
 		assertions.Equal(bodies[1], bodies[0], pair[0])
 	}
+	require.NoError(t, testutil.CheckMessageCodes(t.Context(), st))
 	_, multiToken, _, err := srv.agentGrants.Issue("multiple sources", []agentgrant.Permission{agentgrant.PermissionSearchRead}, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}, {ID: other.ID, Type: other.SourceType, Identifier: other.Identifier}}, time.Time{})
 	requirements.NoError(err)
 	for _, path := range []string{"/api/v1/cli/search?q=glacier", "/api/v1/cli/search?q=glacier&collection=mixed"} {
@@ -278,14 +282,15 @@ func TestAgentReadSourceFilterPrecedence(t *testing.T) {
 		name string
 		ids  []int64
 	}{{"allowed", []int64{sources[0].ID, sources[1].ID}}, {"one", []int64{sources[0].ID}}, {"mixed", []int64{sources[1].ID, sources[2].ID}}, {"empty", []int64{sources[0].ID}}} {
-		_, err := st.CreateCollection(coll.name, "", coll.ids)
+		_, err := st.CreateCollectionContext(t.Context(), coll.name, "", coll.ids)
 		requirements.NoError(err)
 	}
-	requirements.NoError(st.RemoveSourcesFromCollection("empty", []int64{sources[0].ID}))
+	requirements.NoError(st.RemoveSourcesFromCollectionContext(t.Context(), "empty", []int64{sources[0].ID}))
 	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
 	// Cleanup runs after t.Context() is canceled.
 	t.Cleanup(func() { requirements.NoError(srv.Shutdown(context.WithoutCancel(t.Context()))) })
 	t.Cleanup(srv.agentGrants.Close)
+	require.NoError(t, testutil.CheckMessageCodes(t.Context(), st))
 	_, token, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionSearchRead, agentgrant.PermissionStatsRead}, refs, time.Time{})
 	requirements.NoError(err)
 	requests := 0
@@ -388,10 +393,10 @@ func TestAgentCollections(t *testing.T) {
 		if len(members) == 0 {
 			members = []int64{src.ID}
 		}
-		_, err := st.CreateCollection(coll.name, "", members)
+		_, err := st.CreateCollectionContext(t.Context(), coll.name, "", members)
 		requirements.NoError(err)
 		if len(coll.ids) == 0 {
-			requirements.NoError(st.RemoveSourcesFromCollection(coll.name, members))
+			requirements.NoError(st.RemoveSourcesFromCollectionContext(t.Context(), coll.name, members))
 		}
 	}
 	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
@@ -429,7 +434,7 @@ func TestAgentCollections(t *testing.T) {
 			}
 		}
 	}
-	requirements.NoError(st.AddSourcesToCollection("allowed", []int64{other.ID}))
+	requirements.NoError(st.AddSourcesToCollectionContext(t.Context(), "allowed", []int64{other.ID}))
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/stats/total?collection=allowed", nil)
 	r.Header.Set(apiprotocol.AgentTokenHeader, secret)
 	w := httptest.NewRecorder()
@@ -642,6 +647,31 @@ func TestAgentTokenSelf(t *testing.T) {
 
 	requireErrorCode(t, get("X-Api-Key", "owner"), http.StatusBadRequest, "agent_token_required")
 	assertions.Equal(http.StatusUnauthorized, get(apiprotocol.AgentTokenHeader, "not-a-token").Code)
+}
+
+func TestAgentReadRetiredAccountWithoutSuccessor(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	old, err := st.GetOrCreateSource("beeper", "old-bridge")
+	require.NoError(t, err)
+	current, err := st.GetOrCreateSource("beeper", "current-bridge")
+	require.NoError(t, err)
+	_, err = st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: old.ID, IntoSourceID: current.ID})
+	require.NoError(t, err)
+	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}, Store: st, Logger: testLogger()})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	_, reader, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionSearchRead}, []agentgrant.SourceRef{{ID: old.ID, Type: old.SourceType, Identifier: old.Identifier}}, time.Time{})
+	require.NoError(t, err)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/cli/accounts", nil)
+	r.Header.Set(apiprotocol.AgentTokenHeader, reader)
+	w := httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, r)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var accounts cliAccountsResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &accounts))
+	require.Len(t, accounts.Accounts, 1)
+	assert.Equal(t, old.ID, accounts.Accounts[0].ID)
+	assert.True(t, accounts.Accounts[0].Retired)
+	assert.Zero(t, accounts.Accounts[0].MergedIntoSourceID)
 }
 
 func TestAgentReadScopeCounts(t *testing.T) {
@@ -938,7 +968,7 @@ func TestAgentIncomingSenderScopesReads(t *testing.T) {
 			requirementsForTest.NoError(err)
 		}
 	}
-	_, err = st.CreateCollection("sender-scoped", "", []int64{src.ID})
+	_, err = st.CreateCollectionContext(t.Context(), "sender-scoped", "", []int64{src.ID})
 	requirementsForTest.NoError(err)
 	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner-key", AgentAccess: true}}
 	hash, content := strings.Repeat("b", 64), "synthetic private attachment"
@@ -1033,11 +1063,10 @@ func TestAgentReadUsesFallbackWhileFTSSearchNotReady(t *testing.T) {
 	ctx := t.Context()
 
 	dbPath := filepath.Join(t.TempDir(), "agent-fts-readiness.db")
-	seed, err := store.OpenForTest(ctx, dbPath)
-	requirements.NoError(err)
-	requirements.NoError(seed.InitSchemaContext(ctx))
+	seed := testutil.NewSQLiteTestStoreAt(t, dbPath)
 	src, msgID, err := testutil.CreateIndexedSourceMessage(ctx, seed, "agent-fts@example.test", "msg-agent-fts", "AgentFallbackSubject", "AgentBodyOnlyNeedle")
 	requirements.NoError(err)
+	require.NoError(t, testutil.CheckMessageCodes(t.Context(), seed))
 	_, err = seed.DB().ExecContext(ctx, `
 		DROP TABLE IF EXISTS messages_fts;
 		DELETE FROM archive_metadata WHERE key = 'metadata_fts_version';
@@ -1280,13 +1309,15 @@ func TestAgentChangeFeedScopeAndCursor(t *testing.T) {
 		// Both changes match the person. Only one belongs to the grant.
 		_, err := st.DB().ExecContext(t.Context(), st.Rebind("UPDATE messages SET sender_id = ? WHERE id IN (?, ?)"), participant, aID, bID)
 		require.NoError(t, err)
-		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			w := get(same, resume)
-			require.Equal(c, http.StatusOK, w.Code, w.Body.String())
-			var page ChangesResponse
-			require.NoError(c, json.Unmarshal(w.Body.Bytes(), &page))
-			assert.Equal(c, []int64{aID}, changedIDs(page))
-		}, 5*time.Second, 10*time.Millisecond)
+		// The feed clock belongs to the store, so read it where no key is needed.
+		clock := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: st, Logger: testLogger()})
+		relaxChangeFeedRateLimit(t, clock)
+		settleChangesClock(t, clock)
+		w = get(same, resume)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var page ChangesResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		assert.Equal(t, []int64{aID}, changedIDs(page))
 	})
 
 	t.Run("start now rejects NULL watermarks only in authorized sources", func(t *testing.T) {
@@ -1296,7 +1327,7 @@ func TestAgentChangeFeedScopeAndCursor(t *testing.T) {
 		for _, token := range []string{wider, "owner"} {
 			w := get(token, "?start=now")
 			require.Equal(t, http.StatusInternalServerError, w.Code)
-			assert.Equal(t, "internal_error", decodeErrorEnvelope(t, w).Error)
+			assert.Equal(t, "internal_error", apitest.DecodeErrorEnvelope(t, w).Error)
 			assert.NotContains(t, w.Body.String(), "next_cursor")
 		}
 	})
@@ -1375,6 +1406,174 @@ func TestAgentCLISourceOnly(t *testing.T) {
 	require.Contains(t, w.Body.String(), "Project plan")
 	w = get("q=Project&source_id=")
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+}
+
+func TestAccountMergeWaitsForRunningAgentReads(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	source, id, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "reader@example.com", "message", "subject", "body")
+	require.NoError(t, err)
+	protected := newAgentReadGateStore(st)
+	srv := NewServerWithOptions(ServerOptions{Config: &config.Config{Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}, Store: protected, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
+	t.Cleanup(srv.agentGrants.Close)
+	_, token, _, err := srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionMessageRead}, []agentgrant.SourceRef{{ID: source.ID, Type: source.SourceType, Identifier: source.Identifier}}, time.Time{})
+	require.NoError(t, err)
+	get := func() int {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/messages/%d", id), nil)
+		r.Header.Set(apiprotocol.AgentTokenHeader, token)
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, r)
+		return w.Code
+	}
+	from := &store.Source{SourceType: source.SourceType, Identifier: "history@example.com"}
+	var during error
+	protected.onSources = func() {
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, during = srv.endWidenedGrants(ended, from, source, false)
+	}
+	assert.Equal(t, http.StatusOK, get())
+	require.ErrorIs(t, during, agentgrant.ErrInUse, "the read was still running")
+	protected.onSources = nil
+
+	finish, err := srv.endWidenedGrants(t.Context(), from, source, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"reader"}, finish(true))
+	assert.Equal(t, http.StatusUnauthorized, get())
+}
+
+func TestAgentReadsLeaveOutContactDetailsOfOtherAccounts(t *testing.T) {
+	t.Run("same address", func(t *testing.T) { testContactDetailsOfOtherAccounts(t, "alice@example.net") })
+	t.Run("another address on the message", func(t *testing.T) { testContactDetailsOfOtherAccounts(t, "old@example.org") })
+}
+
+// recorded is the address of the contact on the message in the granted account.
+func testContactDetailsOfOtherAccounts(t *testing.T, recorded string) {
+	t.Helper()
+	requirements := require.New(t)
+	st := testutil.NewTestStore(t)
+	granted, id, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "work@example.com", "message", "glacier", "body")
+	requirements.NoError(err)
+	private, privateID, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "home@example.com", "private", "other", "body")
+	requirements.NoError(err)
+	requirements.NotEqual(granted.ID, private.ID)
+	alice, err := st.EnsureParticipant("alice@example.net", "Alice Private", "example.net")
+	requirements.NoError(err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE participants SET phone_number = '+15550100' WHERE id = ?`), alice)
+	requirements.NoError(err)
+	for message, address := range map[int64]string{id: recorded, privateID: "alice@example.net"} {
+		_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET sender_id = ? WHERE id = ?`), alice, message)
+		requirements.NoError(err)
+		for _, role := range []string{"from", "to"} {
+			requirements.NoError(st.ReplaceMessageRecipients(message, role, []int64{alice}, nil))
+			_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE message_recipients SET email_address = ? WHERE message_id = ?`), address, message)
+			requirements.NoError(err)
+		}
+	}
+	require.NoError(t, testutil.CheckMessageCodes(t.Context(), st))
+	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
+	engine := query.NewEngine(st.DB(), st.IsPostgreSQL())
+	withEngine := NewServerWithOptions(ServerOptions{Config: cfg, Store: st, Engine: engine, Logger: testLogger()})
+	withStore := NewServerWithOptions(ServerOptions{Config: cfg, Store: st, Logger: testLogger()})
+	detail := fmt.Sprintf("/api/v1/messages/%d", id)
+	for _, tc := range []struct {
+		srv  *Server
+		path string
+	}{
+		{withEngine, detail}, {withStore, detail}, {withEngine, "/api/v1/messages"}, {withEngine, "/api/v1/messages/filter"},
+		{withEngine, "/api/v1/search?q=glacier"}, {withEngine, "/api/v1/search/fast?q=glacier"}, {withEngine, "/api/v1/cli/search?q=glacier"},
+		{withEngine, fmt.Sprintf("/api/v1/cli/message?id=%d", id)}, {withEngine, fmt.Sprintf("/api/v1/cli/message/thread?id=%d", id)},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			get := func(header, value string) string {
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, nil)
+				r.Header.Set(header, value)
+				w := httptest.NewRecorder()
+				tc.srv.Router().ServeHTTP(w, r)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				return w.Body.String()
+			}
+			_, token, _, err := tc.srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionSearchRead, agentgrant.PermissionMessageRead}, []agentgrant.SourceRef{{ID: granted.ID, Type: granted.SourceType, Identifier: granted.Identifier}}, time.Time{})
+			require.NoError(t, err)
+			agent := get(apiprotocol.AgentTokenHeader, token)
+			assert.Contains(t, agent, recorded)
+			if recorded != "alice@example.net" {
+				assert.NotContains(t, agent, "alice@example.net")
+			}
+			assert.NotContains(t, agent, "Alice Private")
+			assert.NotContains(t, agent, "15550100")
+			assert.Contains(t, get("X-Api-Key", "owner"), "Alice Private", "the owner still sees the name")
+		})
+	}
+	t.Cleanup(withEngine.agentGrants.Close)
+	t.Cleanup(withStore.agentGrants.Close)
+}
+
+func TestCleanContactLabelKeepsWhatIsAllowed(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	granted, id, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "work@example.com", "message", "glacier", "body")
+	require.NoError(t, err)
+	_, privateID, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "home@example.com", "private", "other", "body")
+	require.NoError(t, err)
+	alice, err := st.EnsureParticipant("alice@example.net", "Alice\t", "example.net")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE participants SET display_name = ?, phone_number = '+15550100' WHERE id = ?`), "Alice\t", alice)
+	require.NoError(t, err)
+	for _, message := range []int64{id, privateID} {
+		require.NoError(t, st.ReplaceMessageRecipients(message, "from", []int64{alice}, nil))
+	}
+	// Contacts of a chat service, whose names look like a name with an address.
+	bob, err := st.EnsureParticipantByIdentifier("slack", "T1:U1", "Bob <bob@example.net>")
+	require.NoError(t, err)
+	carol, err := st.EnsureParticipantByIdentifier("slack", "T1:U2", "Carol <carol@example.net>")
+	require.NoError(t, err)
+	require.NoError(t, st.ReplaceMessageRecipients(privateID, "to", []int64{bob, carol}, nil))
+	require.NoError(t, st.ReplaceMessageRecipients(id, "to", []int64{bob, carol}, []string{"", "Carol <carol@example.net>"}))
+	dave, err := st.EnsureParticipantByIdentifier("slack", "T1:U3", "Dave <dave@example.net>")
+	require.NoError(t, err)
+	daveMail, err := st.EnsureParticipant("dave@example.net", "Dave", "example.net")
+	require.NoError(t, err)
+	require.NoError(t, st.ReplaceMessageRecipients(privateID, "cc", []int64{dave}, nil))
+	require.NoError(t, st.ReplaceMessageRecipients(id, "cc", []int64{dave, daveMail}, nil))
+	values, err := st.ForeignContactValuesContext(sourcescope.WithSourceIDs(t.Context(), []int64{granted.ID}), []int64{id})
+	require.NoError(t, err)
+	for label, want := range map[string]string{
+		"Bob <bob@example.net>":       "",
+		"Carol <carol@example.net>":   "Carol <carol@example.net>",
+		"Dave <dave@example.net>":     "Dave <dave@example.net>",
+		"Alice\t <alice@example.net>": "alice@example.net",
+		"Alice <+15550100>":           "",
+		"Work Name <+15550100>":       "Work Name",
+		"Work Name <a@example.com>":   "Work Name <a@example.com>",
+		"+15550100":                   "",
+		"alice@example.net":           "alice@example.net",
+	} {
+		assert.Equal(t, want, values[id].CleanLabel(label), label)
+	}
+}
+
+func TestCleanSenderUsesPhoneWithoutEmail(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	granted, id, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "work@example.com", "message", "glacier", "body")
+	require.NoError(t, err)
+	_, privateID, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "home@example.com", "private", "other", "body")
+	require.NoError(t, err)
+	private, err := st.EnsureParticipant("sam@example.net", "Sam", "example.net")
+	require.NoError(t, err)
+	caller, err := st.EnsureParticipant("caller@example.net", "Sam", "example.net")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE participants SET email_address = NULL, phone_number = '+15550100' WHERE id = ?`), caller)
+	require.NoError(t, err)
+	require.NoError(t, st.ReplaceMessageRecipients(id, "from", []int64{caller}, nil))
+	require.NoError(t, st.ReplaceMessageRecipients(id, "to", []int64{private}, nil))
+	require.NoError(t, st.ReplaceMessageRecipients(privateID, "from", []int64{private}, nil))
+	values, err := st.ForeignContactValuesContext(sourcescope.WithSourceIDs(t.Context(), []int64{granted.ID}), []int64{id})
+	require.NoError(t, err)
+	name, email, phone := "Sam", "", "+15550100"
+	cleanSender(&name, &email, &phone, values[id])
+	assert.Equal(t, []string{"Sam", "", "+15550100"}, []string{name, email, phone})
+	name, email, phone = "Sam", "sam@example.net", ""
+	cleanSender(&name, &email, &phone, values[id])
+	assert.Equal(t, []string{"", "sam@example.net", ""}, []string{name, email, phone})
 }
 
 func TestAgentCalendarEventReadsNeedTheirOwnPermission(t *testing.T) {

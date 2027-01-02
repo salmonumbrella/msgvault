@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/msgvault/internal/peoplebrowser"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/carddavrecord"
 	apiclient "go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -725,7 +726,7 @@ func cardDAVBindingsFromGenerated(bindings []generated.CardDAVBinding) []store.C
 		converted[index] = store.CardDAVBinding{
 			Connection: binding.Connection, Book: binding.Book, Href: binding.Href,
 			RemoteUID:     binding.RemoteUID,
-			MappingStatus: store.CardDAVMappingStatus(binding.MappingStatus),
+			MappingStatus: carddavrecord.MappingStatus(binding.MappingStatus),
 		}
 	}
 	return converted
@@ -856,7 +857,7 @@ func entryRowFromGenerated(row generated.EntryRow) query.EntryRow {
 		readState = string(*row.ReadState)
 	}
 	return query.EntryRow{
-		InboxState: inboxState, ReadState: readState,
+		InboxState: inboxState, ReadState: readState, IsDraft: boolValue(row.IsDraft),
 		Key: row.Key, Kind: query.EntryKind(row.Kind), AnchorMessageID: copyInt64(row.AnchorMessageID),
 		ConversationID: copyInt64(row.ConversationID), OccurredAt: row.OccurredAt,
 		Match: query.MatchSummary{
@@ -877,7 +878,7 @@ func entryRowFromGenerated(row generated.EntryRow) query.EntryRow {
 		AttachmentCount: row.AttachmentCount, AttachmentSize: row.AttachmentSize,
 		DeletedFromSource:        row.DeletedFromSource,
 		CounterpartParticipantID: copyInt64(row.CounterpartParticipantID),
-		CounterpartLabel:         stringValue(row.CounterpartLabel),
+		CounterpartLabel:         stringValue(row.CounterpartLabel), AllDayDate: stringValue(row.AllDayDate),
 	}
 }
 

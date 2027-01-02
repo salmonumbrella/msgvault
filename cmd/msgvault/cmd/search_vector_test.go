@@ -92,7 +92,7 @@ func TestOutputHybridResultsJSONHiddenTextPresent(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	done := captureStdout(t)
 	err := outputHybridResultsJSON(&daemonclient.CLIHybridSearch{Results: []daemonclient.CLIHybridSearchResult{
-		{ID: 1, Message: query.MessageSummary{HiddenTextPresent: true}},
+		{ID: 1, Message: query.MessageSummary{HiddenTextPresent: true, IsDraft: true}},
 		{ID: 2, Message: query.MessageSummary{HiddenTextPresent: false}},
 	}}, false)
 	out := done()
@@ -103,6 +103,8 @@ func TestOutputHybridResultsJSONHiddenTextPresent(t *testing.T) {
 	require.NoError(json.Unmarshal([]byte(out), &result))
 	require.Len(result.Results, 2)
 	assert.Equal(true, result.Results[0]["hidden_text_present"])
+	assert.Equal(true, result.Results[0]["is_draft"])
+	assert.Equal(false, result.Results[1]["is_draft"])
 	assert.Equal(false, result.Results[1]["hidden_text_present"])
 }
 
@@ -223,10 +225,10 @@ func TestSearchCmd_VectorModeUnknownAccountUsesDaemonError(t *testing.T) {
 	srv := vectorSearchHTTPDaemon(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"error":   "invalid_scope",
 			"message": `no account found for "nobody@nowhere.invalid"`,
-		})
+		}))
 	})
 	writeStatsHTTPDaemonRuntime(t, dataDir, srv)
 

@@ -10,12 +10,13 @@ import (
 	"regexp"
 	"strings"
 
+	"go.kenn.io/kit/textcut"
 	xhtml "golang.org/x/net/html"
 
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/msgsegment"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/textutil"
+	"go.kenn.io/msgvault/internal/store/docbank/ledger"
 )
 
 // Teams stores the displayed character in the emoji tag's alt attribute.
@@ -273,7 +274,7 @@ func mapMessage(gm *ChatMessage, conversationID, sourceID int64, sourceMessageID
 	lines := attachmentLines(gm.Attachments)
 	attCount := 0
 	for _, att := range gm.Attachments {
-		if att.ContentURL != "" {
+		if ledger.IsURLStoragePath(att.ContentURL) {
 			attCount++
 		}
 	}
@@ -307,7 +308,7 @@ func mapMessage(gm *ChatMessage, conversationID, sourceID int64, sourceMessageID
 		MessageType:     "teams",
 		SentAt:          sql.NullTime{Time: gm.CreatedDateTime, Valid: !gm.CreatedDateTime.IsZero()},
 		ReceivedAt:      sql.NullTime{Time: gm.CreatedDateTime, Valid: !gm.CreatedDateTime.IsZero()},
-		Snippet:         sql.NullString{String: textutil.PrefixRunes(text, 100), Valid: text != ""},
+		Snippet:         sql.NullString{String: textcut.PrefixRunes(text, 100), Valid: text != ""},
 		SizeEstimate:    int64(len(text)),
 		HasAttachments:  attCount > 0,
 		AttachmentCount: attCount,

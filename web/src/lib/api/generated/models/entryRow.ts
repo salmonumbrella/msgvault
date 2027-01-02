@@ -19,6 +19,7 @@ export interface EntryRow {
   has_attachments: boolean;
   /** Provider Inbox membership last observed by sync; missing observations are unknown. */
   inbox_state?: EntryRowInboxState;
+  is_draft?: boolean;
   key: string;
   kind: string;
   match: MatchSummary;
@@ -26,6 +27,7 @@ export interface EntryRow {
   matched_sender_identities: string[];
   message_count: number;
   message_type: string;
+  not_in_cache?: boolean;
   occurred_at: string;
   participant_ids?: number[];
   participant_labels?: string[];

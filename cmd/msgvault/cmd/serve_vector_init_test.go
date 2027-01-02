@@ -24,8 +24,10 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/operations"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/attachmentjournal"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/embed"
@@ -569,7 +571,7 @@ func TestRegisterEmbedJob_ContextualLifecycleRefusalsNeverActivateAnotherGenerat
 
 func TestRequireVisualConsentRejectsRetiredGeneration(t *testing.T) {
 	require := require.New(t)
-	st := testutil.NewSQLiteTestStore(t)
+	st := lendEmptyArchive(t)
 	generation, err := st.EnsureVisualGeneration(t.Context(), store.VisualGenerationSpec{
 		Fingerprint: "visual-consent-state", Model: "voyage-multimodal-3.5", Dimension: 1024,
 	})
@@ -589,7 +591,7 @@ func TestRequireVisualConsentRejectsRetiredGeneration(t *testing.T) {
 func TestVisualOperationRecordsOnePartialPassAndReusesTerminalRequest(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	st := testutil.NewSQLiteTestStore(t)
+	st := lendEmptyArchive(t)
 	vf := &visualFeatures{Archive: st}
 	scope := testOperationPassScope("visual:http-resume")
 	wantErr := errors.New("provider failed after one durable publication")
@@ -631,7 +633,7 @@ func TestVisualOperationTerminalReplayPreservesFixedNonSuccess(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
-			st := testutil.NewSQLiteTestStore(t)
+			st := lendEmptyArchive(t)
 			vf := &visualFeatures{Archive: st}
 			scope := testOperationPassScope("visual:terminal-replay:" + test.name)
 			executions := 0
@@ -668,7 +670,7 @@ func TestVisualOperationRequiresRecorderBeforeExecution(t *testing.T) {
 func TestScheduledVisualPassRecordsPreflightFailure(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	st := testutil.NewSQLiteTestStore(t)
+	st := lendEmptyArchive(t)
 	generation, err := st.EnsureVisualGeneration(t.Context(), store.VisualGenerationSpec{
 		Fingerprint: "scheduled-visual-pass", Model: "visual-test", Dimension: 1024,
 	})
@@ -727,19 +729,45 @@ func startVisualHTTPServer(t *testing.T, name string, configure func(*visualFeat
 		Config: c, Store: &storeAPIAdapter{store: st}, Logger: slog.New(slog.DiscardHandler),
 		VectorStatus: api.VectorStatusInitializing,
 	})
-	handle := startVectorInit(testCtx, st, "/tmp/msgvault.db", nil, srv, scheduler.New(nil))
+	sched := scheduler.New(nil)
+	handle := startVectorInit(testCtx, st, "/tmp/msgvault.db", nil, srv, sched)
 	require.True(handle.WaitTimeout(5 * time.Second))
-	t.Cleanup(func() { handle.CloseFeatures(testDiscardLogger()) })
+	t.Cleanup(func() {
+		assert.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context())))
+		<-sched.Stop().Done()
+		handle.CloseFeatures(testDiscardLogger())
+	})
 	return srv, st
+}
+
+func TestRequireVisualConsentReportsMissingConsent(t *testing.T) {
+	st := lendEmptyArchive(t)
+	generation, err := st.EnsureVisualGeneration(t.Context(), store.VisualGenerationSpec{
+		Fingerprint: "hosted-photos", Model: "visual-test", Dimension: 1024,
+	})
+	require.NoError(t, err)
+	vf := &visualFeatures{Archive: st, Generation: generation, PolicyFingerprint: "new-policy", ProviderFingerprint: "provider"}
+	require.ErrorContains(t, requireVisualConsent(t.Context(), vf), "requires explicit")
 }
 
 func TestVisualHTTPBuildConsent(t *testing.T) {
 	for _, provider := range []string{"hosted", "built-in"} {
 		t.Run(provider, func(t *testing.T) {
+			release := make(chan struct{})
 			srv, st := startVisualHTTPServer(t, provider+"-consent", func(vf *visualFeatures) {
 				vf.PolicyFingerprint = "test-policy"
 				if provider == "built-in" {
-					vf.Provider = visual.NewBuiltinProvider(nil, nil, "visual-status-builtin")
+					vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context, download bool) (string, error) {
+						if !download {
+							return "", visual.ErrModelsMissing
+						}
+						select {
+						case <-release:
+							return "http://example.test/v1", nil
+						case <-ctx.Done():
+							return "", ctx.Err()
+						}
+					}, nil, "visual-status-builtin")
 				}
 			})
 			router := srv.Router()
@@ -769,7 +797,15 @@ func TestVisualHTTPBuildConsent(t *testing.T) {
 			assert.True(t, status.Local)
 
 			response = serveVisualOperationRequest(t, router, "/api/v1/multimodal/build", `{"consent":false}`)
-			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			require.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
+			assert.Contains(t, response.Body.String(), "visual_models_downloading")
+			assert.Contains(t, response.Body.String(), "Downloading photo models (about 650 MB). Photos are indexed once the download finishes.")
+			assert.Empty(t, visualOperationRuns(t, st))
+			close(release)
+			require.Eventually(t, func() bool {
+				active, err := st.ActiveVisualGeneration(t.Context())
+				return err == nil && active.Consented && active.ConsentPolicyFingerprint == "test-policy"
+			}, 5*time.Second, 10*time.Millisecond)
 			assert.Len(t, visualOperationRuns(t, st), 1)
 		})
 	}
@@ -855,7 +891,7 @@ func TestRegisterVisualJobSkipsUnconsentedScheduledPassWithoutRow(t *testing.T) 
 	assert.Empty(visualOperationRuns(t, st),
 		"the outer consent gate skips before runVisualPass owns a row")
 	_, err = st.GetAttachmentChangeConsumer(testCtx, "visual-test/scheduled-unconsented")
-	assert.ErrorIs(err, store.ErrAttachmentChangeConsumerMissing,
+	assert.ErrorIs(err, attachmentjournal.ErrConsumerMissing,
 		"the skipped callback must not enter reconciliation")
 }
 
@@ -917,7 +953,7 @@ func TestRegisterVisualJobGenerationStateGateSkipsBeforePass(t *testing.T) {
 			assert.Empty(visualOperationRuns(t, st),
 				"an unavailable generation must return before runVisualPass owns a row")
 			_, err = st.GetAttachmentChangeConsumer(t.Context(), consumerKey)
-			require.ErrorIs(err, store.ErrAttachmentChangeConsumerMissing,
+			require.ErrorIs(err, attachmentjournal.ErrConsumerMissing,
 				"the generation state gate must not enter reconciliation")
 			if test.wantMissing {
 				_, err = st.GetVisualGeneration(t.Context(), generationID)
@@ -1085,4 +1121,64 @@ message_types = ["email"]
 			}
 		})
 	}
+}
+
+func TestBuiltinVisualBackgroundSkipsMissingModels(t *testing.T) {
+	cfg := config.NewDefaultConfig()
+	cfg.Vector.Multimodal.Schedule.Cron = "0 0 1 1 *"
+	cfg.Vector.Multimodal.Schedule.RunAfterSync = true
+	st := testutil.NewSQLiteTestStore(t)
+	gen, err := st.EnsureVisualGeneration(t.Context(), store.VisualGenerationSpec{
+		Fingerprint: "missing-models", Model: vector.BuiltinVisualModel, Dimension: 1024,
+	})
+	require.NoError(t, err)
+	probes := make(chan struct{}, 2)
+	provider := visual.NewBuiltinProvider(func(_ context.Context, download bool) (string, error) {
+		assert.False(t, download, "background work must not download models")
+		probes <- struct{}{}
+		return "", visual.ErrModelsMissing
+	}, nil, gen.Fingerprint)
+	sched := scheduler.New(func(context.Context, string) error { return nil })
+	defer func() { <-sched.Stop().Done() }()
+	require.NoError(t, registerVisualJob(sched, &visualFeatures{Archive: st, Generation: gen, Provider: provider}, cfg))
+	assert.NoError(t, sched.TriggerJob("multimodal-attachments"))
+	require.NoError(t, sched.AddAccount("sync@example.test", "0 0 1 1 *"))
+	require.NoError(t, sched.TriggerSync("sync@example.test", true))
+	for range 2 {
+		select {
+		case <-probes:
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "expected an offline probe from both cron and sync")
+		}
+	}
+	assert.Empty(t, visualOperationRuns(t, st))
+	gen, err = st.GetVisualGeneration(t.Context(), gen.ID)
+	require.NoError(t, err)
+	assert.False(t, gen.Consented)
+
+	require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "test-policy"))
+	_, err = st.ActivateVisualGeneration(t.Context(), gen.ID, 0)
+	require.NoError(t, err)
+	require.ErrorIs(t, sched.TriggerJob("multimodal-attachments"), visual.ErrModelsMissing)
+}
+
+func visualSearchFixture(t *testing.T, cfg *config.Config, vf *visualFeatures) func(string) *httptest.ResponseRecorder {
+	t.Helper()
+	router := visualHTTPFixture(t, cfg, vf, nil)
+	return func(cursor string) *httptest.ResponseRecorder {
+		return serveVisualOperationRequest(t, router, "/api/v1/search/attachments/visual", fmt.Sprintf(`{"text":"beach","limit":10,"cursor":%q}`, cursor))
+	}
+}
+
+func visualHTTPFixture(t *testing.T, cfg *config.Config, vf *visualFeatures, engine query.Engine) http.Handler {
+	t.Helper()
+	sched := scheduler.New(nil)
+	logger := testDiscardLogger()
+	srv := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Engine: engine, Store: &storeAPIAdapter{store: vf.Archive}, Logger: logger})
+	t.Cleanup(func() {
+		assert.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context())))
+		<-sched.Stop().Done()
+	})
+	publishVisualVectorFeatures(vf.Archive, srv, sched, &vectorFeatures{Visual: vf}, &invocation{cfg: cfg, logger: logger})
+	return srv.Router()
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/beeperidentity"
+	"go.kenn.io/msgvault/internal/store/rawmessage"
 )
 
 // BeeperMergedCopy identifies a candidate and explains its disposition.
@@ -51,7 +52,7 @@ func mergedPolicyVisibility(tier string) int {
 	switch tier {
 	case "full":
 		return 2
-	case "cold":
+	case "cold", "stub", "skip":
 		return 1
 	default:
 		return 0
@@ -340,7 +341,7 @@ func readMergedEvidence(ctx context.Context, q *loggedTx, r *mergedRow) error {
 		r.reason = "raw_unsupported"
 		return nil
 	}
-	raw, err = decodeMessageRaw(raw, compression)
+	raw, err = rawmessage.Decode(raw, compression)
 	if err != nil {
 		r.reason = "raw_invalid"
 		return nil
@@ -520,6 +521,7 @@ func compareMergedDependents(ctx context.Context, q *loggedTx, owner, copyRow *m
 		{"reactions_mismatch", `SELECT EXISTS (SELECT participant_id,reaction_type,reaction_value,removed_at FROM reactions WHERE message_id=? EXCEPT SELECT participant_id,reaction_type,reaction_value,removed_at FROM reactions WHERE message_id=?)`},
 		{"mentions_mismatch", `SELECT EXISTS (SELECT participant_id,COUNT(*) FROM message_recipients WHERE message_id=? AND recipient_type='mention' GROUP BY participant_id EXCEPT SELECT participant_id,COUNT(*) FROM message_recipients WHERE message_id=? AND recipient_type='mention' GROUP BY participant_id)`},
 		{"transcripts_mismatch", `SELECT EXISTS (SELECT transcript_text,COUNT(*) FROM voice_transcripts WHERE message_id=? GROUP BY transcript_text EXCEPT SELECT transcript_text,COUNT(*) FROM voice_transcripts WHERE message_id=? GROUP BY transcript_text)`},
+		{"raw_history_mismatch", `SELECT EXISTS (SELECT raw_data,raw_format,compression,COUNT(*) FROM message_raw_history WHERE message_id=? GROUP BY raw_data,raw_format,compression EXCEPT SELECT raw_data,raw_format,compression,COUNT(*) FROM message_raw_history WHERE message_id=? GROUP BY raw_data,raw_format,compression)`},
 	}
 	for _, check := range checks {
 		args := []any{copyRow.MessageID, owner.MessageID}

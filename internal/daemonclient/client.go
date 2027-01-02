@@ -45,7 +45,7 @@ type Config struct {
 	Timeout          time.Duration
 	// BusyWaitLimit bounds retries on daemon operation_in_progress responses for
 	// non-streaming requests. Zero uses the default ceiling; a negative duration
-	// disables retries so callers receive OperationInProgressError immediately.
+	// disables retries for both streaming and non-streaming requests.
 	BusyWaitLimit time.Duration
 	HTTPClient    *http.Client
 	Context       context.Context
@@ -76,7 +76,7 @@ func (c *Client) SetBusyNotifier(f func(message string)) {
 
 // SetBusyWaitLimit sets the maximum time non-streaming requests spend retrying
 // daemon operation_in_progress responses. A negative duration disables busy
-// retries so callers receive OperationInProgressError immediately; zero uses
+// retries for both streaming and non-streaming requests; zero uses
 // the default ceiling.
 func (c *Client) SetBusyWaitLimit(limit time.Duration) {
 	c.busyWaitLimit = limit
@@ -84,6 +84,14 @@ func (c *Client) SetBusyWaitLimit(limit time.Duration) {
 
 // operationBusyRetryDelay is variable only so tests can shorten it.
 var operationBusyRetryDelay = time.Second
+
+// SetOperationBusyRetryDelayForTest replaces the delay before a client asks a
+// busy daemon again. The returned function restores the previous delay.
+func SetOperationBusyRetryDelayForTest(delay time.Duration) func() {
+	previous := operationBusyRetryDelay
+	operationBusyRetryDelay = delay
+	return func() { operationBusyRetryDelay = previous }
+}
 
 // operationBusyWaitLimit bounds how long non-streaming requests retry when
 // another operation holds the daemon gate. Variable only so tests can shorten it.

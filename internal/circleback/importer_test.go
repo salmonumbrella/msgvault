@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/sqltrace"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -803,9 +804,9 @@ func TestPendingTranscript_FailedRunRecoversPersistedRetryBeforeCreationCutoff(t
 	var sqlLogs bytes.Buffer
 	previousLogger := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&sqlLogs, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	store.ConfigureSQLLogging(store.SQLLogOptions{FullTrace: true})
+	sqltrace.Configure(sqltrace.Options{FullTrace: true})
 	t.Cleanup(func() {
-		store.ConfigureSQLLogging(store.SQLLogOptions{})
+		sqltrace.Configure(sqltrace.Options{})
 		slog.SetDefault(previousLogger)
 	})
 
@@ -1762,12 +1763,22 @@ func TestImport_CancellationMarksSyncFailed(t *testing.T) {
 		transcripts: map[string]json.RawMessage{},
 	}
 	imp, st := newTestImporter(t, f)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
+	opts := ImportOptions{Identifier: "alice@example.com"}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	_, err := imp.Import(stopped, opts)
+	require.ErrorIs(err, context.Canceled)
+	sources, err := st.ListSources(SourceType)
+	require.NoError(err)
+	require.Empty(sources, "a pre-canceled request must not acquire or create a source")
 
-	sum, err := imp.Import(ctx, ImportOptions{Identifier: "alice@example.com"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.searchHook = func(int) { cancel() }
+	sum, err := imp.Import(ctx, opts)
 	require.ErrorIs(err, context.Canceled)
 
+	require.NotNil(sum)
 	var status string
 	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`
 		SELECT status FROM sync_runs WHERE source_id = ? ORDER BY id DESC LIMIT 1`),

@@ -3,12 +3,12 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"go.kenn.io/msgvault/internal/api/idletrack"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/meta"
 	"go.kenn.io/msgvault/internal/metawebhook"
@@ -20,7 +20,7 @@ import (
 // cannot run under synctest, so the waits use real time.
 func TestMetaWebhookReceiverHoldsOffIdleShutdown(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
-	const timeout = 100 * time.Millisecond
+	const timeout = 20 * time.Millisecond
 	t.Setenv("MSGVAULT_TEST_META_APP_SECRET", "synthetic-app-secret")
 	t.Setenv("MSGVAULT_TEST_META_VERIFY_TOKEN", "synthetic-verify-token")
 	cfg := config.NewDefaultConfig()
@@ -28,7 +28,7 @@ func TestMetaWebhookReceiverHoldsOffIdleShutdown(t *testing.T) {
 	cfg.MetaWebhooks.ListenAddr = "127.0.0.1:0"
 	cfg.MetaWebhooks.Apps = []config.MetaWebhookApp{{AppID: "1234567890", AppSecretEnv: "MSGVAULT_TEST_META_APP_SECRET", VerifyTokenEnv: "MSGVAULT_TEST_META_VERIFY_TOKEN"}}
 	fired := make(chan struct{})
-	idle := api.NewIdleTracker(timeout, func() { close(fired) }) //nolint:kennlint // deadlinetest: the idle timeout expiring is the asserted result
+	idle := idletrack.New(timeout, func() { close(fired) }) //nolint:kennlint // deadlinetest: the idle timeout expiring is the asserted result
 	receiver, err := startMetaWebhooks(t.Context(), cfg, testutil.NewTestStore(t), idle, idle)
 	require.NoError(err)
 	require.NotNil(receiver.server, "receiver did not start")

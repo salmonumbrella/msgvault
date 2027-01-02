@@ -3,6 +3,7 @@ package recordingref
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -12,9 +13,13 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/beeper"
+	"go.kenn.io/msgvault/internal/beeper/wire"
 	"go.kenn.io/msgvault/internal/docbankmedia"
+	"go.kenn.io/msgvault/internal/mediasubmit"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/rawmessage"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const referenceRequestTimeout = 30 * time.Second
@@ -93,13 +98,13 @@ func (w *Worker) readMessage(ctx context.Context, id int64) (store.RecordingMess
 		return m, exists, err
 	}
 	raw, err := w.st.GetMessageRawContext(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, store.ErrInvalidMessageRaw) {
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, rawmessage.ErrInvalid) {
 		return m, exists, nil
 	}
 	if err != nil {
 		return m, exists, err
 	}
-	var message beeper.Message
+	var message wire.Message
 	if json.Unmarshal(raw, &message) == nil {
 		m.BodyHTML = beeper.MessageHTML(&message)
 	}
@@ -113,8 +118,7 @@ func referenceInputs(m store.RecordingMessage, refs []Ref) ([]store.RecordingRef
 		occ := docbankmedia.Occurrence{Ref: "msgvault:" + digest(strings.Join([]string{m.ArchiveUID, m.SourceType, m.SourceIdentifier, m.SourceMessageID, r.RouteKey}, "\x00"))}
 		if m.SentAt != nil {
 			sent = m.SentAt.UTC().Format(time.RFC3339Nano)
-			raw, _ := json.Marshal(sent)
-			occ.Message = beeper.MediaTimestamp(raw)
+			occ.Message = mediasubmit.MediaTimestamp(jsontext.Value(textutil.JSONString(sent)))
 		}
 		occ.Revision = digest(r.ReferenceSHA256() + "\x00" + sent)
 		encoded, err := json.Marshal(occ)

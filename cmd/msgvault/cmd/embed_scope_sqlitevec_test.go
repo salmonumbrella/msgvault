@@ -110,7 +110,7 @@ func TestRunEmbed_AccountScopedBuildActivatesScopedGeneration(t *testing.T) {
 	c.Vector.Embeddings.Dimension = 4
 	c.Data.DataDir = dataDir
 	cfg = c
-	testCtx := testInvocationContext(t.Context(), c, invocationOptions{})
+	testCtx := embeddingTestContext(t, c)
 
 	oldRebuild, oldYes := embedFullRebuild, embedYes
 	oldAccounts, oldCollections := embedAccounts, embedCollections
@@ -211,17 +211,16 @@ func TestRunEmbedLivePersonGateStopsLaterBatchesAfterConfigDeletion(t *testing.T
 			data[i] = map[string]any{"embedding": []float32{1, 0, 0, 0}, "index": i}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 			"data": data, "model": "manual-live-gate-model",
-		})
+		}))
 	}))
 	t.Cleanup(provider.Close)
 	configured.Vector.Embeddings.Endpoint = provider.URL
-	testCtx := withTestConfig(t, configured)
-	_ = testCtx
 	require.NoError(configured.Save())
 
 	seedTwoAccountMainDB(t, dataDir)
+	testCtx := embeddingTestContext(t, configured)
 	mainStore, err := store.Open(filepath.Join(dataDir, "msgvault.db"))
 	require.NoError(err)
 	profile, err := configured.Vector.SemanticPersonEmbeddingProfile()
@@ -343,7 +342,7 @@ func TestRunEmbed_AccountScopedRebuildRefusesEmptyScope(t *testing.T) {
 	c.Vector.Embeddings.Dimension = 4
 	c.Data.DataDir = dataDir
 	cfg = c
-	testCtx := testInvocationContext(t.Context(), c, invocationOptions{})
+	testCtx := embeddingTestContext(t, c)
 
 	oldRebuild, oldYes := embedFullRebuild, embedYes
 	oldAccounts, oldCollections := embedAccounts, embedCollections

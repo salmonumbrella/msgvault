@@ -16,6 +16,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/msgvault/internal/api/idletrack"
+	"go.kenn.io/msgvault/internal/scheduler/attachmentjobs"
+	"go.kenn.io/msgvault/internal/store/packcatalog"
+
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -348,12 +352,12 @@ func TestConversationPolicyPreviewPreservesArchive(t *testing.T) {
 		return hash
 	}
 	packedHash := addBlob("synthetic packed preview content")
-	maintenance, err := newAttachmentMaintenance(st, cfg.AttachmentsDir(), nil, true)
+	maintenance, err := attachmentjobs.New(st, cfg.AttachmentsDir(), nil, true)
 	requirements.NoError(err)
-	packed, err := maintenance.pack(ctx, 0)
+	packed, err := maintenance.Pack(ctx, 0)
 	requirements.NoError(err)
 	requirements.Equal(1, packed.BlobsPacked)
-	requirements.NoError(maintenance.close())
+	requirements.NoError(maintenance.Close())
 	addBlob("synthetic loose preview content")
 	files := func() map[string][32]byte {
 		result := make(map[string][32]byte)
@@ -374,7 +378,7 @@ func TestConversationPolicyPreviewPreservesArchive(t *testing.T) {
 		return result
 	}
 	beforeFiles := files()
-	packBefore, err := st.GetAttachmentPackEntry(t.Context(), packedHash)
+	packBefore, err := packcatalog.New(st).GetAttachmentPackEntry(t.Context(), packedHash)
 	requirements.NoError(err)
 	metadata := func() map[string]string {
 		result := make(map[string]string)
@@ -398,9 +402,9 @@ func TestConversationPolicyPreviewPreservesArchive(t *testing.T) {
 	requirements.NoError(err)
 	target, pending, err := st.ConversationPolicyCleanupPending(ctx)
 	requirements.NoError(err)
-	preview := newPurgeExcludedMediaLocalCmd(defaultPurgeExcludedMediaDeps(ctx))
-	preview.SetArgs([]string{"--dry-run"})
-	requirements.NoError(preview.ExecuteContext(ctx))
+	out, err := maintenanceOutput(ctx, &storeAPIAdapter{store: st, config: cfg}, "purge-excluded-media", "--dry-run")
+	requirements.NoError(err, out)
+	assertions.Contains(out, "Would exclude")
 	after, err := st.ListConversationPolicies(ctx)
 	requirements.NoError(err)
 	assertions.Equal(before, after)
@@ -413,7 +417,7 @@ func TestConversationPolicyPreviewPreservesArchive(t *testing.T) {
 	assertions.Equal(pending, afterPending)
 	assertions.Equal(beforeMetadata, metadata(), "preview must not drain dirty hints or write metadata")
 	assertions.Equal(beforeFiles, files(), "preview must not remove loose blobs or repack sealed files")
-	packAfter, err := st.GetAttachmentPackEntry(t.Context(), packedHash)
+	packAfter, err := packcatalog.New(st).GetAttachmentPackEntry(t.Context(), packedHash)
 	requirements.NoError(err)
 	assertions.Equal(packBefore, packAfter)
 }
@@ -776,7 +780,7 @@ func TestConversationPolicyBackgroundTracksIdleMaintenanceWork(t *testing.T) {
 			}
 
 			idleFired := make(chan struct{}, 1)
-			idle := api.NewIdleTracker(50*time.Millisecond, func() { idleFired <- struct{}{} })
+			idle := idletrack.New(50*time.Millisecond, func() { idleFired <- struct{}{} })
 
 			upgradeReady := make(chan struct{})
 			close(upgradeReady)
@@ -833,7 +837,7 @@ func TestConversationPolicyBackgroundTracksIdleMaintenanceWork(t *testing.T) {
 			tickRelease := make(chan struct{})
 			tickFinished := make(chan error, 1)
 			idleFired := make(chan struct{}, 1)
-			idle := api.NewIdleTracker(50*time.Millisecond, func() { idleFired <- struct{}{} })
+			idle := idletrack.New(50*time.Millisecond, func() { idleFired <- struct{}{} })
 
 			ticks := make(chan time.Time)
 			done := make(chan struct{})

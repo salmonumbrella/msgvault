@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,32 +15,57 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/api/queryapi"
 	"go.kenn.io/msgvault/internal/cachebuild"
+	"go.kenn.io/msgvault/internal/chatsync"
+	"go.kenn.io/msgvault/internal/cliarchive"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/daemonanalytics"
 	"go.kenn.io/msgvault/internal/discord"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/oauth"
 	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/provideridentity"
-	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/rederive"
 	"go.kenn.io/msgvault/internal/scheduler"
+	"go.kenn.io/msgvault/internal/scheduler/attachmentjobs"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/enrichment"
+	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
+	"go.kenn.io/msgvault/internal/store/packcatalog"
 	"go.kenn.io/msgvault/internal/telemetry"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/enrichmenttest"
+	"go.kenn.io/msgvault/internal/testutil/packfixture"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
+
+func requestPersonDeletion(t *testing.T, adapter *storeAPIAdapter, id, revision int64, status int, code string) {
+	t.Helper()
+	srv := api.NewServer(&config.Config{}, adapter, nil, slog.New(slog.DiscardHandler))
+	t.Cleanup(func() {
+		assert.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context())))
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, fmt.Sprintf("/api/v1/people/%d", id), nil)
+	req.Header.Set("If-Match", fmt.Sprintf(`"person-%d-r%d"`, id, revision))
+	resp := httptest.NewRecorder()
+	srv.Router().ServeHTTP(resp, req)
+	require.Equal(t, status, resp.Code, resp.Body.String())
+	if code != "" {
+		var failure apiwire.ErrorResponse
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &failure))
+		assert.Equal(t, code, failure.Error)
+	}
+}
 
 func TestStoreAPIAdapterDeletePersonSuppressesCurrentIdentifiers(t *testing.T) {
 	require := require.New(t)
@@ -49,11 +73,12 @@ func TestStoreAPIAdapterDeletePersonSuppressesCurrentIdentifiers(t *testing.T) {
 	participantID := f.EnsureParticipant("Delete.Person@Example.test", "Delete Person", "example.test")
 	person, _, err := f.Store.CreatePersonFromParticipantContext(t.Context(), participantID)
 	require.NoError(err)
-	_, profile, _ := scheduleWorkerProfile(t, f, "deletion-provider", "TEST_DELETE_PROVIDER_KEY")
+	_, profile, _ := enrichmenttest.WorkerProfile(t, f, "deletion-provider", "TEST_DELETE_PROVIDER_KEY")
 	key := strings.Repeat("d", 32)
 	_, err = f.Store.SetPersonTrackingContext(t.Context(), person.ID, true)
 	require.NoError(err)
-	_, _, err = f.Store.GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
+	repo := enrichment.New(f.Store)
+	_, _, err = repo.GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
 	require.NoError(err)
 	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
 		`UPDATE participants SET display_name = NULL WHERE id = ?`), participantID)
@@ -74,16 +99,10 @@ func TestStoreAPIAdapterDeletePersonSuppressesCurrentIdentifiers(t *testing.T) {
 	person, err = f.Store.GetPersonContext(t.Context(), person.ID)
 	require.NoError(err)
 	now := time.Date(2026, 8, 27, 12, 0, 0, 0, time.UTC)
-	run, _, err := f.Store.StartRun(t.Context(), personenrichment.RunStart{
-		Kind: "manual", RequestedBy: "disabled-deletion-history", RequestedAt: now,
-	})
+	run, _, err := repo.StartManualPersonEnrichmentRunContext(
+		t.Context(), person.ID, profile.Fingerprint, "disabled-deletion-history", now)
 	require.NoError(err)
-	require.NoError(f.Store.PutPersonEnrichmentWorkContext(t.Context(), store.PersonEnrichmentWorkInput{
-		PersonID: person.ID, ProfileFingerprint: profile.Fingerprint,
-		Trigger: personenrichment.Trigger{Kind: personenrichment.TriggerManual, Generation: "manual:disabled-delete"},
-		DueAt:   now,
-	}))
-	lease, err := f.Store.ClaimWork(t.Context(), personenrichment.ClaimOptions{
+	lease, err := repo.ClaimWork(t.Context(), personenrichment.ClaimOptions{
 		RunID: run.ID, Owner: "disabled-deletion-worker", ProviderName: profile.Name, ProfileFingerprint: profile.Fingerprint,
 		Now: now, LeaseDuration: time.Minute,
 	})
@@ -93,7 +112,7 @@ func TestStoreAPIAdapterDeletePersonSuppressesCurrentIdentifiers(t *testing.T) {
 	require.NoError(err)
 	oldDigest := hasher.Digest(profile.ProviderNamespace, personenrichment.SuppressionEmail,
 		personenrichment.EmailNormalizationV1, "old-delete@example.test")
-	_, _, err = f.Store.BeginAttempt(t.Context(), lease.Token, personenrichment.AttemptStart{
+	_, _, err = repo.BeginAttempt(t.Context(), lease.Token, personenrichment.AttemptStart{
 		RunID: run.ID, PersonID: person.ID, ProfileFingerprint: profile.Fingerprint,
 		PayloadHash: strings.Repeat("a", 64), RequestHash: strings.Repeat("b", 64),
 		PersonRevision: person.Revision, Trigger: lease.Trigger,
@@ -111,18 +130,26 @@ func TestStoreAPIAdapterDeletePersonSuppressesCurrentIdentifiers(t *testing.T) {
 		},
 	}
 
-	require.NoError(adapter.DeletePersonContext(t.Context(), person.ID, person.Revision))
-	digest := hasher.Digest(profile.ProviderNamespace, personenrichment.SuppressionEmail,
+	requestPersonDeletion(t, adapter, person.ID, person.Revision+1, http.StatusConflict, "person_revision_conflict")
+	found, err := repo.HasPersonEnrichmentSuppressionContext(t.Context(), oldDigest)
+	require.NoError(err)
+	assert.False(t, found)
+
+	requestPersonDeletion(t, adapter, person.ID, person.Revision, http.StatusNoContent, "")
+	found, err = repo.HasPersonEnrichmentSuppressionContext(t.Context(), oldDigest)
+	require.NoError(err)
+	assert.True(t, found)
+	digest := hasher.Digest(personenrichment.GlobalSuppressionNamespace, personenrichment.SuppressionEmail,
 		personenrichment.EmailNormalizationV1, "delete.person@example.test")
-	found, err := f.Store.HasPersonEnrichmentSuppressionContext(t.Context(), digest)
+	found, err = repo.HasPersonEnrichmentSuppressionContext(t.Context(), digest)
 	require.NoError(err)
 	assert.True(t, found)
 	nameCompany, err := personenrichment.NormalizeSuppressionIdentifier(
 		personenrichment.SuppressionNameCompany, []string{"Delete Profile", "Example Labs"})
 	require.NoError(err)
-	digest = hasher.Digest(profile.ProviderNamespace, nameCompany.Class,
+	digest = hasher.Digest(personenrichment.GlobalSuppressionNamespace, nameCompany.Class,
 		nameCompany.NormalizationVersion, nameCompany.Value)
-	found, err = f.Store.HasPersonEnrichmentSuppressionContext(t.Context(), digest)
+	found, err = repo.HasPersonEnrichmentSuppressionContext(t.Context(), digest)
 	require.NoError(err)
 	assert.True(t, found)
 }
@@ -143,7 +170,7 @@ func TestStoreAPIAdapterDeletePersonWithoutEnrichmentHistoryNeedsNoSuppressionKe
 		},
 	}
 
-	require.NoError(t, adapter.DeletePersonContext(t.Context(), person.ID, person.Revision))
+	requestPersonDeletion(t, adapter, person.ID, person.Revision, http.StatusNoContent, "")
 	_, err = f.Store.GetPersonContext(t.Context(), person.ID)
 	require.ErrorIs(t, err, store.ErrPersonNotFound)
 }
@@ -166,11 +193,11 @@ func TestStoreAPIAdapterDeletePersonFailsClosedWithoutMatchingSuppressionKey(t *
 				require.NoError(t, err)
 				digest := hasher.Digest(profile.ProviderNamespace, personenrichment.SuppressionEmail,
 					personenrichment.EmailNormalizationV1, "other@example.test")
-				require.NoError(t, f.Store.InsertPersonEnrichmentSuppressionsContext(t.Context(),
-					[]store.PersonEnrichmentSuppressionInput{{
+				require.NoError(t, enrichment.New(f.Store).InsertPersonEnrichmentSuppressionsForConfiguredKeyContext(t.Context(), digest.KeyID,
+					[]ledger.SuppressionInput{{
 						ProviderNamespace: digest.ProviderNamespace, IdentifierClass: digest.IdentifierClass,
 						NormalizationVersion: digest.NormalizationVersion, KeyID: digest.KeyID,
-						Digest: digest.Digest, Reason: store.PersonEnrichmentSuppressionOptOut, Actor: "test",
+						Digest: digest.Digest, Reason: ledger.SuppressionOptOut, Actor: "test",
 					}}))
 			},
 			key: func(string) (string, bool) { return strings.Repeat("n", 32), true },
@@ -182,7 +209,7 @@ func TestStoreAPIAdapterDeletePersonFailsClosedWithoutMatchingSuppressionKey(t *
 			participantID := f.EnsureParticipant("closed@example.test", "Closed Person", "example.test")
 			person, _, err := f.Store.CreatePersonFromParticipantContext(t.Context(), participantID)
 			require.NoError(t, err)
-			_, profile, _ := scheduleWorkerProfile(t, f, "closed-provider", "TEST_CLOSED_PROVIDER_KEY")
+			_, profile, _ := enrichmenttest.WorkerProfile(t, f, "closed-provider", "TEST_CLOSED_PROVIDER_KEY")
 			if test.setup != nil {
 				test.setup(t, f, profile)
 			}
@@ -193,12 +220,102 @@ func TestStoreAPIAdapterDeletePersonFailsClosedWithoutMatchingSuppressionKey(t *
 				},
 				lookupEnv: test.key,
 			}
-			err = adapter.DeletePersonContext(t.Context(), person.ID, person.Revision)
-			require.Error(t, err)
+			requestPersonDeletion(t, adapter, person.ID, person.Revision, http.StatusInternalServerError, "person_profile_failed")
 			_, getErr := f.Store.GetPersonContext(t.Context(), person.ID)
 			require.NoError(t, getErr)
 		})
 	}
+}
+
+func TestStoreAPIAdapterDeletePersonRollsBackSuppressionsWhileReferenced(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	person := storetest.MustPromotedPerson(ctx, t, f.Store, "target@example.com", "Target")
+	source := storetest.MustPromotedPerson(ctx, t, f.Store, "source@example.com", "Source")
+	enrichmenttest.WorkerProfile(t, f, "rollback-provider", "TEST_ROLLBACK_PROVIDER_KEY")
+	key := strings.Repeat("r", 32)
+	t.Setenv("TEST_ROLLBACK_SUPPRESSION_KEY", key)
+	adapter := &storeAPIAdapter{
+		store: f.Store,
+		personEnrichmentConfig: personenrichment.Config{
+			Enabled: true, SuppressionKeyEnv: "TEST_ROLLBACK_SUPPRESSION_KEY",
+		},
+	}
+	hasher, err := personenrichment.NewSuppressionHasher([]byte(key))
+	require.NoError(t, err)
+	digest := hasher.Digest(personenrichment.GlobalSuppressionNamespace, personenrichment.SuppressionEmail,
+		personenrichment.EmailNormalizationV1, "target@example.com")
+
+	// The reference check runs after suppression writes in the deletion transaction.
+	def := storetest.PersonTextDefinition("related_person")
+	def.ValueType = store.AttributeValueRecordReference
+	def.FieldType = store.AttributeFieldPerson
+	def.RecordTarget = new("person")
+	_, err = f.Store.CreateAttributeDefinitionContext(ctx, def)
+	require.NoError(t, err)
+	write, err := f.Store.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+		PersonID: source.ID, DefinitionSlug: def.Slug, Source: store.ProvenanceUser,
+		Value: store.AttributeValue{
+			Type: store.AttributeValueRecordReference, RecordType: new("person"), RecordID: &person.ID,
+		},
+	})
+	require.NoError(t, err)
+	requestPersonDeletion(t, adapter, person.ID, person.Revision, http.StatusConflict, "person_referenced")
+	repo := enrichment.New(f.Store)
+	found, err := repo.HasPersonEnrichmentSuppressionContext(ctx, digest)
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	_, err = f.Store.SupersedePersonAttributeValueContext(ctx, store.PersonAttributeSupersedeInput{
+		PersonID: source.ID, DefinitionSlug: def.Slug, ExpectedValueID: &write.Value.ID,
+	})
+	require.NoError(t, err)
+	requestPersonDeletion(t, adapter, person.ID, person.Revision, http.StatusNoContent, "")
+	found, err = repo.HasPersonEnrichmentSuppressionContext(ctx, digest)
+	require.NoError(t, err)
+	assert.True(t, found)
+}
+
+func TestStoreAPIAdapterDeletePersonSkipsMalformedProfileURL(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	person := storetest.MustPromotedPerson(ctx, t, f.Store, "malformed-url@example.com", "Malformed URL Person")
+	_, err := f.Store.AddPersonContactPointContext(ctx, person.ID, store.PersonContactPointInput{
+		AddressKind:   store.ContactAddressURL,
+		OriginalValue: "https://profiles.example.test/good-user",
+		Envelope:      store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	_, err = f.Store.AddPersonContactPointContext(ctx, person.ID, store.PersonContactPointInput{
+		AddressKind:   store.ContactAddressURL,
+		OriginalValue: "profiles.example.test/bad-user",
+		Envelope:      store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	person, err = f.Store.GetPersonContext(ctx, person.ID)
+	require.NoError(t, err)
+
+	key := strings.Repeat("m", 32)
+	t.Setenv("TEST_MALFORMED_SUPPRESSION_KEY", key)
+	adapter := &storeAPIAdapter{
+		store: f.Store,
+		personEnrichmentConfig: personenrichment.Config{
+			Enabled: true, SuppressionKeyEnv: "TEST_MALFORMED_SUPPRESSION_KEY",
+		},
+	}
+
+	requestPersonDeletion(t, adapter, person.ID, person.Revision, http.StatusNoContent, "")
+	_, err = f.Store.GetPersonContext(ctx, person.ID)
+	require.ErrorIs(t, err, store.ErrPersonNotFound)
+
+	hasher, err := personenrichment.NewSuppressionHasher([]byte(key))
+	require.NoError(t, err)
+	goodURL := hasher.Digest(personenrichment.GlobalSuppressionNamespace,
+		personenrichment.SuppressionPublicProfileURL, personenrichment.URLNormalizationV1,
+		"https://profiles.example.test/good-user")
+	found, err := enrichment.New(f.Store).HasPersonEnrichmentSuppressionContext(ctx, goodURL)
+	require.NoError(t, err)
+	assert.True(t, found)
 }
 
 func TestStoreAPIAdapterDeletePersonRejectsRecordedAttemptKeyMismatch(t *testing.T) {
@@ -209,20 +326,15 @@ func TestStoreAPIAdapterDeletePersonRejectsRecordedAttemptKeyMismatch(t *testing
 	require.NoError(err)
 	_, err = f.Store.SetPersonTrackingContext(t.Context(), person.ID, true)
 	require.NoError(err)
-	_, profile, _ := scheduleWorkerProfile(t, f, "attempt-key-provider", "TEST_ATTEMPT_PROVIDER_KEY")
+	_, profile, _ := enrichmenttest.WorkerProfile(t, f, "attempt-key-provider", "TEST_ATTEMPT_PROVIDER_KEY")
 	now := time.Date(2026, 8, 23, 22, 0, 0, 0, time.UTC)
-	_, _, err = f.Store.GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
+	repo := enrichment.New(f.Store)
+	_, _, err = repo.GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
 	require.NoError(err)
-	run, _, err := f.Store.StartRun(t.Context(), personenrichment.RunStart{
-		Kind: "manual", RequestedBy: "attempt-key-run", RequestedAt: now,
-	})
+	run, _, err := repo.StartManualPersonEnrichmentRunContext(
+		t.Context(), person.ID, profile.Fingerprint, "attempt-key-run", now)
 	require.NoError(err)
-	require.NoError(f.Store.PutPersonEnrichmentWorkContext(t.Context(), store.PersonEnrichmentWorkInput{
-		PersonID: person.ID, ProfileFingerprint: profile.Fingerprint,
-		Trigger: personenrichment.Trigger{Kind: personenrichment.TriggerManual, Generation: "manual:attempt-key"},
-		DueAt:   now,
-	}))
-	lease, err := f.Store.ClaimWork(t.Context(), personenrichment.ClaimOptions{
+	lease, err := repo.ClaimWork(t.Context(), personenrichment.ClaimOptions{
 		RunID: run.ID, Owner: "attempt-key-worker", ProviderName: profile.Name, ProfileFingerprint: profile.Fingerprint,
 		Now: now, LeaseDuration: time.Minute,
 	})
@@ -232,7 +344,7 @@ func TestStoreAPIAdapterDeletePersonRejectsRecordedAttemptKeyMismatch(t *testing
 	require.NoError(err)
 	oldDigest := oldHasher.Digest(profile.ProviderNamespace, personenrichment.SuppressionEmail,
 		personenrichment.EmailNormalizationV1, "attempt-key@example.test")
-	_, _, err = f.Store.BeginAttempt(t.Context(), lease.Token, personenrichment.AttemptStart{
+	_, _, err = repo.BeginAttempt(t.Context(), lease.Token, personenrichment.AttemptStart{
 		RunID: run.ID, PersonID: person.ID, ProfileFingerprint: profile.Fingerprint,
 		PayloadHash: strings.Repeat("a", 64), RequestHash: strings.Repeat("b", 64),
 		PersonRevision: person.Revision, Trigger: lease.Trigger,
@@ -250,8 +362,8 @@ func TestStoreAPIAdapterDeletePersonRejectsRecordedAttemptKeyMismatch(t *testing
 	require.ErrorIs(err, personenrichment.ErrSuppressionKeyMismatch)
 	_, err = f.Store.GetPersonContext(t.Context(), person.ID)
 	require.NoError(err)
-	attempts, err := f.Store.ListPersonEnrichmentAttemptsContext(t.Context(),
-		store.PersonEnrichmentAttemptFilter{PersonID: person.ID, Limit: 10})
+	attempts, err := repo.ListPersonEnrichmentAttemptsContext(t.Context(),
+		enrichment.PersonEnrichmentAttemptFilter{PersonID: person.ID, Limit: 10})
 	require.NoError(err)
 	assert.NotEmpty(t, attempts)
 }
@@ -357,6 +469,52 @@ func TestRunServeFailsPendingImportFromPreviousDaemon(t *testing.T) {
 		require.NoError(err, "runServe")
 	case <-time.After(serveLifecycleTestTimeout):
 		require.FailNow("runServe did not stop after context cancellation")
+	}
+}
+
+func TestRunServeRollsBackStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		configure func(*config.Config)
+		want      string
+	}{
+		{"construct schedule", func(cfg *config.Config) {
+			cfg.EmailPush.IMAPSourceIDs = []int64{0}
+		}, "email_push.imap_source_ids"},
+		{"start webhooks after HTTP", func(cfg *config.Config) {
+			cfg.MetaWebhooks.ListenAddr = "invalid-address"
+		}, "listen for Meta webhooks"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := lifecycleTestConfig(t.TempDir())
+			cfg.Server.APIPort = freeTCPPort(t)
+			cfg.Analytics.Engine = config.AnalyticsEngineSQL
+			tc.configure(cfg)
+			var db *sql.DB
+			prepare := prepareServeSchema
+			t.Cleanup(func() { prepareServeSchema = prepare })
+			prepareServeSchema = func(ctx context.Context, st *store.Store) (func(context.Context) error, error) {
+				db = st.DB()
+				return prepare(ctx, st)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), serveLifecycleTestTimeout)
+			defer cancel()
+			cmd := &cobra.Command{Use: "serve"}
+			cmd.SetContext(testInvocationContext(ctx, cfg, invocationOptions{}))
+			require.ErrorContains(t, runServe(cmd, nil), tc.want)
+			require.NotNil(t, db)
+			require.ErrorContains(t, db.PingContext(t.Context()), "database is closed")
+			assert.Nil(t, daemonCacheRefresher)
+			records, err := daemonRuntimeStore(cfg.Data.DataDir).List()
+			require.NoError(t, err)
+			assert.Empty(t, records)
+			owner, err := acquireServeLocks(t.Context(), cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, owner.Close()) })
+			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort(cfg.Server.BindAddr, strconv.Itoa(cfg.Server.APIPort)))
+			require.NoError(t, err)
+			assert.NoError(t, ln.Close())
+		})
 	}
 }
 
@@ -539,7 +697,7 @@ func TestRunServeServesHealthWhileAnalyticsBuildBlocked(t *testing.T) {
 	defer func() { _ = aggregateResp.Body.Close() }()
 	assert.Equal(http.StatusOK, aggregateResp.StatusCode,
 		"read-only aggregate must bypass the cache-build mutation gate")
-	var aggregates api.AggregateResponse
+	var aggregates queryapi.AggregateResponse
 	require.NoError(json.NewDecoder(aggregateResp.Body).Decode(&aggregates))
 
 	cancel()
@@ -657,6 +815,8 @@ func TestRunServeDuckDBReportsInitializingWithoutSQLFallback(t *testing.T) {
 		"startup already owns cache recovery")
 	_ = resp.Body.Close()
 
+	// The server waits 5 seconds for a connection that was opened but not used.
+	healthClient.CloseIdleConnections()
 	cancel()
 	select {
 	case err := <-errCh:
@@ -736,6 +896,8 @@ func TestRunServeAutoSwitchesToDuckDBAfterBackgroundBuild(t *testing.T) {
 		return readAnalyticsMode() == api.AnalyticsModeDuckDB
 	}, serveLifecycleTestTimeout, 25*time.Millisecond, "auto mode should switch to DuckDB after cache build")
 
+	// The server waits 5 seconds for a connection that was opened but not used.
+	healthClient.CloseIdleConnections()
 	cancel()
 	select {
 	case err := <-errCh:
@@ -753,12 +915,35 @@ func TestListenServeAPIHonorsAvailableExplicitPort(t *testing.T) {
 	require.NoError(err)
 	require.NoError(probe.Close())
 
-	ln, err := listenServeAPI(t.Context(), defaultDaemonBindAddr, explicitPort)
+	ln, err := listenServeAPI(t.Context(), defaultDaemonBindAddr, explicitPort, t.TempDir())
 	require.NoError(err)
 	t.Cleanup(func() { _ = ln.Close() })
 	actualPort, err := listenerPort(ln)
 	require.NoError(err)
 	assert.Equal(t, explicitPort, actualPort)
+}
+
+func TestRunServeContenderCannotReplaceSavedPort(t *testing.T) {
+	dir := t.TempDir()
+	cfg := lifecycleTestConfig(dir)
+	cfg.Server.APIPort = 0
+	lock, err := cliarchive.TryAcquireDaemonOwnerLock(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, lock.Close()) })
+
+	// The owner has bound its port but hasn't published its runtime yet.
+	ln, err := listenServeAPI(t.Context(), cfg.Server.BindAddr, 0, dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ln.Close()) })
+	port, err := listenerPort(ln)
+	require.NoError(t, err)
+
+	cmd := &cobra.Command{Use: "serve"}
+	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+	require.ErrorAs(t, runServe(cmd, nil), &cliarchive.DaemonOwnerLockHeldError{})
+	saved, err := os.ReadFile(servePortPath(dir))
+	require.NoError(t, err)
+	assert.Equal(t, strconv.Itoa(port), strings.TrimSpace(string(saved)))
 }
 
 func TestRunServeFailsBeforeArchiveWorkWhenAPIPortInUse(t *testing.T) {
@@ -787,232 +972,6 @@ func TestRunServeFailsBeforeArchiveWorkWhenAPIPortInUse(t *testing.T) {
 	assert.Contains(err.Error(), "API server address unavailable")
 	assert.Contains(err.Error(), net.JoinHostPort(defaultDaemonBindAddr, strconv.Itoa(addr.Port)))
 	assert.NoFileExists(filepath.Join(dataDir, "msgvault.db"), "serve must not touch the archive when the API port is unavailable")
-}
-
-type recordingServeAPIServer struct {
-	events *[]string
-}
-
-func (s recordingServeAPIServer) Shutdown(context.Context) error {
-	*s.events = append(*s.events, "api-shutdown")
-	return nil
-}
-
-type recordingServeScheduler struct {
-	events *[]string
-	ctx    context.Context
-}
-
-func (s recordingServeScheduler) Stop() context.Context {
-	*s.events = append(*s.events, "scheduler-stop")
-	return s.ctx
-}
-
-type recordingServeGate struct {
-	events *[]string
-}
-
-func (g recordingServeGate) Holder() (string, time.Time, bool) { return "", time.Time{}, false }
-
-func (g recordingServeGate) StartDrain() {
-	*g.events = append(*g.events, "gate-start-drain")
-}
-
-func (g recordingServeGate) Wait(context.Context) error {
-	*g.events = append(*g.events, "gate-wait")
-	return nil
-}
-
-func TestShutdownServeRuntimeDrainsGateAroundHTTPAndScheduler(t *testing.T) {
-	doneCtx, done := context.WithCancel(t.Context())
-	done()
-	events := []string{}
-
-	err := shutdownServeRuntime(
-		t.Context(),
-		io.Discard,
-		recordingServeAPIServer{events: &events},
-		recordingServeScheduler{events: &events, ctx: doneCtx},
-		recordingServeGate{events: &events},
-		false,
-	)
-
-	require.NoError(t, err, "shutdownServeRuntime")
-	assert.Equal(t, []string{
-		"gate-start-drain",
-		"scheduler-stop",
-		"api-shutdown",
-		"gate-wait",
-	}, events, "shutdown order")
-}
-
-type funcServeAPIServer func(context.Context) error
-
-func (f funcServeAPIServer) Shutdown(ctx context.Context) error { return f(ctx) }
-
-type activeServeGate struct{ recordingServeGate }
-
-func (activeServeGate) Holder() (string, time.Time, bool) { return "sync", time.Time{}, true }
-
-func TestShutdownServeRuntimeKeepsHTTPShutdownErrors(t *testing.T) {
-	failure := errors.New("close listener")
-	t.Run("time limit passes during scheduler cleanup", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			done, cancel := context.WithTimeout(t.Context(), serveAPIShutdownTimeout+2*time.Second)
-			defer cancel()
-			events := []string{}
-			server := funcServeAPIServer(func(context.Context) error { return failure })
-			err := shutdownServeRuntime(t.Context(), io.Discard, server,
-				recordingServeScheduler{events: &events, ctx: done}, nil, false)
-			require.ErrorIs(t, err, failure)
-			assert.NotErrorIs(t, err, context.DeadlineExceeded)
-		})
-	})
-	t.Run("joined with a cut off request", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			events := []string{}
-			server := funcServeAPIServer(func(ctx context.Context) error {
-				<-ctx.Done()
-				return errors.Join(failure, ctx.Err())
-			})
-			err := shutdownServeRuntime(t.Context(), io.Discard, server, nil,
-				activeServeGate{recordingServeGate{events: &events}}, false)
-			require.ErrorIs(t, err, failure)
-			require.ErrorIs(t, err, context.DeadlineExceeded)
-		})
-	})
-}
-
-type inProcessListener struct {
-	connections chan net.Conn
-	closed      chan struct{}
-	once        sync.Once
-}
-
-func (l *inProcessListener) Accept() (net.Conn, error) {
-	select {
-	case conn := <-l.connections:
-		return conn, nil
-	case <-l.closed:
-		return nil, net.ErrClosed
-	}
-}
-
-func (l *inProcessListener) Close() error {
-	l.once.Do(func() { close(l.closed) })
-	return nil
-}
-
-func (l *inProcessListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
-
-type stoppingJob struct {
-	cancel context.CancelFunc
-	done   context.Context
-}
-
-func (j stoppingJob) Stop() context.Context {
-	j.cancel()
-	return j.done
-}
-
-func TestShutdownSlowHTTPRequest(t *testing.T) {
-	for _, tc := range []struct {
-		name                               string
-		restarting, archiveWork, scheduled bool
-	}{
-		{"stop during archive work", false, true, false},
-		{"stop during scheduled work", false, false, true},
-		{"stop", false, false, false},
-		{"restart", true, false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				gate := api.NewSerialOperationGate()
-				started := make(chan struct{})
-				release := make(chan struct{})
-				listener := &inProcessListener{connections: make(chan net.Conn), closed: make(chan struct{})}
-				server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					if tc.archiveWork {
-						releaseWork, ok := gate.BeginWork()
-						if assert.True(t, ok) {
-							defer releaseWork()
-						}
-					}
-					close(started)
-					<-release
-					w.WriteHeader(http.StatusNoContent)
-				})}
-				serveDone := make(chan error, 1)
-				go func() { serveDone <- server.Serve(listener) }()
-				transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					client, server := net.Pipe()
-					select {
-					case listener.connections <- server:
-						return client, nil
-					case <-ctx.Done():
-						_ = client.Close()
-						_ = server.Close()
-						return nil, ctx.Err()
-					}
-				}}
-				defer transport.CloseIdleConnections()
-				requestDone := make(chan error, 1)
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.test/", nil)
-				require.NoError(t, err)
-				go func() {
-					resp, err := (&http.Client{Transport: transport}).Do(req)
-					if err == nil {
-						err = resp.Body.Close()
-					}
-					requestDone <- err
-				}()
-				<-started
-				var sched serveRuntimeScheduler
-				if tc.scheduled {
-					unlock, ok := gate.BeginWork()
-					require.True(t, ok)
-					job, cancel := context.WithCancel(t.Context())
-					done, finish := context.WithCancel(t.Context())
-					sched = stoppingJob{cancel, done}
-					go func() {
-						<-job.Done()
-						time.Sleep(3 * time.Second)
-						unlock()
-						finish()
-					}()
-				}
-				shutdownDone := make(chan error, 1)
-				go func() {
-					shutdownDone <- shutdownServeRuntime(t.Context(), io.Discard, server, sched, gate, tc.restarting)
-				}()
-				time.Sleep(serveAPIShutdownTimeout + time.Second)
-				synctest.Wait()
-				returned := false
-				wait := tc.restarting || tc.archiveWork
-				if wait {
-					select {
-					case err := <-shutdownDone:
-						returned = true
-						assert.Fail(t, "shutdown returned while request was active", "%v", err)
-					default:
-					}
-				} else {
-					select {
-					case err := <-shutdownDone:
-						require.ErrorIs(t, err, context.DeadlineExceeded)
-					default:
-						assert.Fail(t, "stop did not time out")
-					}
-				}
-				close(release)
-				require.NoError(t, <-requestDone)
-				if wait && !returned {
-					require.NoError(t, <-shutdownDone)
-				}
-				require.ErrorIs(t, <-serveDone, http.ErrServerClosed)
-			})
-		})
-	}
 }
 
 func freeTCPPort(t *testing.T) int {
@@ -1104,296 +1063,6 @@ func TestRebuildCacheAfterManualSyncDefersUsableStaleCache(t *testing.T) {
 	assert.True(staleness.NeedsBuild)
 }
 
-func TestRunDaemonSQLQueryWithJobsServesStaleAndCoalescesFresh(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.MinRebuildInterval = 0
-	_, err := s.DB().ExecContext(t.Context(), `
-		INSERT INTO sources (id, source_type, identifier) VALUES (1, 'gmail', 'user@example.com');
-		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type)
-			VALUES (1, 1, 'thread-1', 'email_thread');
-		INSERT INTO messages (id, source_id, source_message_id, conversation_id, message_type, sent_at)
-			VALUES (1, 1, 'message-1', 1, 'email', '2024-01-01 00:00:00');
-	`)
-	require.NoError(err)
-	_, err = cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-	require.NoError(err)
-	engine, err := cachebuild.OpenDaemonDuckDBEngine(t.Context(), c, s)
-	require.NoError(err)
-	t.Cleanup(func() { _ = engine.Close() })
-	_, err = s.DB().ExecContext(t.Context(), `
-		INSERT INTO messages (id, source_id, source_message_id, conversation_id, message_type, sent_at)
-			VALUES (2, 1, 'message-2', 1, 'email', '2024-01-02 00:00:00')
-	`)
-	require.NoError(err)
-	ctx, cancel := context.WithTimeout(t.Context(), serveLifecycleTestTimeout)
-	defer cancel()
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	releaseBuild := func() { releaseOnce.Do(func() { close(release) }) }
-	firstBuild := true
-	cachebuild.BuildCacheBeforeMessagesExportHook = func() error {
-		if !firstBuild {
-			return nil
-		}
-		firstBuild = false
-		// The first export has already pinned its SQLite snapshot here.
-		close(started)
-		select {
-		case <-release:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	jobs := newCacheBuildJobs(ctx, nil, func(context.Context, buildCacheMode) error {
-		_, err := cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-		return err
-	})
-	// Cleanup runs after t.Context() is canceled.
-	t.Cleanup(func() {
-		releaseBuild()
-		cancel()
-		drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(t.Context()), serveLifecycleTestTimeout)
-		defer drainCancel()
-		require.True(jobs.waitContext(drainCtx))
-		cachebuild.BuildCacheBeforeMessagesExportHook = nil
-	})
-	active, err := jobs.accept(buildCacheModeAuto)
-	require.NoError(err)
-	select {
-	case <-started:
-	case <-ctx.Done():
-		require.FailNow("cache job did not reach its export snapshot")
-	}
-	result, accepted, err := runDaemonSQLQueryWithJobs(ctx, c, s, engine, "SELECT COUNT(*) FROM messages", daemonSQLQueryOptions{}, jobs)
-	require.NoError(err, "published rows must remain readable while the builder is held")
-	assert.Nil(accepted)
-	require.NotNil(result.Cache)
-	assert.True(result.Cache.Building)
-	assert.EqualValues(1, result.Rows[0][0])
-	_, err = s.DB().ExecContext(t.Context(), `
-		INSERT INTO messages (id, source_id, source_message_id, conversation_id, message_type, sent_at)
-			VALUES (3, 1, 'message-3', 1, 'email', '2024-01-03 00:00:00')
-	`)
-	require.NoError(err)
-	_, first, err := runDaemonSQLQueryWithJobs(ctx, c, s, engine, "SELECT 1", daemonSQLQueryOptions{fresh: true}, jobs)
-	require.NoError(err)
-	require.NotNil(first)
-	assert.NotEqual(active.JobID, first.JobID)
-	assert.Equal(api.CacheBuildQueued, first.Status)
-	_, second, err := runDaemonSQLQueryWithJobs(ctx, c, s, engine, "SELECT 1", daemonSQLQueryOptions{fresh: true}, jobs)
-	require.NoError(err)
-	require.NotNil(second)
-	assert.Equal(first.JobID, second.JobID)
-	releaseBuild()
-	require.Eventually(func() bool {
-		job, ok := jobs.status(first.JobID)
-		return ok && (job.Status == api.CacheBuildPublished || job.Status == api.CacheBuildFailed)
-	}, serveLifecycleTestTimeout, 10*time.Millisecond)
-	job, ok := jobs.status(first.JobID)
-	require.True(ok)
-	require.Equal(api.CacheBuildPublished, job.Status, job.Error)
-	result, accepted, err = runDaemonSQLQueryWithJobs(ctx, c, s, engine, "SELECT COUNT(*) FROM messages", daemonSQLQueryOptions{}, jobs)
-	require.NoError(err)
-	assert.Nil(accepted)
-	assert.EqualValues(3, result.Rows[0][0], "fresh must include the write after the first builder's snapshot")
-}
-
-func TestQueryWithAutomaticCacheBuildsDisabledServesStaleWithoutStartingJob(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.AutoBuildCache = false
-	c.Analytics.MinRebuildInterval = 0
-	_, err := s.DB().ExecContext(t.Context(), `
-		INSERT INTO sources (id, source_type, identifier) VALUES (1, 'gmail', 'user@example.com');
-		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type)
-			VALUES (1, 1, 'thread-1', 'email_thread');
-		INSERT INTO messages (id, source_id, source_message_id, conversation_id, message_type, sent_at)
-			VALUES (1, 1, 'message-1', 1, 'email', '2024-01-01 00:00:00');
-	`)
-	require.NoError(err)
-	_, err = cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-	require.NoError(err)
-	engine, err := cachebuild.OpenDaemonDuckDBEngine(t.Context(), c, s)
-	require.NoError(err)
-	t.Cleanup(func() { _ = engine.Close() })
-	_, err = s.DB().ExecContext(t.Context(), `
-		INSERT INTO messages (id, source_id, source_message_id, conversation_id, message_type, sent_at)
-			VALUES (2, 1, 'message-2', 1, 'email', '2024-01-02 00:00:00')
-	`)
-	require.NoError(err)
-	started := make(chan struct{}, 1)
-	jobs := newCacheBuildJobs(t.Context(), nil, func(context.Context, buildCacheMode) error {
-		started <- struct{}{}
-		return nil
-	})
-	result, accepted, err := runDaemonSQLQueryWithJobs(t.Context(), c, s, engine, "SELECT COUNT(*) FROM messages", daemonSQLQueryOptions{}, jobs)
-	require.NoError(err)
-	assert.Nil(accepted)
-	require.NotNil(result.Cache)
-	assert.NotEmpty(result.Cache.StaleReason)
-	assert.False(jobs.active())
-	select {
-	case <-started:
-		assert.Fail("automatic cache build started despite auto_build_cache=false")
-	default:
-	}
-	_, forced, err := runDaemonSQLQueryWithJobs(t.Context(), c, s, engine, "SELECT 1", daemonSQLQueryOptions{fresh: true}, jobs)
-	require.NoError(err)
-	require.NotNil(forced)
-	assert.NotEmpty(forced.JobID)
-}
-
-func TestFreshQueryVerifiesCleanPublicationInBackground(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.MinRebuildInterval = 6 * time.Hour
-	_, err := s.DB().ExecContext(t.Context(), `
-		INSERT INTO sources (id, source_type, identifier) VALUES (1, 'gmail', 'user@example.com');
-		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type)
-			VALUES (1, 1, 'thread-1', 'email_thread');
-		INSERT INTO messages (id, source_id, source_message_id, conversation_id, message_type, sent_at)
-			VALUES (1, 1, 'message-1', 1, 'email', '2024-01-01 00:00:00');
-	`)
-	require.NoError(err)
-	_, err = cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-	require.NoError(err)
-	engine, err := cachebuild.OpenDaemonDuckDBEngine(t.Context(), c, s)
-	require.NoError(err)
-	t.Cleanup(func() { _ = engine.Close() })
-	started := make(chan buildCacheMode, 1)
-	jobs := newCacheBuildJobs(t.Context(), nil, func(_ context.Context, mode buildCacheMode) error {
-		started <- mode
-		return nil
-	})
-	result, accepted, err := runDaemonSQLQueryWithJobs(t.Context(), c, s, engine, "SELECT 1", daemonSQLQueryOptions{fresh: true}, jobs)
-	require.NoError(err)
-	assert.Nil(result)
-	require.NotNil(accepted)
-	assert.NotEmpty(accepted.JobID)
-	select {
-	case mode := <-started:
-		assert.Equal(buildCacheModeAuto, mode)
-	case <-time.After(time.Second):
-		require.FailNow("fresh query did not start cache verification")
-	}
-}
-
-func TestSQLAnalyticsModeQueryQueuesMissingCache(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineSQL
-	engine := query.NewEngine(s.DB(), false)
-	t.Cleanup(func() { _ = engine.Close() })
-	started := make(chan buildCacheMode, 1)
-	jobs := newCacheBuildJobs(t.Context(), nil, func(_ context.Context, mode buildCacheMode) error {
-		started <- mode
-		return nil
-	})
-	result, accepted, err := runDaemonSQLQueryWithJobs(t.Context(), c, s, engine, "SELECT 1", daemonSQLQueryOptions{}, jobs)
-	require.NoError(err)
-	assert.Nil(result)
-	require.NotNil(accepted)
-	assert.NotEmpty(accepted.JobID)
-	select {
-	case mode := <-started:
-		assert.Equal(buildCacheModeAuto, mode)
-	case <-time.After(time.Second):
-		require.FailNow("missing cache did not queue recovery")
-	}
-}
-
-func TestQueryUsesPublishedParquetWhenDaemonEngineIsSQLite(t *testing.T) {
-	c, s := openPublishedQueryTestStore(t)
-	sqliteEngine := query.NewEngine(s.DB(), false)
-	t.Cleanup(func() { _ = sqliteEngine.Close() })
-	// Model a SQL-capable fallback without changing the real SQLite engine.
-	// Cache queries must still go to DuckDB when a publication exists.
-	engine := &sqlCapableSQLiteFallback{Engine: sqliteEngine}
-	jobs := newCacheBuildJobs(t.Context(), nil, func(context.Context, buildCacheMode) error { return nil })
-
-	for _, mode := range []string{config.AnalyticsEngineAuto, config.AnalyticsEngineSQL} {
-		t.Run(mode, func(t *testing.T) {
-			requirements := require.New(t)
-			assertions := assert.New(t)
-			c.Analytics.Engine = mode
-			result, accepted, err := runDaemonSQLQueryWithJobs(t.Context(), c, s, engine,
-				"SELECT COUNT(*) FROM v_senders", daemonSQLQueryOptions{}, jobs)
-			requirements.NoError(err)
-			assertions.Nil(accepted)
-			requirements.NotNil(result)
-			requirements.NotNil(result.Cache)
-			assertions.EqualValues(0, result.Rows[0][0])
-		})
-	}
-}
-
-type sqlCapableSQLiteFallback struct{ query.Engine }
-
-func (*sqlCapableSQLiteFallback) QuerySQL(context.Context, string) (*query.QueryResult, error) {
-	return nil, errors.New("cache query reached SQLite fallback")
-}
-
-func TestQueryQueuesRepairWhenPublishedShardDisappears(t *testing.T) {
-	for _, fresh := range []bool{false, true} {
-		t.Run(fmt.Sprintf("fresh-%t", fresh), func(t *testing.T) {
-			requirements := require.New(t)
-			assertions := assert.New(t)
-			c, s := openPublishedQueryTestStore(t)
-			c.Analytics.AutoBuildCache = true
-			engine, err := cachebuild.OpenDaemonDuckDBEngine(t.Context(), c, s)
-			requirements.NoError(err)
-			t.Cleanup(func() { _ = engine.Close() })
-			shards, err := filepath.Glob(filepath.Join(c.AnalyticsDir(), "messages", "*", "*.parquet"))
-			requirements.NoError(err)
-			requirements.NotEmpty(shards)
-			requirements.NoError(os.Remove(shards[0]))
-			started := make(chan buildCacheMode, 1)
-			jobs := newCacheBuildJobs(t.Context(), nil, func(_ context.Context, mode buildCacheMode) error {
-				started <- mode
-				return nil
-			})
-
-			result, accepted, err := runDaemonSQLQueryWithJobs(t.Context(), c, s, engine,
-				"SELECT COUNT(*) FROM v_senders", daemonSQLQueryOptions{fresh: fresh}, jobs)
-			requirements.NoError(err)
-			assertions.Nil(result)
-			requirements.NotNil(accepted)
-			assertions.NotEmpty(accepted.JobID)
-			assertions.Nil(accepted.Cache, "damaged publication must not be advertised as queryable")
-			select {
-			case mode := <-started:
-				assertions.Equal(buildCacheModeAuto, mode)
-			case <-time.After(time.Second):
-				requirements.FailNow("cache repair did not start")
-			}
-		})
-	}
-}
-
-func openPublishedQueryTestStore(t *testing.T) (*config.Config, *store.Store) {
-	t.Helper()
-	requirements := require.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	_, err := s.DB().ExecContext(t.Context(), `
-		INSERT INTO sources (id, source_type, identifier) VALUES (1, 'gmail', 'user@example.com');
-		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type)
-			VALUES (1, 1, 'thread-1', 'email_thread');
-		INSERT INTO messages (id, source_id, source_message_id, conversation_id, message_type, sent_at)
-			VALUES (1, 1, 'message-1', 1, 'email', '2024-01-01 00:00:00');
-	`)
-	requirements.NoError(err)
-	_, err = cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-	requirements.NoError(err)
-	return c, s
-}
-
 func TestManualSyncRefreshQueuesVerificationInsideInterval(t *testing.T) {
 	requirements := require.New(t)
 	c, s := openTestDaemonAnalyticsStore(t)
@@ -1420,26 +1089,21 @@ func TestManualSyncRefreshQueuesVerificationInsideInterval(t *testing.T) {
 		interval    time.Duration
 		shutdown    bool
 		disableAuto bool
-		childError  error
 		wantQueued  bool
-		wantMode    buildCacheMode
+		wantMode    daemonanalytics.RefreshMode
 	}{
-		{name: "default inside interval", args: []string{"sync-slack"}, interval: 6 * time.Hour, wantQueued: true, wantMode: buildCacheModeScheduledAuto},
-		{name: "inline default inside interval", args: []string{"sync-inline"}, interval: 6 * time.Hour, wantQueued: true, wantMode: buildCacheModeScheduledAuto},
-		{name: "inline media backfill", args: []string{"backfill-inline-media"}, interval: 6 * time.Hour, wantQueued: true, wantMode: buildCacheModeScheduledAuto},
-		{name: "inline media partial failure", args: []string{"backfill-inline-media"}, childError: errors.New("partial backfill"), wantQueued: true, wantMode: buildCacheModeScheduledAuto},
-		{name: "inline force with auto disabled", args: []string{"sync-inline", "--build-cache"}, disableAuto: true, wantQueued: true, wantMode: buildCacheModeAuto},
-		{name: "inline media force with auto disabled", args: []string{"backfill-inline-media", "--build-cache"}, disableAuto: true, wantQueued: true, wantMode: buildCacheModeAuto},
+		{name: "inline default inside interval", args: []string{"sync-inline"}, interval: 6 * time.Hour, wantQueued: true, wantMode: daemonanalytics.RefreshScheduled},
+		{name: "inline media backfill", args: []string{"backfill-inline-media"}, interval: 6 * time.Hour, wantQueued: true, wantMode: daemonanalytics.RefreshScheduled},
+		{name: "inline force with auto disabled", args: []string{"sync-inline", "--build-cache"}, disableAuto: true, wantQueued: true, wantMode: daemonanalytics.RefreshAuto},
+		{name: "inline media force with auto disabled", args: []string{"backfill-inline-media", "--build-cache"}, disableAuto: true, wantQueued: true, wantMode: daemonanalytics.RefreshAuto},
 		{name: "inline skip", args: []string{"sync-inline", "--no-build-cache"}},
 		{name: "inline media skip", args: []string{"backfill-inline-media", "--no-build-cache"}},
-		{name: "inline partial failure", args: []string{"sync-inline"}, childError: errors.New("partial sync"), wantQueued: true, wantMode: buildCacheModeScheduledAuto},
 		{name: "inline probe", args: []string{"sync-inline", "--probe"}},
 		{name: "inline explicit probe", args: []string{"sync-inline", "--probe=true"}},
-		{name: "inline false probe", args: []string{"sync-inline", "--probe=false"}, wantQueued: true, wantMode: buildCacheModeScheduledAuto},
-		{name: "forced inside interval", args: []string{"sync-teams", "--build-cache"}, interval: 6 * time.Hour, wantQueued: true, wantMode: buildCacheModeAuto},
-		{name: "default when due", args: []string{"sync-calendar"}, wantQueued: true, wantMode: buildCacheModeScheduledAuto},
-		{name: "skip when due", args: []string{"sync-slack", "--no-build-cache"}},
-		{name: "shutdown skips forced refresh", args: []string{"sync-teams", "--build-cache=true"}, interval: 6 * time.Hour, shutdown: true},
+		{name: "inline false probe", args: []string{"sync-inline", "--probe=false"}, wantQueued: true, wantMode: daemonanalytics.RefreshScheduled},
+		{name: "forced inside interval", args: []string{"sync-inline", "--build-cache"}, interval: 6 * time.Hour, wantQueued: true, wantMode: daemonanalytics.RefreshAuto},
+		{name: "default when due", args: []string{"sync-inline"}, wantQueued: true, wantMode: daemonanalytics.RefreshScheduled},
+		{name: "shutdown skips forced refresh", args: []string{"sync-inline", "--build-cache=true"}, interval: 6 * time.Hour, shutdown: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			require := require.New(t)
@@ -1447,8 +1111,8 @@ func TestManualSyncRefreshQueuesVerificationInsideInterval(t *testing.T) {
 			c.Analytics.MinRebuildInterval = test.interval
 			c.Analytics.AutoBuildCache = !test.disableAuto
 			daemonCtx, cancel := context.WithCancel(t.Context())
-			started := make(chan buildCacheMode, 1)
-			jobs := newCacheBuildJobs(daemonCtx, nil, func(ctx context.Context, mode buildCacheMode) error {
+			started := make(chan daemonanalytics.RefreshMode, 1)
+			jobs := daemonanalytics.NewJobs(daemonCtx, nil, nil, func(ctx context.Context, mode daemonanalytics.RefreshMode) error {
 				started <- mode
 				<-ctx.Done()
 				return ctx.Err()
@@ -1458,23 +1122,27 @@ func TestManualSyncRefreshQueuesVerificationInsideInterval(t *testing.T) {
 				cancel()
 				cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
 				defer stop()
-				require.True(jobs.waitContext(cleanupCtx), "cache worker stopped")
+				require.True(jobs.WaitContext(cleanupCtx), "cache worker stopped")
 			})
 			adapter := &storeAPIAdapter{store: s, config: c, cacheJobs: jobs}
-			runnerCalled := false
-			err := adapter.runCLICommandWithRunner(t.Context(), api.CLIRunRequest{Args: test.args}, nil,
-				func(_ context.Context, args []string, _ map[string]string, _ string, _ func(string, string) error) error {
-					runnerCalled = true
-					assert.Equal(test.args, args)
-					assert.False(jobs.active(), "cache work starts after the sync child returns")
+			// A sync runs in the daemon. It fails here without an account, and a
+			// failed sync still refreshes the cache for what it stored.
+			reported, output := false, ""
+			err := adapter.RunCLICommand(t.Context(), api.CLIRunRequest{Args: test.args},
+				func(event api.CLIRunEvent) error {
+					reported = true
+					output += event.Data
+					assert.False(jobs.Active(), "cache work starts after the sync returns")
 					if test.shutdown {
 						cancel()
 					}
-					return test.childError
-				})
-			require.ErrorIs(err, test.childError)
-			assert.True(runnerCalled)
-			assert.Equal(test.wantQueued, jobs.active())
+					return nil
+				},
+			)
+			require.EqualError(err, cliSubprocessExitSentinel)
+			assert.Contains(output, "no Inline accounts configured")
+			assert.True(reported)
+			assert.Equal(test.wantQueued, jobs.Active())
 			if test.wantQueued {
 				select {
 				case mode := <-started:
@@ -1485,571 +1153,6 @@ func TestManualSyncRefreshQueuesVerificationInsideInterval(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestRunDaemonSQLQueryReturnsCancellationWhenCachePublicationIsLocked(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	engine := query.NewEngine(s.DB(), false)
-	defer func() { _ = engine.Close() }()
-
-	publicationLock, err := cachebuild.CacheBuildFileLock(c.AnalyticsDir())
-	require.NoError(err)
-	require.NoError(publicationLock.Lock())
-	t.Cleanup(func() { _ = publicationLock.Unlock() })
-
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	jobs := newCacheBuildJobs(t.Context(), nil, func(context.Context, buildCacheMode) error {
-		return errors.New("canceled query must not start a rebuild")
-	})
-	_, accepted, err := runDaemonSQLQueryWithJobs(ctx, c, s, engine, "select 1", daemonSQLQueryOptions{}, jobs)
-
-	require.ErrorIs(err, context.Canceled)
-	assert.Nil(accepted)
-	assert.False(jobs.active(), "a canceled query must stop before starting a cache rebuild")
-}
-
-func TestOpenDaemonAnalyticsEngineForceSQLSkipsCacheBuild(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineSQL
-	c.Analytics.AutoBuildCache = true
-	stubBuildCacheSubprocess(t, func(context.Context, bool) error {
-		require.FailNow("engine=sql must not build analytics cache")
-		return nil
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentNone,
-	)
-	require.NoError(err, "openDaemonAnalyticsEngine")
-	defer func() { _ = engine.Close() }()
-
-	assert.IsType(&query.SQLiteEngine{}, engine)
-	assert.Equal(api.AnalyticsModeSQL, mode, "engine=sql is a deliberate live-SQL choice")
-	assert.Equal(startupCacheBuildOutcomeNone, outcome, "no explicit intent has no outcome")
-}
-
-func TestOpenDaemonAnalyticsEngineSkipsCacheBuildWhenDisabled(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	c.Analytics.AutoBuildCache = false
-	stubBuildCacheSubprocess(t, func(context.Context, bool) error {
-		require.FailNow("auto_build_cache=false must not build analytics cache")
-		return nil
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentNone,
-	)
-	require.NoError(err, "openDaemonAnalyticsEngine")
-	defer func() { _ = engine.Close() }()
-
-	assert.IsType(&query.SQLiteEngine{}, engine)
-	assert.Equal(api.AnalyticsModeSQLFallback, mode, "auto mode without a cache is a fallback")
-	assert.Equal(startupCacheBuildOutcomeNone, outcome, "no explicit intent has no outcome")
-}
-
-func TestOpenDaemonAnalyticsEngineReturnsCancellationWhenCacheBuilderIsLocked(t *testing.T) {
-	require := require.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	c.Analytics.AutoBuildCache = false
-
-	buildLock, err := cachebuild.CacheBuilderFileLock(c.AnalyticsDir())
-	require.NoError(err)
-	require.NoError(buildLock.Lock())
-	t.Cleanup(func() { _ = buildLock.Unlock() })
-
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	engine, _, _, err := openDaemonAnalyticsEngine(
-		ctx, c, s, startupCacheBuildIntentNone,
-	)
-	if engine != nil {
-		_ = engine.Close()
-	}
-
-	require.ErrorIs(err, context.Canceled)
-	require.Nil(engine, "canceled startup must not open an analytics engine")
-}
-
-func TestOpenDaemonAnalyticsEngineWarnsWhenDuckDBRefreshDisabled(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	c.Analytics.AutoBuildCache = false
-	_, err := cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-	require.NoError(err, "build ready analytics cache")
-	staleness := cachebuild.NeedsBuild(c.DatabaseDSN(), c.AnalyticsDir())
-	require.False(staleness.NeedsBuild, "test cache must be ready: %+v", staleness)
-	var logs bytes.Buffer
-	analyticsCtx := testInvocationContext(t.Context(), c, invocationOptions{})
-	inv := invocationFromContext(analyticsCtx)
-	oldLogger := inv.logger
-	inv.logger = slog.New(slog.NewTextHandler(&logs, nil))
-	t.Cleanup(func() { inv.logger = oldLogger })
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		analyticsCtx, c, s, startupCacheBuildIntentNone,
-	)
-	require.NoError(err, "openDaemonAnalyticsEngine")
-	defer func() { _ = engine.Close() }()
-
-	assert.IsType(&query.DuckDBEngine{}, engine,
-		"auto mode must keep using a usable cache")
-	assert.Equal(api.AnalyticsModeDuckDB, mode,
-		"usable cache selects DuckDB even when automatic refresh is disabled")
-	assert.Equal(startupCacheBuildOutcomeNone, outcome, "no explicit intent has no outcome")
-	assert.Contains(logs.String(),
-		"automatic analytics cache refresh disabled",
-		"startup warning explains the live-SQL opt-out")
-	assert.Contains(logs.String(),
-		"auto_build_cache=false",
-		"startup warning records the disabled setting")
-}
-
-func TestDaemonCacheRefreshErrorReportsDaemonCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	subprocessErr := errors.New("signal: killed")
-
-	require.ErrorIs(t, daemonCacheRefreshError(ctx, subprocessErr), context.Canceled)
-	assert.Same(t, subprocessErr, daemonCacheRefreshError(t.Context(), subprocessErr))
-	assert.NoError(t, daemonCacheRefreshError(ctx, nil))
-}
-
-func TestOpenDaemonAnalyticsEngineAutoBuildsCacheAtStartup(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	c.Analytics.AutoBuildCache = true
-	_, err := s.DB().ExecContext(t.Context(), `
-		INSERT INTO sources (id, source_type, identifier) VALUES (1, 'gmail', 'user@example.com');
-		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type, title)
-			VALUES (1, 1, 'thread1', 'email_thread', 'Hello');
-		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at, subject, snippet)
-			VALUES (1, 1, 1, 'msg1', 'email', '2024-01-15 10:00:00', 'Hello', 'Preview');
-	`)
-	require.NoError(err, "insert test data")
-
-	builds := 0
-	stubBuildCacheSubprocess(t, func(_ context.Context, fullRebuild bool) error {
-		builds++
-		_, err := cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), fullRebuild)
-		return err
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentNone,
-	)
-	require.NoError(err, "openDaemonAnalyticsEngine")
-	defer func() { _ = engine.Close() }()
-
-	assert.Equal(1, builds, "a stale cache must be built synchronously at startup")
-	assert.Equal(api.AnalyticsModeDuckDB, mode,
-		"the daemon must serve DuckDB over the fresh cache, not live-SQL fallback")
-	assert.Equal(startupCacheBuildOutcomeNone, outcome, "automatic builds have no explicit outcome")
-}
-
-func TestOpenDaemonAnalyticsEngineAutoFallsBackWhenStartupBuildFails(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	c.Analytics.AutoBuildCache = true
-	var logs bytes.Buffer
-	analyticsCtx := testInvocationContext(t.Context(), c, invocationOptions{})
-	inv := invocationFromContext(analyticsCtx)
-	oldLogger := inv.logger
-	inv.logger = slog.New(slog.NewTextHandler(&logs, nil))
-	t.Cleanup(func() { inv.logger = oldLogger })
-	stubBuildCacheSubprocess(t, func(context.Context, bool) error {
-		return errors.New("simulated build failure")
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		analyticsCtx, c, s, startupCacheBuildIntentNone,
-	)
-	require.NoError(err, "a failed auto-mode build must not fail daemon startup")
-	defer func() { _ = engine.Close() }()
-
-	assert.IsType(&query.SQLiteEngine{}, engine)
-	assert.Equal(api.AnalyticsModeSQLFallback, mode,
-		"a failed build falls back to live SQL for engine=auto")
-	assert.Equal(startupCacheBuildOutcomeNone, outcome, "automatic failures have no explicit outcome")
-	assert.Contains(logs.String(), `msg="daemon startup step failed"`)
-	assert.Contains(logs.String(), "step=build_analytics_cache")
-}
-
-// publishStaleTestCache builds a cache for the fixture archive, then adds a
-// message so the publication is usable but stale.
-func publishStaleTestCache(t *testing.T, c *config.Config, s *store.Store) {
-	t.Helper()
-	_, err := s.DB().ExecContext(t.Context(), `
-		INSERT INTO sources (id, source_type, identifier) VALUES (1, 'gmail', 'user@example.com');
-		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type, title)
-			VALUES (1, 1, 'thread1', 'email_thread', 'Hello');
-		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at, subject, snippet)
-			VALUES (1, 1, 1, 'msg1', 'email', '2024-01-15 10:00:00', 'Hello', 'Preview');
-	`)
-	require.NoError(t, err, "insert published data")
-	_, err = cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-	require.NoError(t, err, "publish cache")
-	_, err = s.DB().ExecContext(t.Context(), `
-		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at, subject, snippet)
-			VALUES (2, 1, 1, 'msg2', 'email', '2024-01-16 10:00:00', 'Later', 'Arrived after publication');
-	`)
-	require.NoError(t, err, "insert unpublished message")
-}
-
-func TestOpenDaemonAnalyticsEngineServesThrottledCacheWhileBuilderLocked(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	c.Analytics.AutoBuildCache = true
-	c.Analytics.MinRebuildInterval = 6 * time.Hour
-	publishStaleTestCache(t, c, s)
-	lock, err := cachebuild.AcquireCacheBuildLock(t.Context(), c.AnalyticsDir())
-	require.NoError(err)
-	t.Cleanup(func() { require.NoError(lock.Unlock()) })
-	var logs bytes.Buffer
-	state := testInvocationWithConfig(c)
-	state.logger = slog.New(slog.NewTextHandler(&logs, nil))
-	testCtx, cancel := context.WithTimeout(withInvocation(t.Context(), state), 10*time.Second)
-	defer cancel()
-	builds := 0
-	stubBuildCacheSubprocess(t, func(context.Context, bool) error {
-		builds++
-		return errors.New("startup must not build within the rebuild interval")
-	})
-
-	engine, mode, _, err := openDaemonAnalyticsEngine(
-		testCtx, c, s, startupCacheBuildIntentNone,
-	)
-	require.NoError(err)
-	defer func() { _ = engine.Close() }()
-
-	assert.Zero(builds, "a recent usable publication defers the startup build")
-	assert.Equal(api.AnalyticsModeDuckDB, mode, "the existing publication is served")
-	assert.Contains(logs.String(), "rebuild deferred by min_rebuild_interval")
-}
-
-func TestOpenDaemonAnalyticsEngineServesPartialPublication(t *testing.T) {
-	for _, mode := range []string{config.AnalyticsEngineAuto, config.AnalyticsEngineDuckDB} {
-		for _, interval := range []time.Duration{0, 6 * time.Hour} {
-			t.Run(fmt.Sprintf("%s/%s", mode, interval), func(t *testing.T) {
-				require := require.New(t)
-				assert := assert.New(t)
-				c, s := openTestDaemonAnalyticsStore(t)
-				c.Analytics.Engine = mode
-				c.Analytics.AutoBuildCache = true
-				c.Analytics.MinRebuildInterval = interval
-				publishStaleTestCache(t, c, s)
-				state, err := query.ReadCacheSyncState(c.AnalyticsDir())
-				require.NoError(err)
-				state.FullRebuildRequired = true
-				stateData, err := json.Marshal(state)
-				require.NoError(err)
-				require.NoError(os.WriteFile(query.CacheStatePath(c.AnalyticsDir()), stateData, 0o600))
-
-				builds := 0
-				stubBuildCacheSubprocess(t, func(_ context.Context, full bool) error {
-					builds++
-					assert.True(full, "the next build repairs the partial snapshot in full")
-					return errors.New("simulated repair failure")
-				})
-				engine, gotMode, _, err := openDaemonAnalyticsEngine(
-					t.Context(), c, s, startupCacheBuildIntentNone,
-				)
-				require.NoError(err, "a usable partial publication keeps startup available")
-				defer func() { _ = engine.Close() }()
-				assert.Equal(api.AnalyticsModeDuckDB, gotMode)
-				stats, err := engine.GetTotalStats(t.Context(), query.StatsOptions{})
-				require.NoError(err)
-				assert.Equal(int64(1), stats.MessageCount, "analytics still query the published snapshot")
-				if interval > 0 {
-					assert.Zero(builds, "a recent partial publication honors the rebuild interval")
-				} else {
-					assert.Equal(1, builds, "a due publication still attempts its full repair")
-				}
-			})
-		}
-	}
-}
-
-func TestOpenDaemonAnalyticsEngineServesUsablePublicationWhenStartupBuildFails(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	c.Analytics.AutoBuildCache = true
-	publishStaleTestCache(t, c, s)
-	builds := 0
-	stubBuildCacheSubprocess(t, func(context.Context, bool) error {
-		builds++
-		return errors.New("simulated build failure")
-	})
-
-	engine, mode, _, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentNone,
-	)
-	require.NoError(err)
-	defer func() { _ = engine.Close() }()
-
-	assert.Equal(1, builds, "without a rebuild interval the startup build runs")
-	assert.Equal(api.AnalyticsModeDuckDB, mode,
-		"a failed build keeps serving the last usable publication, not live SQL")
-}
-
-func TestOpenDaemonAnalyticsEngineDuckDBServesUsablePublicationWhenStartupBuildFails(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineDuckDB
-	c.Analytics.AutoBuildCache = true
-	publishStaleTestCache(t, c, s)
-	stubBuildCacheSubprocess(t, func(context.Context, bool) error {
-		return errors.New("simulated build failure")
-	})
-
-	engine, mode, _, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentNone,
-	)
-	require.NoError(err, "a usable publication keeps engine=duckdb startable after a failed build")
-	defer func() { _ = engine.Close() }()
-	assert.Equal(api.AnalyticsModeDuckDB, mode)
-}
-
-func TestOpenDaemonAnalyticsEngineDuckDBServesStalePublicationWithoutAutoBuild(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineDuckDB
-	c.Analytics.AutoBuildCache = false
-	publishStaleTestCache(t, c, s)
-
-	engine, mode, _, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentNone,
-	)
-	require.NoError(err, "engine=duckdb serves a usable publication even when stale")
-	defer func() { _ = engine.Close() }()
-	assert.Equal(api.AnalyticsModeDuckDB, mode)
-}
-
-func TestOpenDaemonAnalyticsEngineDuckDBRequiresCacheBuild(t *testing.T) {
-	require := require.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineDuckDB
-	c.Analytics.AutoBuildCache = true
-	sentinel := errors.New("build failed")
-	stubBuildCacheSubprocess(t, func(context.Context, bool) error {
-		return sentinel
-	})
-
-	engine, _, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentNone,
-	)
-	if engine != nil {
-		_ = engine.Close()
-	}
-
-	require.Error(err, "duckdb mode should fail when the required cache build fails")
-	require.ErrorIs(err, sentinel, "error")
-	require.Equal(startupCacheBuildOutcomeNone, outcome, "automatic failure has no explicit outcome")
-}
-
-func TestOpenDaemonAnalyticsEngineExplicitIntentOverridesDisabledAutoBuild(t *testing.T) {
-	assert := assert.New(t)
-
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	c.Analytics.AutoBuildCache = false
-	builds := 0
-	stubStartupCacheBuild(t, func(_ context.Context, intent startupCacheBuildIntent) error {
-		builds++
-		assert.Equal(startupCacheBuildIntentDefault, intent)
-		_, err := cachebuild.BuildAuto(t.Context(), c.DatabaseDSN(), c.AnalyticsDir())
-		return err
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentDefault,
-	)
-	require.NoError(t, err)
-	defer func() { _ = engine.Close() }()
-
-	assert.Equal(1, builds)
-	assert.Equal(api.AnalyticsModeDuckDB, mode)
-	assert.Equal(startupCacheBuildOutcomeFulfilled, outcome)
-}
-
-func TestOpenDaemonAnalyticsEngineExplicitFullBuildRunsWhenCacheIsFresh(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-
-	c, s := openTestDaemonAnalyticsStore(t)
-	_, err := cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-	require.NoError(err)
-	builds := 0
-	stubStartupCacheBuild(t, func(_ context.Context, intent startupCacheBuildIntent) error {
-		builds++
-		assert.Equal(startupCacheBuildIntentFull, intent)
-		_, buildErr := cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-		return buildErr
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentFull,
-	)
-	require.NoError(err)
-	defer func() { _ = engine.Close() }()
-
-	assert.Equal(1, builds)
-	assert.Equal(api.AnalyticsModeDuckDB, mode)
-	assert.Equal(startupCacheBuildOutcomeFulfilled, outcome)
-}
-
-func TestOpenDaemonAnalyticsEngineExplicitFailureKeepsAutoFallback(t *testing.T) {
-	assert := assert.New(t)
-
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	stubStartupCacheBuild(t, func(context.Context, startupCacheBuildIntent) error {
-		return errors.New("simulated explicit build failure")
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentDefault,
-	)
-	require.NoError(t, err)
-	defer func() { _ = engine.Close() }()
-
-	assert.IsType(&query.SQLiteEngine{}, engine)
-	assert.Equal(api.AnalyticsModeSQLFallback, mode)
-	assert.Equal(startupCacheBuildOutcomeFailed, outcome)
-}
-
-func TestOpenDaemonAnalyticsEngineExplicitSuccessWithoutUsableCacheIsFailed(t *testing.T) {
-	assert := assert.New(t)
-
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	stubStartupCacheBuild(t, func(context.Context, startupCacheBuildIntent) error {
-		return nil
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentDefault,
-	)
-	require.NoError(t, err)
-	defer func() { _ = engine.Close() }()
-
-	assert.IsType(&query.SQLiteEngine{}, engine)
-	assert.Equal(api.AnalyticsModeSQLFallback, mode)
-	assert.Equal(startupCacheBuildOutcomeFailed, outcome,
-		"a successful child exit does not fulfill intent without a usable cache")
-}
-
-func TestOpenDaemonAnalyticsEngineExplicitFullFailureDoesNotReuseOldCache(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	_, err := cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-	require.NoError(err)
-	stubStartupCacheBuild(t, func(context.Context, startupCacheBuildIntent) error {
-		return errors.New("simulated full rebuild failure")
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentFull,
-	)
-	require.NoError(err)
-	defer func() { _ = engine.Close() }()
-
-	assert.IsType(&query.SQLiteEngine{}, engine)
-	assert.Equal(api.AnalyticsModeSQLFallback, mode,
-		"explicit auto-mode failure must preserve the documented live-SQL fallback")
-	assert.Equal(startupCacheBuildOutcomeFailed, outcome)
-}
-
-func TestOpenDaemonAnalyticsEngineExplicitDuckDBOpenFailureMarksIntentFailed(t *testing.T) {
-	assert := assert.New(t)
-
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineAuto
-	stubStartupCacheBuild(t, func(context.Context, startupCacheBuildIntent) error {
-		_, err := cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-		return err
-	})
-	sentinel := errors.New("simulated DuckDB open failure")
-	oldOpen := openDaemonDuckDBEngineForRun
-	openDaemonDuckDBEngineForRun = func(context.Context, *config.Config, *store.Store) (*query.DuckDBEngine, error) {
-		return nil, sentinel
-	}
-	t.Cleanup(func() { openDaemonDuckDBEngineForRun = oldOpen })
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentDefault,
-	)
-	require.NoError(t, err, "auto mode must preserve live-SQL fallback")
-	defer func() { _ = engine.Close() }()
-
-	assert.IsType(&query.SQLiteEngine{}, engine)
-	assert.Equal(api.AnalyticsModeSQLFallback, mode)
-	assert.Equal(startupCacheBuildOutcomeFailed, outcome,
-		"the CLI must not claim the daemon is using a cache it could not open")
-}
-
-func TestOpenDaemonAnalyticsEngineSQLLeavesExplicitIntentUnconsumed(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineSQL
-	stubStartupCacheBuild(t, func(context.Context, startupCacheBuildIntent) error {
-		require.FailNow("SQL engine must leave cache intent for the HTTP path")
-		return nil
-	})
-
-	engine, mode, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentDefault,
-	)
-	require.NoError(err)
-	defer func() { _ = engine.Close() }()
-
-	assert.Equal(api.AnalyticsModeSQL, mode)
-	assert.Equal(startupCacheBuildOutcomeUnconsumed, outcome)
-}
-
-func TestOpenDaemonAnalyticsEngineExplicitDuckDBFailureIsFatal(t *testing.T) {
-	c, s := openTestDaemonAnalyticsStore(t)
-	c.Analytics.Engine = config.AnalyticsEngineDuckDB
-	sentinel := errors.New("explicit build failed")
-	stubStartupCacheBuild(t, func(context.Context, startupCacheBuildIntent) error {
-		return sentinel
-	})
-
-	engine, _, outcome, err := openDaemonAnalyticsEngine(
-		t.Context(), c, s, startupCacheBuildIntentDefault,
-	)
-	if engine != nil {
-		_ = engine.Close()
-	}
-
-	require.ErrorIs(t, err, sentinel)
-	assert.Equal(t, startupCacheBuildOutcomeFatal, outcome)
 }
 
 func openTestDaemonAnalyticsStore(t *testing.T) (*config.Config, *store.Store) {
@@ -2071,7 +1174,7 @@ func stubBuildCacheSubprocess(
 
 func stubStartupCacheBuild(
 	t *testing.T,
-	fn func(context.Context, startupCacheBuildIntent) error,
+	fn func(context.Context, daemonanalytics.Intent) error,
 ) {
 	t.Helper()
 	old := buildStartupCacheSubprocessForRun
@@ -2132,390 +1235,24 @@ func TestStoreAPIAdapterServesSourceStatus(t *testing.T) {
 	assert.Equal(store.SyncStatusCompleted, got.LastSuccessfulSync.Status, "LastSuccessfulSync.Status")
 }
 
-func TestStoreAPIAdapterRunCLISyncDefersPacking(t *testing.T) {
-	tests := []struct {
-		name           string
-		predecessorErr error
-	}{
-		{name: "success"},
-		{name: "failure", predecessorErr: errors.New("sync subprocess failed")},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
-			f := newAttachmentMaintenanceFixture(t)
-			hash := f.addLoose([]byte("CLI sync attachment payload"))
-			adapter := &storeAPIAdapter{store: f.store, attachmentMaintenance: f.maintenance}
-			var events []api.CLISyncEvent
-			runnerCalls := 0
-
-			err := adapter.runCLISyncWithRunner(
-				t.Context(),
-				api.CLISyncRequest{Email: "alice@example.com"},
-				func(event api.CLISyncEvent) error {
-					events = append(events, event)
-					return nil
-				},
-				func(_ context.Context, args []string, _ func(string, string) error) error {
-					runnerCalls++
-					assert.Equal([]string{"sync", "--", "alice@example.com"}, args)
-					assert.Nil(f.packedEntry(hash), "packing must follow subprocess success")
-					return tt.predecessorErr
-				},
-			)
-
-			if tt.predecessorErr != nil {
-				require.ErrorIs(err, tt.predecessorErr)
-			} else {
-				require.NoError(err)
-			}
-			assert.Equal(1, runnerCalls)
-			assert.Nil(f.packedEntry(hash))
-			assert.NotContains(f.logs.String(), "automatic attachment maintenance complete")
-			assert.Empty(events)
-			assert.True(f.maintenance.packPending.Load())
-		})
-	}
-}
-
-func TestCLISyncSubprocessArgs(t *testing.T) {
-	assert.Equal(t, []string{"sync", "--recover-expired-history", "--source-id", "42"}, cliSyncSubprocessArgs(api.CLISyncRequest{RecoverExpiredHistory: true, SourceID: 42, SourceIDSet: true}))
-	assert := assert.New(t)
-	assert.Equal(
-		[]string{"sync", "--folder", "INBOX", "--folder", "Archive", "--skip-folder", "Trash", "--", "alice@example.com"},
-		cliSyncSubprocessArgs(api.CLISyncRequest{
-			Email:       "alice@example.com",
-			Folders:     []string{"INBOX", "Archive"},
-			SkipFolders: []string{"Trash"},
-		}),
-	)
-	assert.Equal(
-		[]string{"sync", "--folder", "Folder,With,Comma", "--", "alice@example.com"},
-		cliSyncSubprocessArgs(api.CLISyncRequest{
-			Email:   "alice@example.com",
-			Folders: []string{"Folder,With,Comma"},
-		}),
-	)
-	assert.Equal(
-		[]string{"sync", "--folder", "Path\\To\\File", "--skip-folder", "Fold,er", "--", "alice@example.com"},
-		cliSyncSubprocessArgs(api.CLISyncRequest{
-			Email:       "alice@example.com",
-			Folders:     []string{"Path\\To\\File"},
-			SkipFolders: []string{"Fold,er"},
-		}),
-	)
-	assert.Equal([]string{"sync-full", "--", "-reader@example.org"},
-		cliSyncSubprocessArgs(api.CLISyncRequest{Full: true, Email: "-reader@example.org"}))
-	assert.Equal(
-		[]string{"sync-full", "--query", "label:example", "--noresume", "--before", "2024-03-01", "--after", "2024-01-01", "--limit", "2"},
-		cliSyncSubprocessArgs(api.CLISyncRequest{
-			Full: true, Query: "label:example", NoResume: true, Before: "2024-03-01", After: "2024-01-01", Limit: 2,
-		}),
-	)
-}
-
-func TestCLISyncSubprocessArgsIncludesExactSourceID(t *testing.T) {
-	assert.Equal(t,
-		[]string{"sync", "--source-id", "42"},
-		cliSyncSubprocessArgs(api.CLISyncRequest{SourceID: 42, SourceIDSet: true}),
-	)
-	assert.Equal(t,
-		[]string{"sync-full", "--source-id", "42", "--sync-operation-id", "operation-1"},
-		cliSyncSubprocessArgs(api.CLISyncRequest{
-			Full: true, SourceID: 42, SourceIDSet: true, OperationID: "operation-1",
-		}),
-	)
-}
-
-func TestStoreAPIAdapterCanceledSyncOperationIsFailed(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	f := storetest.New(t)
-	_, err := f.Store.CreateSyncOperation(f.Source.ID, "operation-1")
-	require.NoError(err)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	adapter := &storeAPIAdapter{store: f.Store}
-
-	err = adapter.runCLISyncOperationWithRunner(
-		ctx,
-		api.CLISyncRequest{Full: true, OperationID: "operation-1"},
-		nil,
-		func(context.Context, []string, func(string, string) error) error { return nil },
-	)
-
-	require.ErrorIs(err, context.Canceled)
-	op, err := f.Store.GetSyncOperation("operation-1")
-	require.NoError(err)
-	assert.Equal("failed", op.Status)
-	assert.False(op.StartedAt.Valid)
-	assert.True(op.FinishedAt.Valid)
-	assert.Empty(op.Runs)
-}
-
-func TestStoreAPIAdapterInterruptedSyncOperationIsFailed(t *testing.T) {
-	f := storetest.New(t)
-	_, err := f.Store.CreateSyncOperation(f.Source.ID, "operation-1")
-	require.NoError(t, err)
-	adapter := &storeAPIAdapter{store: f.Store}
-	var events []api.CLISyncEvent
-	err = adapter.runCLISyncOperationWithRunner(t.Context(), api.CLISyncRequest{Full: true, OperationID: "operation-1"}, func(event api.CLISyncEvent) error {
-		events = append(events, event)
-		return nil
-	}, func(_ context.Context, _ []string, emit func(string, string) error) error {
-		require.NoError(t, emit("outcome", "interrupted"))
-		return errors.New(cliSubprocessExitSentinel)
-	})
-	require.EqualError(t, err, cliSubprocessExitSentinel)
-	assert.Equal(t, []api.CLISyncEvent{{Type: "outcome", Data: "interrupted"}}, events)
-	op, err := f.Store.GetSyncOperation("operation-1")
-	require.NoError(t, err)
-	assert.Equal(t, "failed", op.Status)
-}
-
-type interruptedSyncAdapter struct{ *storeAPIAdapter }
-
-func (a interruptedSyncAdapter) RunCLISync(ctx context.Context, req api.CLISyncRequest, emit func(api.CLISyncEvent) error) error {
-	return a.runCLISyncOperationWithRunner(ctx, req, emit, func(ctx context.Context, args []string, emit func(string, string) error) error {
-		return classifyDaemonCLIWaitErr(helperProcessCommand(ctx, "interrupted").Run(), args, emit)
-	})
-}
-
-func TestInterruptedSyncStreamFailsWithoutOutcomeHandling(t *testing.T) {
-	f := storetest.New(t)
-	adapter := interruptedSyncAdapter{&storeAPIAdapter{store: f.Store}}
-	srv := api.NewServer(&config.Config{Server: config.ServerConfig{APIPort: 8080}}, adapter, nil, slog.New(slog.DiscardHandler))
-	httpServer := httptest.NewServer(srv.Router())
-	t.Cleanup(httpServer.Close)
-	client, err := daemonclient.New(daemonclient.Config{URL: httpServer.URL, AllowInsecure: true, RequestMode: daemonclient.RequestModeCLI})
-	require.NoError(t, err)
-	defer func() { _ = client.Close() }()
-	err = client.RunCLISync(t.Context(), daemonclient.CLISyncRequest{Full: true}, func(string, string) error { return nil })
-	require.ErrorContains(t, err, cliSubprocessExitSentinel)
-}
-
-func TestStoreAPIAdapterFinalizesSyncOperationAfterRunnerReturns(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	f := storetest.New(t)
-	_, err := f.Store.CreateSyncOperation(f.Source.ID, "operation-1")
-	require.NoError(err)
-	adapter := &storeAPIAdapter{store: f.Store}
-
-	err = adapter.runCLISyncOperationWithRunner(
-		t.Context(),
-		api.CLISyncRequest{Full: true, OperationID: "operation-1"},
-		nil,
-		func(context.Context, []string, func(string, string) error) error {
-			runID, err := f.Store.StartSyncOperation(t.Context(), f.Source.ID, "operation-1")
-			require.NoError(err)
-			require.NoError(f.Store.CompleteSyncContext(t.Context(), runID, "cursor"))
-			op, err := f.Store.GetSyncOperation("operation-1")
-			require.NoError(err)
-			assert.Equal("running", op.Status)
-			return nil
-		},
-	)
-
-	require.NoError(err)
-	op, err := f.Store.GetSyncOperation("operation-1")
-	require.NoError(err)
-	assert.Equal("done", op.Status)
-}
-
-func TestStoreAPIAdapterRunCLICommandDefersPackingForAllowlistedCommands(t *testing.T) {
-	tests := []struct {
-		name           string
-		args           []string
-		predecessorErr error
-		wantPending    bool
-	}{
-		{
-			name:        "allowlisted success",
-			args:        []string{importMboxCommand, "archive.mbox"},
-			wantPending: true,
-		},
-		{
-			name: "unrelated success",
-			args: []string{"remove-account", "alice@example.com"},
-		},
-		{
-			name:           "allowlisted failure",
-			args:           []string{"sync-teams", "alice@example.com"},
-			predecessorErr: errors.New("command subprocess failed"),
-			wantPending:    true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
-			f := newAttachmentMaintenanceFixture(t)
-			hash := f.addLoose([]byte("generic CLI attachment payload"))
-			adapter := &storeAPIAdapter{store: f.store, attachmentMaintenance: f.maintenance}
-			var events []api.CLIRunEvent
-			runnerCalls := 0
-
-			err := adapter.runCLICommandWithRunner(
-				t.Context(),
-				api.CLIRunRequest{Args: tt.args, Env: map[string]string{"TEST": "value"}, Cwd: "/tmp"},
-				func(event api.CLIRunEvent) error {
-					events = append(events, event)
-					return nil
-				},
-				func(
-					_ context.Context,
-					args []string,
-					env map[string]string,
-					cwd string,
-					_ func(string, string) error,
-				) error {
-					runnerCalls++
-					assert.Equal(tt.args, args)
-					assert.Equal(map[string]string{"TEST": "value"}, env)
-					assert.Equal("/tmp", cwd)
-					assert.Nil(f.packedEntry(hash), "packing must follow subprocess success")
-					return tt.predecessorErr
-				},
-			)
-
-			if tt.predecessorErr != nil {
-				require.ErrorIs(err, tt.predecessorErr)
-			} else {
-				require.NoError(err)
-			}
-			assert.Equal(1, runnerCalls)
-			assert.Nil(f.packedEntry(hash))
-			assert.Empty(events)
-			assert.Equal(tt.wantPending, f.maintenance.packPending.Load())
-		})
-	}
-}
-
-func TestStoreAPIAdapterRunCLIRepairMessageUsesDedicatedLocalArgv(t *testing.T) {
-	tests := []struct {
-		name string
-		req  api.CLIRepairMessageRequest
-		want []string
-	}{
-		{
-			name: "repair",
-			req:  api.CLIRepairMessageRequest{Reference: "gmail-42", SourceID: 7},
-			want: []string{"repair-message", "--local", "--source-id", "7", "--", "gmail-42"},
-		},
-		{
-			name: "hyphen-prefixed reference stays positional",
-			req:  api.CLIRepairMessageRequest{Reference: "--audit"},
-			want: []string{"repair-message", "--local", "--", "--audit"},
-		},
-		{
-			name: "whole archive audit json",
-			req:  api.CLIRepairMessageRequest{Audit: true, JSON: true},
-			want: []string{"repair-message", "--local", "--audit", "--json"},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			var gotArgs []string
-			var events []api.CLIRepairMessageEvent
-			adapter := &storeAPIAdapter{}
-			err := adapter.runCLIRepairMessageWithRunner(t.Context(), test.req, func(event api.CLIRepairMessageEvent) error {
-				events = append(events, event)
-				return nil
-			}, func(_ context.Context, args []string, emit func(string, string) error) error {
-				gotArgs = append([]string(nil), args...)
-				return emit("stdout", "line\n")
-			})
-
-			require.NoError(t, err)
-			assert.Equal(t, test.want, gotArgs)
-			assert.Equal(t, []api.CLIRepairMessageEvent{{Type: "stdout", Data: "line\n"}}, events)
-		})
-	}
-}
-
-func TestStoreAPIAdapterRunCLIRepairMessageDefersPacking(t *testing.T) {
-	for _, audit := range []bool{false, true} {
-		t.Run(fmt.Sprintf("audit=%v", audit), func(t *testing.T) {
-			f := newAttachmentMaintenanceFixture(t)
-			hash := f.addLoose([]byte("repair attachment"))
-			adapter := &storeAPIAdapter{attachmentMaintenance: f.maintenance}
-			err := adapter.runCLIRepairMessageWithRunner(t.Context(), api.CLIRepairMessageRequest{Audit: audit}, nil,
-				func(context.Context, []string, func(string, string) error) error { return nil })
-			require.NoError(t, err)
-			assert.Nil(t, f.packedEntry(hash))
-			assert.Equal(t, !audit, f.maintenance.packPending.Load())
-		})
-	}
-}
-
-func TestStoreAPIAdapterRunCLIRepairMessagePropagatesCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	adapter := &storeAPIAdapter{}
-	err := adapter.runCLIRepairMessageWithRunner(ctx, api.CLIRepairMessageRequest{Audit: true}, nil,
-		func(ctx context.Context, _ []string, _ func(string, string) error) error {
-			cancel()
-			<-ctx.Done()
-			return ctx.Err()
-		})
-	require.ErrorIs(t, err, context.Canceled)
-}
-
-func TestStoreAPIAdapterAppendsServerOwnedGrantDecision(t *testing.T) {
-	adapter := &storeAPIAdapter{}
-	req := api.CLIRunRequest{
-		Args:         []string{"add-account", "--readonly", "--", "-reader@example.org"},
-		GrantDecided: true,
-	}
-	var gotArgs []string
-
-	err := adapter.runCLICommandWithRunner(
-		t.Context(), req, nil,
-		func(
-			_ context.Context,
-			args []string,
-			_ map[string]string,
-			_ string,
-			_ func(string, string) error,
-		) error {
-			gotArgs = args
-			return nil
-		},
-	)
-
-	require.NoError(t, err)
-	assert.Equal(t, []string{
-		"add-account", "--grant-decided=true", "--readonly", "--", "-reader@example.org",
-	}, gotArgs)
-	assert.Equal(t, []string{"add-account", "--readonly", "--", "-reader@example.org"}, req.Args,
-		"server injection must not mutate caller-owned args")
-}
-
 func TestStoreAPIAdapterInterceptsExplicitRepackInDaemonParent(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	f := newAttachmentMaintenanceFixture(t)
-	oldPackID := f.makeZeroLivePack([]byte("explicit parent repack dead bytes"))
-	adapter := &storeAPIAdapter{store: f.store, attachmentMaintenance: f.maintenance}
+	f := packfixture.New(t, attachmentjobs.New, true)
+	oldPackID := f.MakeZeroLivePack([]byte("explicit parent repack dead bytes"))
+	adapter := &storeAPIAdapter{store: f.Store, attachmentMaintenance: f.Maintenance}
 	var events []api.CLIRunEvent
 
-	err := adapter.runCLICommandWithRunner(
+	err := adapter.RunCLICommand(
 		t.Context(), api.CLIRunRequest{Args: []string{"repack-attachments"}},
 		func(event api.CLIRunEvent) error {
 			events = append(events, event)
 			return nil
 		},
-		func(context.Context, []string, map[string]string, string, func(string, string) error) error {
-			require.FailNow("explicit repack must never spawn a child process")
-			return nil
-		},
 	)
 
 	require.NoError(err)
-	has, err := f.store.HasPackRecordContext(t.Context(), oldPackID)
+	has, err := packcatalog.New(f.Store).HasPackRecord(t.Context(), oldPackID)
 	require.NoError(err)
 	assert.False(has)
 	require.Len(events, 1)
@@ -2524,17 +1261,12 @@ func TestStoreAPIAdapterInterceptsExplicitRepackInDaemonParent(t *testing.T) {
 }
 
 func TestStoreAPIAdapterRejectsExplicitRepackInLooseAttachmentMode(t *testing.T) {
-	f := newAttachmentMaintenanceFixture(t)
-	f.maintenance.packCreationEnabled = false
-	adapter := &storeAPIAdapter{store: f.store, attachmentMaintenance: f.maintenance}
+	f := packfixture.New(t, attachmentjobs.New, false)
+	adapter := &storeAPIAdapter{store: f.Store, attachmentMaintenance: f.Maintenance}
 
-	err := adapter.runCLICommandWithRunner(
+	err := adapter.RunCLICommand(
 		t.Context(), api.CLIRunRequest{Args: []string{"repack-attachments"}},
 		nil,
-		func(context.Context, []string, map[string]string, string, func(string, string) error) error {
-			require.FailNow(t, "disabled repack must never spawn a child process")
-			return nil
-		},
 	)
 
 	require.Error(t, err)
@@ -2544,23 +1276,19 @@ func TestStoreAPIAdapterRejectsExplicitRepackInLooseAttachmentMode(t *testing.T)
 func TestStoreAPIAdapterExplicitRepackAcceptsLoggingPassthroughFlags(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	f := newAttachmentMaintenanceFixture(t)
-	oldPackID := f.makeZeroLivePack([]byte("explicit repack with root logging flags"))
-	adapter := &storeAPIAdapter{store: f.store, attachmentMaintenance: f.maintenance}
+	f := packfixture.New(t, attachmentjobs.New, true)
+	oldPackID := f.MakeZeroLivePack([]byte("explicit repack with root logging flags"))
+	adapter := &storeAPIAdapter{store: f.Store, attachmentMaintenance: f.Maintenance}
 
-	err := adapter.runCLICommandWithRunner(
+	err := adapter.RunCLICommand(
 		t.Context(), api.CLIRunRequest{Args: []string{
 			"repack-attachments", "--log-level=debug", "--log-sql",
 			"--log-sql-slow-ms=250", "--verbose",
 		}}, nil,
-		func(context.Context, []string, map[string]string, string, func(string, string) error) error {
-			require.FailNow("explicit repack with root flags must still run in the daemon parent")
-			return nil
-		},
 	)
 
 	require.NoError(err)
-	has, err := f.store.HasPackRecordContext(t.Context(), oldPackID)
+	has, err := packcatalog.New(f.Store).HasPackRecord(t.Context(), oldPackID)
 	require.NoError(err)
 	assert.False(has)
 }
@@ -2589,44 +1317,29 @@ func TestRepackAttachmentsParentArgsAllowed(t *testing.T) {
 
 func TestStoreAPIAdapterRepackAfterSuccessfulRemovalOnly(t *testing.T) {
 	tests := []struct {
-		name           string
-		args           []string
-		predecessorErr error
-		wantRemoved    bool
+		name        string
+		wantRemoved bool
 	}{
-		{name: "successful account removal", args: []string{"remove-account", "alice@example.com", "--yes"}, wantRemoved: true},
-		{name: "failed account removal", args: []string{"remove-account", "alice@example.com", "--yes"}, predecessorErr: errors.New("remove failed")},
-		{name: "successful excluded media purge", args: []string{"purge-excluded-media", "--yes"}, wantRemoved: true},
-		{name: "successful garbage collection", args: []string{"gc", "--yes"}, wantRemoved: true},
-		{name: "dry run is not a removal", args: []string{"purge-excluded-media", "--dry-run"}},
-		{name: "unconfirmed purge is not a removal", args: []string{"purge-excluded-media"}},
-		{name: "failed excluded media purge", args: []string{"purge-excluded-media", "--yes"}, predecessorErr: errors.New("purge failed")},
+		{"existing account", true}, {"missing account", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
-			f := newAttachmentMaintenanceFixture(t)
-			oldPackID := f.makeZeroLivePack([]byte("post removal dead bytes"))
-			adapter := &storeAPIAdapter{store: f.store, attachmentMaintenance: f.maintenance}
-			runnerCalls := 0
-
-			err := adapter.runCLICommandWithRunner(
-				t.Context(),
-				api.CLIRunRequest{Args: tt.args},
-				nil,
-				func(context.Context, []string, map[string]string, string, func(string, string) error) error {
-					runnerCalls++
-					return tt.predecessorErr
-				},
-			)
-			if tt.predecessorErr != nil {
-				require.ErrorIs(err, tt.predecessorErr)
-			} else {
+			require, assert := require.New(t), assert.New(t)
+			f := packfixture.New(t, attachmentjobs.New, true)
+			oldPackID := f.MakeZeroLivePack([]byte("post removal dead bytes"))
+			stubLockedCache(t)
+			adapter := &storeAPIAdapter{store: f.Store, config: lifecycleTestConfig(t.TempDir()), attachmentMaintenance: f.Maintenance}
+			if tt.wantRemoved {
+				_, err := f.Store.GetOrCreateSource("mbox", "account@example.com")
 				require.NoError(err)
 			}
-			assert.Equal(1, runnerCalls)
-			has, hasErr := f.store.HasPackRecordContext(t.Context(), oldPackID)
+			out, err := maintenanceOutput(t.Context(), adapter, "remove-account", "account@example.com", "--yes")
+			if tt.wantRemoved {
+				require.NoError(err, out)
+			} else {
+				require.Error(err)
+			}
+			has, hasErr := packcatalog.New(f.Store).HasPackRecord(t.Context(), oldPackID)
 			require.NoError(hasErr)
 			assert.Equal(!tt.wantRemoved, has)
 		})
@@ -2636,75 +1349,45 @@ func TestStoreAPIAdapterRepackAfterSuccessfulRemovalOnly(t *testing.T) {
 func TestStoreAPIAdapterPostRemovalRepackWarningPreservesSuccess(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	maintenance, _ := newFailingAttachmentMaintenance(t)
-	adapter := &storeAPIAdapter{store: maintenance.store, attachmentMaintenance: maintenance}
-	var events []api.CLIRunEvent
-
-	err := adapter.runCLICommandWithRunner(
-		t.Context(), api.CLIRunRequest{Args: []string{"remove-account", "alice@example.com", "--yes"}},
-		func(event api.CLIRunEvent) error {
-			events = append(events, event)
-			return nil
-		},
-		func(context.Context, []string, map[string]string, string, func(string, string) error) error {
-			return nil
-		},
-	)
-
+	maintenance, _, _ := packfixture.Failing(t, attachmentjobs.New)
+	var warning string
+	err := attachmentjobs.Remove(t.Context(), maintenance, func(context.Context) error { return nil }, func(message string) error { warning = message; return nil })
 	require.NoError(err)
-	require.Len(events, 1)
-	assert.Equal("stderr", events[0].Type)
-	assert.Contains(events[0].Data, "repack-attachments")
+	assert.Contains(warning, "repack-attachments")
 }
 
 func TestStoreAPIAdapterPostRemovalRepackCancellationPreservesSuccess(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	f := newAttachmentMaintenanceFixture(t)
-	oldPackID := f.makeZeroLivePack([]byte("canceled post-removal repack remains retryable"))
-	adapter := &storeAPIAdapter{store: f.store, attachmentMaintenance: f.maintenance}
+	f := packfixture.New(t, attachmentjobs.New, true)
+	oldPackID := f.MakeZeroLivePack([]byte("canceled post-removal repack remains retryable"))
 	ctx, cancel := context.WithCancel(t.Context())
-	var events []api.CLIRunEvent
-
-	err := adapter.runCLICommandWithRunner(
-		ctx, api.CLIRunRequest{Args: []string{"remove-account", "alice@example.com", "--yes"}},
-		func(event api.CLIRunEvent) error {
-			events = append(events, event)
-			return nil
-		},
-		func(context.Context, []string, map[string]string, string, func(string, string) error) error {
-			cancel()
-			return nil
-		},
-	)
-
+	defer cancel()
+	var events []string
+	err := attachmentjobs.Remove(ctx, f.Maintenance, func(context.Context) error { cancel(); return nil }, func(w string) error { events = append(events, w); return nil })
 	require.NoError(err, "maintenance cancellation cannot erase committed removal success")
 	assert.Empty(events, "cancellation is informational, not a streamed warning")
-	has, err := f.store.HasPackRecordContext(t.Context(), oldPackID)
+	has, err := packcatalog.New(f.Store).HasPackRecord(t.Context(), oldPackID)
 	require.NoError(err)
 	assert.True(has, "canceled cleanup remains inventoried for retry")
-	assert.Contains(f.logs.String(), "automatic attachment repack canceled")
+	assert.Contains(f.Logs.String(), "automatic attachment repack canceled")
 }
 
 func TestStoreAPIAdapterExplicitRepackCancellationFailsFast(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	f := newAttachmentMaintenanceFixture(t)
-	oldPackID := f.makeZeroLivePack([]byte("explicit canceled repack is fail-fast"))
-	adapter := &storeAPIAdapter{store: f.store, attachmentMaintenance: f.maintenance}
+	f := packfixture.New(t, attachmentjobs.New, true)
+	oldPackID := f.MakeZeroLivePack([]byte("explicit canceled repack is fail-fast"))
+	adapter := &storeAPIAdapter{store: f.Store, attachmentMaintenance: f.Maintenance}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	err := adapter.runCLICommandWithRunner(
+	err := adapter.RunCLICommand(
 		ctx, api.CLIRunRequest{Args: []string{"repack-attachments"}}, nil,
-		func(context.Context, []string, map[string]string, string, func(string, string) error) error {
-			require.FailNow("explicit repack must never spawn a child process")
-			return nil
-		},
 	)
 
 	require.ErrorIs(err, context.Canceled)
-	has, getErr := f.store.HasPackRecordContext(t.Context(), oldPackID)
+	has, getErr := packcatalog.New(f.Store).HasPackRecord(t.Context(), oldPackID)
 	require.NoError(getErr)
 	assert.True(has, "fail-fast cancellation leaves physical inventory untouched")
 }
@@ -3295,30 +1978,6 @@ func TestScheduledSyncSkipsRetiredLegacyGmailSourceWithoutFallback(t *testing.T)
 	assert.Same(scheduler.ErrDeferUntilNextTrigger, err, "retired legacy source defers without entering the Gmail fallback")
 }
 
-func TestScheduledTeamsImportOptionsApplyMediaPolicy(t *testing.T) {
-	cfg := testConfigValue()
-
-	oldConfig := cfg
-	t.Cleanup(func() { cfg = oldConfig })
-	enabled := true
-	cfg = &config.Config{
-		Data: config.DataConfig{DataDir: t.TempDir()},
-		Teams: config.TeamsConfig{
-			MediaScope: "direct",
-			AccountsConfig: map[string]config.MediaAccountConfig{
-				"user@example.com": {Media: &enabled, MaxMediaMB: 7},
-			},
-		},
-	}
-	testCtx := testInvocationContext(t.Context(), cfg, invocationOptions{})
-	_ = testCtx
-
-	opts := scheduledTeamsImportOptions("user@example.com", cfg)
-	assert.Equal(t, cfg.Teams.MediaPolicy("user@example.com"), opts.MediaPolicy)
-	assert.Equal(t, cfg.AttachmentsDir(), opts.AttachmentsDir)
-	assert.True(t, opts.IncludeChannels)
-}
-
 func TestRunScheduledSyncUsesSharedDiscordImporterAndRebuildsOnce(t *testing.T) {
 	importErr := errors.New("synthetic Discord import failure")
 	cacheErr := errors.New("synthetic cache failure")
@@ -3352,14 +2011,10 @@ func TestRunScheduledSyncUsesSharedDiscordImporterAndRebuildsOnce(t *testing.T) 
 
 			var imported []int64
 			importDiscordSourceForScheduledRun = func(
-				_ context.Context, gotStore *store.Store, gotSource *store.Source,
-				deps discordCommandDeps, full bool, after time.Time, progress func(string),
+				runner chatsync.Runner, _ context.Context, gotSource *store.Source, opts chatsync.DiscordOptions,
 			) (*discord.ImportSummary, error) {
-				assert.Same(st.Store, gotStore)
-				assert.False(full)
-				assert.True(after.IsZero())
-				assert.Nil(progress)
-				assert.NotNil(deps.tokenManager)
+				assert.Same(st.Store, runner.Store)
+				assert.Equal(chatsync.DiscordOptions{}, opts)
 				imported = append(imported, gotSource.ID)
 				return &discord.ImportSummary{}, tc.importErr
 			}
@@ -3402,9 +2057,7 @@ func TestRunScheduledSyncStopsAfterYield(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(scheduler.ErrYieldedToWaiter)
 	imports, rebuilds := 0, 0
-	importDiscordSourceForScheduledRun = func(ctx context.Context, _ *store.Store, _ *store.Source,
-		_ discordCommandDeps, _ bool, _ time.Time, _ func(string),
-	) (*discord.ImportSummary, error) {
+	importDiscordSourceForScheduledRun = func(_ chatsync.Runner, ctx context.Context, _ *store.Source, _ chatsync.DiscordOptions) (*discord.ImportSummary, error) {
 		imports++
 		return nil, ctx.Err()
 	}
@@ -3454,8 +2107,7 @@ func TestRunScheduledSyncCooperativePreemptionPreservesSourceResult(t *testing.T
 				rebuildCacheAfterScheduledSourceRun = originalRebuild
 			})
 			importDiscordSourceForScheduledRun = func(
-				context.Context, *store.Store, *store.Source,
-				discordCommandDeps, bool, time.Time, func(string),
+				chatsync.Runner, context.Context, *store.Source, chatsync.DiscordOptions,
 			) (*discord.ImportSummary, error) {
 				return &discord.ImportSummary{}, tt.sourceErr
 			}
@@ -3507,8 +2159,7 @@ func TestRunScheduledSyncLogsDiscordImportIssues(t *testing.T) {
 		inv.logger = originalLogger
 	})
 	importDiscordSourceForScheduledRun = func(
-		context.Context, *store.Store, *store.Source,
-		discordCommandDeps, bool, time.Time, func(string),
+		chatsync.Runner, context.Context, *store.Source, chatsync.DiscordOptions,
 	) (*discord.ImportSummary, error) {
 		return &discord.ImportSummary{
 			CatalogIssues: []discord.CatalogIssue{{
@@ -3587,8 +2238,7 @@ func TestScheduledDiscordGuildFailureDoesNotBlockLaterGuild(t *testing.T) {
 	})
 	var imported []int64
 	importDiscordSourceForScheduledRun = func(
-		_ context.Context, _ *store.Store, source *store.Source,
-		_ discordCommandDeps, _ bool, _ time.Time, _ func(string),
+		_ chatsync.Runner, _ context.Context, source *store.Source, _ chatsync.DiscordOptions,
 	) (*discord.ImportSummary, error) {
 		imported = append(imported, source.ID)
 		if source.ID == first.ID {
@@ -3644,22 +2294,21 @@ func TestDeletionMarkQueuesCacheRefresh(t *testing.T) {
 		} {
 			cfg := lifecycleTestConfig(t.TempDir())
 			cfg.Analytics.AutoBuildCache = auto
-			var modes []buildCacheMode
-			jobs := newCacheBuildJobs(t.Context(), nil, func(_ context.Context, mode buildCacheMode) error {
+			var modes []daemonanalytics.RefreshMode
+			jobs := daemonanalytics.NewJobs(t.Context(), nil, nil, func(_ context.Context, mode daemonanalytics.RefreshMode) error {
 				modes = append(modes, mode)
 				return nil
 			})
-			adapter := &storeAPIAdapter{config: cfg, cacheJobs: jobs}
-			err := adapter.runCLICommandWithRunner(t.Context(), api.CLIRunRequest{Args: args}, nil,
-				func(context.Context, []string, map[string]string, string, func(string, string) error) error {
-					return nil
-				})
+			f := storetest.New(t)
+			args[3] = strconv.FormatInt(f.CreateMessage("mark"), 10)
+			adapter := &storeAPIAdapter{config: cfg, store: f.Store, cacheJobs: jobs}
+			err := adapter.RunCLICommand(t.Context(), api.CLIRunRequest{Args: args}, nil)
 			require.NoError(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), serveLifecycleTestTimeout)
-			require.True(t, jobs.waitContext(ctx))
+			require.True(t, jobs.WaitContext(ctx))
 			cancel()
 			if auto {
-				assert.Equal(t, []buildCacheMode{buildCacheModeAuto}, modes, "%v", args)
+				assert.Equal(t, []daemonanalytics.RefreshMode{daemonanalytics.RefreshAuto}, modes, "%v", args)
 			} else {
 				assert.Empty(t, modes, "%v", args)
 			}

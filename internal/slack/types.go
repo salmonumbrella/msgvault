@@ -77,18 +77,19 @@ type AuthTestResult struct {
 // Conversation is one channel/group DM/DM from conversations.list or
 // users.conversations.
 type Conversation struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	IsChannel  bool     `json:"is_channel"`
-	IsGroup    bool     `json:"is_group"`
-	IsIM       bool     `json:"is_im"`
-	IsMpim     bool     `json:"is_mpim"`
-	IsPrivate  bool     `json:"is_private"`
-	IsArchived bool     `json:"is_archived"`
-	IsMember   bool     `json:"is_member"`
-	User       string   `json:"user"` // IM peer user ID (im only)
-	NumMembers int      `json:"num_members"`
-	Members    []string `json:"members"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	PreviousNames []string `json:"previous_names,omitempty"`
+	IsChannel     bool     `json:"is_channel"`
+	IsGroup       bool     `json:"is_group"`
+	IsIM          bool     `json:"is_im"`
+	IsMpim        bool     `json:"is_mpim"`
+	IsPrivate     bool     `json:"is_private"`
+	IsArchived    bool     `json:"is_archived"`
+	IsMember      bool     `json:"is_member"`
+	User          string   `json:"user"` // IM peer user ID (im only)
+	NumMembers    int      `json:"num_members"`
+	Members       []string `json:"members"`
 }
 
 // User is one workspace member from users.list.
@@ -282,9 +283,13 @@ func (e *BlockElement) UnmarshalJSON(b []byte) error {
 
 // Message is one message from conversations.history / conversations.replies.
 type Message struct {
-	Type        string     `json:"type"`    // "message"
-	Subtype     string     `json:"subtype"` // "", "bot_message", "channel_join", "thread_broadcast", …
-	TS          string     `json:"ts"`      // message identity within its channel
+	Type         string `json:"type"`    // "message"
+	Subtype      string `json:"subtype"` // "", "bot_message", "channel_join", "thread_broadcast", …
+	TS           string `json:"ts"`      // message identity within its channel
+	ParentUserID string `json:"parent_user_id"`
+	Root         *struct {
+		User string `json:"user"`
+	} `json:"root"`
 	ThreadTS    string     `json:"thread_ts"`
 	User        string     `json:"user"`
 	BotID       string     `json:"bot_id"`

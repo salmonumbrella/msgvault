@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kit/textcut"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // Import preserves first-imported snapshots, repairs media from the original
@@ -123,6 +123,7 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 	}
 	var ids []string
 	var existing map[string]store.StoredMessage
+	var mediaPlan *conversationMediaPlan
 	knownEmails := map[string]bool{}
 	var peerEmail string
 	for i := range info.Members {
@@ -186,6 +187,15 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 	if err != nil {
 		return false, err
 	}
+	if kind == "group_chat" {
+		// When a DM becomes a group chat, remove only the owner 'to' recipient
+		// inferred from an earlier two-person roster, preserving any explicit
+		// non-owner recipients, and refresh FTS atomically so interrupted runs
+		// cannot leave stale search entries.
+		if err := clearInferredGroupRecipients(ctx, st, sourceID, conversationID, owner); err != nil {
+			return false, err
+		}
+	}
 	summary.Conversations++
 	var (
 		ownerID   int64
@@ -210,9 +220,14 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 	if raw == nil {
 		return false, nil
 	}
+	mediaPlan, err = buildConversationMediaPlan(ctx, st, reader, sourceID, group, conversationID, envelope.Messages, existing, opts)
+	if err != nil {
+		return false, err
+	}
+
 	summary.MessagesSupplied += len(envelope.Messages)
 	seen := map[string]jsontext.Value{}
-	for _, record := range envelope.Messages {
+	for recordIdx, record := range envelope.Messages {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
@@ -221,8 +236,12 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 			summary.Unsupported++
 			continue
 		}
-		if previous, ok := seen[m.ID]; ok && !bytes.Equal(previous, record) {
-			summary.Unsupported++
+		if previous, ok := seen[m.ID]; ok {
+			if !bytes.Equal(previous, record) {
+				summary.Unsupported++
+			} else {
+				summary.Duplicates++
+			}
 			continue
 		}
 		seen[m.ID] = record
@@ -236,12 +255,25 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 			if len(stored.Raw) == 0 {
 				return false, fmt.Errorf("googlechat: unsupported or unreadable stored raw format for %q", m.ID)
 			}
-			// Repair the archived slots using their original provider references.
-			// A later edit/reordering must not attach a different file by index.
+			// Repair the archived slots using their original provider references,
+			// unless this export reuses a name. A later edit/reordering must not
+			// attach a different file by index.
 			original := stored.Raw
 			var archived message
 			if err := json.Unmarshal(original, &archived); err != nil {
 				return false, fmt.Errorf("googlechat: read archived media references: %w", err)
+			}
+			if !stored.SentAt.Valid {
+				sent, _ := archived.resolvedDate()
+				if sent.IsZero() {
+					sent, _ = m.resolvedDate()
+				}
+				if !sent.IsZero() {
+					if err := st.RepairMessageSentAtContext(ctx, id, sent); err != nil {
+						return false, err
+					}
+					stored.SentAt = sql.NullTime{Time: sent, Valid: true}
+				}
 			}
 			reactions, err := m.reactionRefs(resolve)
 			if err != nil {
@@ -254,7 +286,7 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 				summary.ReactionsSupplied++
 			}
 			var mediaSummary ImportSummary
-			writes, err := mediaWrites(ctx, st, reader, group, id, &archived, opts, &mediaSummary)
+			writes, err := mediaWrites(ctx, st, reader, group, id, recordIdx, &archived, m.Files, mediaPlan, opts, &mediaSummary)
 			if err != nil {
 				return false, err
 			}
@@ -279,32 +311,30 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 		if sender == 0 {
 			summary.UnknownSenders++
 		}
-		sent := parseDate(m.Created)
+		sent, rawDate := m.resolvedDate()
 		if sent.IsZero() {
 			summary.DatesUnparsed++
 		}
 		email, _ := NormalizeOwner(m.Creator.Email)
 		var refs []store.ConversationParticipantRef
 		var recipients []store.RecipientSet
-		var toAddr string
 		if sender != 0 {
 			refs = append(refs, store.ConversationParticipantRef{ParticipantID: sender, Role: "member"})
 			recipients = append(recipients, store.RecipientSet{Type: "from", ParticipantIDs: []int64{sender}, DisplayNames: []string{m.Creator.Name}, EmailAddresses: []string{email}})
 			if ownerID != 0 && dmPeerRoot != "" && emailGroups[email] == dmPeerRoot {
 				recipients = append(recipients, store.RecipientSet{Type: "to", ParticipantIDs: []int64{ownerID}, DisplayNames: []string{ownerName}, EmailAddresses: []string{owner}})
-				toAddr = owner
 			}
 		}
 		metadata, err := json.Marshal(struct {
 			Group   string `json:"group_id"`
 			Topic   string `json:"topic_id"`
 			Created string `json:"created_date"`
-		}{group, m.Topic, m.Created})
+		}{group, m.Topic, rawDate})
 		if err != nil {
 			return false, err
 		}
 		var mediaSummary ImportSummary
-		writes, err := mediaWrites(ctx, st, reader, group, 0, &m, opts, &mediaSummary)
+		writes, err := mediaWrites(ctx, st, reader, group, 0, recordIdx, &m, nil, mediaPlan, opts, &mediaSummary)
 		if err != nil {
 			return false, err
 		}
@@ -316,12 +346,18 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 		if len(reactions) > 0 {
 			snapshot = &reactions
 		}
-		snippet := textutil.PrefixRunes(strings.TrimSpace(m.Text), 200)
+		bodyText := m.Text
+		if hasQuotedContent(m.Quoted) {
+			// Always persist quoted context inline first; reconcileConversationQuotes
+			// links unambiguous parents and strips the inline prefix atomically.
+			bodyText = formatQuotedBody(m.Quoted, m.Text)
+		}
+		snippet := textcut.PrefixRunes(strings.TrimSpace(bodyText), 200)
 		id, err = st.PersistMessageContext(ctx, &store.MessagePersistData{
 			Reactions:    snapshot,
 			Message:      &store.Message{SourceID: sourceID, SourceMessageID: m.ID, MessageType: store.MessageTypeGoogleChat, SentAt: sql.NullTime{Time: sent, Valid: !sent.IsZero()}, SenderID: sql.NullInt64{Int64: sender, Valid: sender != 0}, IsFromMe: sender != 0 && email == owner, Snippet: sql.NullString{String: snippet, Valid: snippet != ""}, SizeEstimate: int64(len(record))},
 			Conversation: &store.ConversationPersistData{SourceConversationID: group, ConversationType: kind, Title: info.Name, Participants: refs, PreserveExistingParticipants: true, PreserveExistingType: kind != "group_chat"},
-			RawMIME:      record, RawFormat: "google_chat_json", BodyText: sql.NullString{String: m.Text, Valid: m.Text != ""}, Metadata: &sql.NullString{String: string(metadata), Valid: true}, Recipients: recipients, MIMEAttachmentReplacement: replacement, FTS: &store.FTSDoc{Body: m.Text, FromAddr: email, ToAddrs: toAddr},
+			RawMIME:      record, RawFormat: "google_chat_json", BodyText: sql.NullString{String: bodyText, Valid: bodyText != ""}, Metadata: &sql.NullString{String: string(metadata), Valid: true}, Recipients: recipients, MIMEAttachmentReplacement: replacement, IndexStoredFTS: true,
 		})
 		if err != nil {
 			return false, fmt.Errorf("googlechat: persist message: %w", err)
@@ -332,11 +368,64 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 				summary.AttachmentsStored++
 			}
 		}
-		existing[m.ID] = store.StoredMessage{ID: id, ConversationID: conversationID, Raw: record}
+		existing[m.ID] = store.StoredMessage{ID: id, ConversationID: conversationID, SentAt: sql.NullTime{Time: sent, Valid: !sent.IsZero()}, Raw: record}
 		summary.MessagesAdded++
 		summary.ReactionsSupplied += len(reactions)
 	}
+	if err := reconcileConversationQuotes(ctx, st, sourceID, conversationID, envelope.Messages); err != nil {
+		return false, err
+	}
 	return len(envelope.Messages) > 0, nil
+}
+
+func clearInferredGroupRecipients(ctx context.Context, st *store.Store, sourceID, conversationID int64, owner string) error {
+	staleToMsgIDs, err := st.ListConversationMessageIDsWithRecipientTypeContext(ctx, sourceID, conversationID, "to")
+	if err != nil || len(staleToMsgIDs) == 0 {
+		return err
+	}
+	ownerPID, err := st.EmailParticipantContext(ctx, owner)
+	if err != nil {
+		return err
+	}
+	for _, msgID := range staleToMsgIDs {
+		if err := st.WithSourceWriteTxContext(ctx, sourceID, func(ctx context.Context) error {
+			currentTo, err := st.ListMessageRecipientRowsContext(ctx, msgID, "to")
+			if err != nil {
+				return err
+			}
+			var keepIDs []int64
+			var keepNames, keepEmails []string
+			removed := false
+			for _, rec := range currentTo {
+				envEmail, _ := NormalizeOwner(rec.EnvelopeAddress)
+				partEmail, _ := NormalizeOwner(rec.ParticipantEmail)
+				isInferredOwner := envEmail == owner ||
+					(rec.EnvelopeAddress == "" && (partEmail == owner || (ownerPID != 0 && rec.ParticipantID == ownerPID)))
+				if isInferredOwner {
+					removed = true
+					continue
+				}
+				keepIDs = append(keepIDs, rec.ParticipantID)
+				keepNames = append(keepNames, rec.DisplayName)
+				keepEmails = append(keepEmails, rec.EnvelopeAddress)
+			}
+			if !removed {
+				return nil
+			}
+			if err := st.ReplaceMessageRecipientSetContext(ctx, msgID, store.RecipientSet{
+				Type:           "to",
+				ParticipantIDs: keepIDs,
+				DisplayNames:   keepNames,
+				EmailAddresses: keepEmails,
+			}); err != nil {
+				return err
+			}
+			return st.RefreshStoredMessageFTSContext(ctx, msgID)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // conversationKind classifies a conversation from its folder prefix and roster size.
@@ -468,6 +557,7 @@ func (summary *ImportSummary) addMediaOutcomes(media ImportSummary) {
 	summary.AttachmentsMissing += media.AttachmentsMissing
 	summary.AttachmentsUnsupported += media.AttachmentsUnsupported
 	summary.AttachmentsOversized += media.AttachmentsOversized
+	summary.AttachmentsAmbiguous += media.AttachmentsAmbiguous
 }
 
 func (m *message) reactionRefs(resolve func(person) (int64, error)) ([]store.ReactionRef, error) {

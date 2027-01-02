@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,27 +10,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/cachebuild"
-	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/daemonanalytics"
 )
 
 func TestManualSyncRefreshVerifiesConversationOnlyChangesInBackground(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
-	c, s := openTestDaemonAnalyticsStore(t)
+	c, s := singleMessageArchive.open(t)
 	c.Analytics.AutoBuildCache = true
 	c.Analytics.MinRebuildInterval = 0
-	source, err := s.GetOrCreateSource("gmail", "user@example.test")
-	require.NoError(err)
-	conversationID, err := s.EnsureConversationWithType(source.ID, "thread-1", "email_thread", "Original title")
-	require.NoError(err)
-	_, err = s.UpsertMessage(&store.Message{
-		SourceID: source.ID, SourceMessageID: "message-1", ConversationID: conversationID,
-		MessageType: "email", SentAt: sql.NullTime{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
-	})
-	require.NoError(err)
-	_, err = cachebuild.Build(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(), true)
-	require.NoError(err)
-	_, err = s.EnsureConversationWithType(source.ID, "thread-1", "email_thread", "Updated title")
+	_, err := s.EnsureConversationWithType(1, "thread-1", "email_thread", "Updated title")
 	require.NoError(err)
 	light, err := cachebuild.NeedsBuildForServing(t.Context(), c.DatabaseDSN(), c.AnalyticsDir())
 	require.NoError(err)
@@ -39,7 +27,7 @@ func TestManualSyncRefreshVerifiesConversationOnlyChangesInBackground(t *testing
 
 	ctx, cancel := context.WithCancel(t.Context())
 	verified := make(chan cachebuild.Staleness, 1)
-	jobs := newCacheBuildJobs(ctx, nil, func(context.Context, buildCacheMode) error {
+	jobs := daemonanalytics.NewJobs(ctx, nil, nil, func(context.Context, daemonanalytics.RefreshMode) error {
 		verified <- cachebuild.NeedsBuildContext(t.Context(), c.DatabaseDSN(), c.AnalyticsDir())
 		return nil
 	})
@@ -48,13 +36,13 @@ func TestManualSyncRefreshVerifiesConversationOnlyChangesInBackground(t *testing
 		cancel()
 		waitCtx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), serveLifecycleTestTimeout)
 		defer stop()
-		require.True(jobs.waitContext(waitCtx), "background verification must finish before store cleanup")
+		require.True(jobs.WaitContext(waitCtx), "background verification must finish before store cleanup")
 	})
 	adapter := &storeAPIAdapter{store: s, config: c, cacheJobs: jobs}
 	require.NoError(adapter.queueCacheRefreshAfterManualSync(false, false))
 	waitCtx, stop := context.WithTimeout(t.Context(), serveLifecycleTestTimeout)
 	defer stop()
-	require.True(jobs.waitContext(waitCtx))
+	require.True(jobs.WaitContext(waitCtx))
 	select {
 	case full := <-verified:
 		assert.True(full.NeedsBuild)
@@ -74,7 +62,7 @@ func TestManualSyncRefreshChecksFilesBeforeThrottling(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
-			c, s := openPublishedQueryTestStore(t)
+			c, s := singleMessageArchive.open(t)
 			c.Analytics.AutoBuildCache = true
 			c.Analytics.MinRebuildInterval = 6 * time.Hour
 			_, err := s.DB().ExecContext(t.Context(), `INSERT INTO messages
@@ -89,7 +77,7 @@ func TestManualSyncRefreshChecksFilesBeforeThrottling(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			completed := make(chan *cachebuild.Result, 1)
-			jobs := newCacheBuildJobs(ctx, nil, func(context.Context, buildCacheMode) error {
+			jobs := daemonanalytics.NewJobs(ctx, nil, nil, func(context.Context, daemonanalytics.RefreshMode) error {
 				result, err := cachebuild.BuildScheduled(t.Context(), c.DatabaseDSN(), c.AnalyticsDir(),
 					c.Analytics.MinRebuildInterval, time.Now)
 				completed <- result
@@ -100,13 +88,13 @@ func TestManualSyncRefreshChecksFilesBeforeThrottling(t *testing.T) {
 				cancel()
 				waitCtx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), serveLifecycleTestTimeout)
 				defer stop()
-				require.True(jobs.waitContext(waitCtx))
+				require.True(jobs.WaitContext(waitCtx))
 			})
 			adapter := &storeAPIAdapter{store: s, config: c, cacheJobs: jobs}
 			require.NoError(adapter.queueCacheRefreshAfterManualSync(false, false))
 			waitCtx, stop := context.WithTimeout(t.Context(), serveLifecycleTestTimeout)
 			defer stop()
-			require.True(jobs.waitContext(waitCtx))
+			require.True(jobs.WaitContext(waitCtx))
 			select {
 			case result := <-completed:
 				require.NotNil(result)
@@ -127,4 +115,36 @@ func TestManualSyncRefreshChecksFilesBeforeThrottling(t *testing.T) {
 			assert.EqualValues(wantCount, result.Rows[0][0])
 		})
 	}
+}
+
+func TestManualSyncProbeDoesNotQueueCacheRefresh(t *testing.T) {
+	assert := assert.New(t)
+	assert.False(manualSyncCLICommand([]string{"sync-circleback", "--probe"}))
+	assert.False(manualSyncCLICommand([]string{"sync-plaud", "--probe"}))
+	assert.False(manualSyncCLICommand([]string{"sync-notion-meetings", "--probe=true"}))
+	assert.True(manualSyncCLICommand([]string{"sync-notion-meetings", "--limit", "3"}))
+	assert.True(manualSyncCLICommand([]string{"sync-matrix"}))
+	assert.True(manualSyncCLICommand([]string{"import-pst", "--", "reader@example.com", "/mail/Outlook.pst"}))
+	assert.True(manualSyncCLICommand([]string{"sync-twilio", "work"}))
+	assert.True(manualSyncCLICommand([]string{"sync-chatwoot", "support"}))
+	assert.True(manualSyncCLICommand([]string{"source", "facebook-comments", "sync"}))
+	assert.True(manualSyncCLICommand([]string{"source", "instagram-comments", "sync"}))
+	assert.True(manualSyncCLICommand([]string{"source", "feeds", "sync"}))
+	assert.True(manualSyncCLICommand([]string{"source", "github", "sync"}))
+	assert.True(manualSyncCLICommand([]string{"source", "parcel", "sync"}))
+	assert.False(manualSyncCLICommand([]string{"source", "parcel", "other"}))
+	assert.True(manualSyncCLICommand([]string{"source", "feeds", "add", "https://example.com/feed.xml"}))
+	assert.False(manualSyncCLICommand([]string{"source", "feeds", "list"}))
+	assert.True(manualSyncCLICommand([]string{"source", "caldav", "sync", "work"}))
+	assert.False(manualSyncCLICommand([]string{"source", "caldav", "add", "work"}))
+	assert.False(manualSyncCLICommand([]string{"sync-twilio", "--probe"}))
+	assert.False(manualSyncCLICommand([]string{"sync-twilio", "--probe=true"}))
+	assert.True(manualSyncCLICommand([]string{"sync-bland", "work"}))
+	assert.False(manualSyncCLICommand([]string{"sync-bland", "--probe"}))
+}
+
+func TestManualSyncCacheRefreshIncludesNativeMeetingProviders(t *testing.T) {
+	assert := assert.New(t)
+	assert.True(manualSyncCLICommand([]string{"sync-muesli"}))
+	assert.True(manualSyncCLICommand([]string{"sync-plaud"}))
 }

@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3" // SQLite driver (database/sql)
@@ -20,6 +19,8 @@ import (
 	"go.kenn.io/msgvault/internal/cachebuild"
 	"go.kenn.io/msgvault/internal/cacheops"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/daemonanalytics"
+	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -27,6 +28,8 @@ var fullRebuild bool
 var buildCacheAutoFlag bool
 var buildCacheDerivedOnlyFlag bool
 var buildCacheScheduledAutoFlag bool
+var buildCacheMessagesFlag bool
+var buildCacheLockedFlag bool
 var scheduledCacheBuildNow = time.Now
 
 const buildCacheDaemonSubprocessEnv = "MSGVAULT_DAEMON_BUILD_CACHE_PARENT_PID"
@@ -39,6 +42,8 @@ const (
 	buildCacheModeAuto
 	buildCacheModeDerived
 	buildCacheModeScheduledAuto
+	buildCacheModeMessages
+	buildCacheModeLocked
 )
 
 var buildCacheCmd = &cobra.Command{
@@ -75,29 +80,36 @@ By default, this performs an incremental update (only adding new messages).
 			buildCacheAutoFlag,
 			buildCacheDerivedOnlyFlag,
 			buildCacheScheduledAutoFlag,
+			buildCacheMessagesFlag,
 		)
 		if err != nil {
 			return err
 		}
+		if buildCacheLockedFlag {
+			if !isDaemonBuildCacheChild() || mode != buildCacheModeDefault {
+				return errors.New("locked rebuild requires a daemon-held cache lock")
+			}
+			mode = buildCacheModeLocked
+		}
 		if isDaemonBuildCacheChild() {
 			return runBuildCacheLocalMode(cmd.Context(), mode, state)
 		}
-		if mode == buildCacheModeDerived || mode == buildCacheModeAuto || mode == buildCacheModeScheduledAuto {
-			return errors.New("--auto, --scheduled-auto, and --derived-only are internal daemon-child modes")
+		if mode != buildCacheModeDefault && mode != buildCacheModeFull {
+			return errors.New("--auto, --scheduled-auto, --derived-only, and --messages are internal daemon-child modes")
 		}
 		return runBuildCacheHTTP(cmd, fullRebuild)
 	},
 }
 
-func requestedBuildCacheMode(full, auto, derived, scheduledAuto bool) (buildCacheMode, error) {
+func requestedBuildCacheMode(full, auto, derived, scheduledAuto, messages bool) (buildCacheMode, error) {
 	selected := 0
-	for _, enabled := range []bool{full, auto, derived, scheduledAuto} {
+	for _, enabled := range []bool{full, auto, derived, scheduledAuto, messages} {
 		if enabled {
 			selected++
 		}
 	}
 	if selected > 1 {
-		return 0, errors.New("--full-rebuild, --auto, --scheduled-auto, and --derived-only are mutually exclusive")
+		return 0, errors.New("--full-rebuild, --auto, --scheduled-auto, --derived-only, and --messages are mutually exclusive")
 	}
 	switch {
 	case full:
@@ -108,15 +120,17 @@ func requestedBuildCacheMode(full, auto, derived, scheduledAuto bool) (buildCach
 		return buildCacheModeDerived, nil
 	case scheduledAuto:
 		return buildCacheModeScheduledAuto, nil
+	case messages:
+		return buildCacheModeMessages, nil
 	default:
 		return buildCacheModeDefault, nil
 	}
 }
 
 func runBuildCacheHTTP(cmd *cobra.Command, fullRebuild bool) error {
-	intent := startupCacheBuildIntentDefault
+	intent := daemonanalytics.IntentDefault
 	if fullRebuild {
-		intent = startupCacheBuildIntentFull
+		intent = daemonanalytics.IntentFull
 	}
 	st, info, err := openHTTPStoreWithStartupCacheIntent(cmd.Context(), intent)
 	if err != nil {
@@ -125,26 +139,26 @@ func runBuildCacheHTTP(cmd *cobra.Command, fullRebuild bool) error {
 	defer func() { _ = st.Close() }()
 	if info.StartedLocalDaemon {
 		switch info.StartupCacheBuildOutcome {
-		case startupCacheBuildOutcomeFulfilled:
+		case daemonanalytics.OutcomeFulfilled:
 			_, writeErr := fmt.Fprintln(cmd.OutOrStdout(),
 				"Cache build complete. The daemon is running and using the analytics cache.")
 			if writeErr != nil {
 				return fmt.Errorf("write build-cache completion: %w", writeErr)
 			}
 			return nil
-		case startupCacheBuildOutcomeFailed:
+		case daemonanalytics.OutcomeFailed:
 			return fmt.Errorf(
 				"analytics cache build failed during daemon startup; "+
 					"the daemon is running with live SQL\nLogs: %s",
 				info.DaemonLogPath,
 			)
-		case startupCacheBuildOutcomeFatal:
+		case daemonanalytics.OutcomeFatal:
 			return fmt.Errorf(
 				"analytics cache build failed during required DuckDB initialization; "+
 					"the daemon is shutting down\nLogs: %s",
 				info.DaemonLogPath,
 			)
-		case startupCacheBuildOutcomeNone, startupCacheBuildOutcomeUnconsumed:
+		case daemonanalytics.OutcomeNone, daemonanalytics.OutcomeUnconsumed:
 		}
 	}
 
@@ -166,7 +180,7 @@ func runBuildCacheHTTP(cmd *cobra.Command, fullRebuild bool) error {
 }
 
 func runBuildCacheLocal(ctx context.Context, fullRebuild, auto bool, state *invocation) error {
-	mode, err := requestedBuildCacheMode(fullRebuild, auto, false, false)
+	mode, err := requestedBuildCacheMode(fullRebuild, auto, false, false, false)
 	if err != nil {
 		return err
 	}
@@ -178,7 +192,7 @@ func runBuildCacheLocalMode(ctx context.Context, mode buildCacheMode, state *inv
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
-	cfg := state.cfg
+	cfg := daemonArchiveConfig(state.cfg)
 	dbDSN := cfg.DatabaseDSN()
 	analyticsDir := cfg.AnalyticsDir()
 	builderOverrides := cachebuild.AnalyticsBuilderOverrides(cfg.Analytics)
@@ -214,6 +228,9 @@ func runBuildCacheLocalMode(ctx context.Context, mode buildCacheMode, state *inv
 
 	var result *cachebuild.Result
 	switch mode {
+	case buildCacheModeLocked:
+		_, err = cachebuild.BuildLocked(ctx, dbPath, analyticsDir, true, false, builderOverrides)
+		return err
 	case buildCacheModeAuto:
 		result, err = cachebuild.BuildAuto(ctx, dbPath, analyticsDir, builderOverrides)
 	case buildCacheModeDerived:
@@ -227,6 +244,8 @@ func runBuildCacheLocalMode(ctx context.Context, mode buildCacheMode, state *inv
 			scheduledCacheBuildNow,
 			builderOverrides,
 		)
+	case buildCacheModeMessages:
+		result, err = cachebuild.BuildFullKeepingMailRecords(ctx, dbPath, analyticsDir, "iMessage post-import updates", builderOverrides)
 	case buildCacheModeFull:
 		result, err = cachebuild.Build(ctx, dbPath, analyticsDir, true, builderOverrides)
 	case buildCacheModeDefault:
@@ -236,6 +255,9 @@ func runBuildCacheLocalMode(ctx context.Context, mode buildCacheMode, state *inv
 	}
 	if err != nil {
 		return err
+	}
+	if mode == buildCacheModeAuto || mode == buildCacheModeMessages {
+		return nil // The write that requested this refresh reports its own result.
 	}
 
 	switch {
@@ -257,6 +279,25 @@ func acquireBuildCacheWriteLock(ctx context.Context, cfg *config.Config, state *
 		return func() {}, nil
 	}
 	return acquireDirectSQLiteWriteLock(ctx, cfg, state)
+}
+
+// The daemon keeps the archive it opened until it restarts, even if the saved
+// configuration names another one. These tell its cache child where that is.
+const (
+	buildCacheDataDirEnv     = "MSGVAULT_DAEMON_CACHE_DATA_DIR"
+	buildCacheDatabaseURLEnv = "MSGVAULT_DAEMON_CACHE_DATABASE_URL"
+)
+
+// daemonArchiveConfig returns the saved settings with the storage locations of
+// the daemon that started this child.
+func daemonArchiveConfig(saved *config.Config) *config.Config {
+	dataDir, ok := os.LookupEnv(buildCacheDataDirEnv)
+	if !ok || !isDaemonBuildCacheChild() {
+		return saved
+	}
+	running := *saved
+	running.Data.DataDir, running.Data.DatabaseURL = dataDir, os.Getenv(buildCacheDatabaseURLEnv)
+	return &running
 }
 
 func isDaemonBuildCacheChild() bool {
@@ -357,10 +398,10 @@ func printCacheStats(out io.Writer, errOut io.Writer, stats *cacheops.CacheStats
 				return err
 			}
 		}
-		if err := writeCacheStatsLine(out, "  Total size:        %.1f MB\n", float64(stats.TotalSizeBytes)/1024/1024); err != nil {
+		if err := writeCacheStatsLine(out, "  Total size:        %s\n", export.FormatBytesLong(stats.TotalSizeBytes)); err != nil {
 			return err
 		}
-		if err := writeCacheStatsLine(out, "  Attachment size:   %.1f MB\n", float64(stats.AttachmentSizeBytes)/1024/1024); err != nil {
+		if err := writeCacheStatsLine(out, "  Attachment size:   %s\n", export.FormatBytesLong(stats.AttachmentSizeBytes)); err != nil {
 			return err
 		}
 		if stats.LastSyncAt != nil {
@@ -388,38 +429,17 @@ func writeCacheStatsLine(w io.Writer, format string, args ...any) error {
 	return nil
 }
 
+// buildCacheAfterWrite is replaced in tests that do not check the cache.
+var buildCacheAfterWrite = cachebuild.BuildAuto
+
 // rebuildCacheAfterWrite refreshes the SQLite-backed analytics cache after a
 // write operation. Cache maintenance is part of the operation result: SQLite
 // remains authoritative, but callers must surface any refresh failure.
 func rebuildCacheAfterWrite(ctx context.Context, dbPath string, state *invocation) error {
-	// Callers refresh after interrupted writes too. Rows the write already
-	// committed must reach the cache even when its context was cancelled.
-	ctx = context.WithoutCancel(ctx)
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
-	cfg := state.cfg
-	logger := repairLogger(state.logger)
-	if store.IsPostgresURL(dbPath) {
-		return nil
-	}
-	analyticsDir := cfg.AnalyticsDir()
-	staleness := cachebuild.NeedsBuildContext(ctx, dbPath, analyticsDir)
-	if !staleness.NeedsBuild {
-		return nil
-	}
-	result, err := cachebuild.BuildAuto(ctx, dbPath, analyticsDir, cachebuild.AnalyticsBuilderOverrides(cfg.Analytics))
-	if err != nil {
-		return fmt.Errorf("refresh analytics cache: %w", err)
-	}
-	switch {
-	case result.Skipped:
-	case result.IdentityOnly:
-		logger.Info("identity datasets refreshed")
-	default:
-		logger.Info("cache rebuilt", "exported", result.ExportedCount)
-	}
-	return nil
+	return cachebuild.RefreshAfterWrite(ctx, dbPath, state.cfg, repairLogger(state.logger), buildCacheAfterWrite)
 }
 
 // rebuildCacheAfterManualSync applies the same minimum interval as scheduled
@@ -431,11 +451,6 @@ func rebuildCacheAfterManualSync(dbPath string, state *invocation) error {
 	}
 	cfg := state.cfg
 	logger := repairLogger(state.logger)
-	if isDaemonCLISubprocess() {
-		// The parent daemon inspects the durable result and owns any detached
-		// refresh. A CLI child must not keep its HTTP caller waiting on a build.
-		return nil
-	}
 	if store.IsPostgresURL(dbPath) {
 		return nil
 	}
@@ -495,6 +510,13 @@ func buildCacheSubprocess(ctx context.Context, fullRebuild, auto bool) error {
 	return buildCacheSubprocessMode(ctx, mode)
 }
 
+func runCacheRefresh(ctx context.Context, mode daemonanalytics.RefreshMode) error {
+	if mode == daemonanalytics.RefreshScheduled {
+		return buildCacheSubprocessMode(ctx, buildCacheModeScheduledAuto)
+	}
+	return buildCacheSubprocessMode(ctx, buildCacheModeAuto)
+}
+
 func buildCacheSubprocessMode(ctx context.Context, mode buildCacheMode) error {
 	// Serialize with each other so parallel per-account syncs in the
 	// daemon don't spawn concurrent cache builds racing on shared files.
@@ -532,23 +554,22 @@ var runScheduledBuildCacheSubprocess = func(ctx context.Context) error {
 	return buildCacheSubprocessMode(ctx, buildCacheModeScheduledAuto)
 }
 
+// buildCacheSubprocessStream reads the build's two output streams at the same
+// time, so emit must allow concurrent calls, as commandOutput does.
 func buildCacheSubprocessStream(
 	ctx context.Context,
-	fullRebuild, auto bool,
+	mode buildCacheMode,
 	emit func(api.CLICacheBuildEvent) error,
 ) error {
-	if err := cachebuild.BuildMu.LockContext(ctx); err != nil {
-		return err
+	// A normal builder may hold BuildMu while waiting for our file lock.
+	// The locked caller retains that lock until this child exits.
+	if mode != buildCacheModeLocked {
+		if err := cachebuild.BuildMu.LockContext(ctx); err != nil {
+			return err
+		}
+		defer cachebuild.BuildMu.Unlock()
 	}
-	defer cachebuild.BuildMu.Unlock()
 
-	mode := buildCacheModeDefault
-	switch {
-	case auto:
-		mode = buildCacheModeAuto
-	case fullRebuild:
-		mode = buildCacheModeFull
-	}
 	cmd, err := newBuildCacheSubprocessCommand(ctx, mode)
 	if err != nil {
 		return err
@@ -565,22 +586,12 @@ func buildCacheSubprocessStream(
 		return fmt.Errorf("start build-cache subprocess: %w", err)
 	}
 
-	var emitMu sync.Mutex
-	emitLocked := func(event api.CLICacheBuildEvent) error {
-		if emit == nil {
-			return nil
-		}
-		emitMu.Lock()
-		defer emitMu.Unlock()
-		return emit(event)
-	}
-
 	streamErrCh := make(chan error, 2)
 	go func() {
-		streamErrCh <- streamBuildCachePipe(stdout, cliStreamStdout, emitLocked)
+		streamErrCh <- streamBuildCachePipe(stdout, cliStreamStdout, emit)
 	}()
 	go func() {
-		streamErrCh <- streamBuildCachePipe(stderr, cliStreamStderr, emitLocked)
+		streamErrCh <- streamBuildCachePipe(stderr, cliStreamStderr, emit)
 	}()
 
 	firstStreamErr := <-streamErrCh
@@ -616,6 +627,10 @@ func newBuildCacheSubprocessCommand(ctx context.Context, mode buildCacheMode) (*
 		args = append(args, "--derived-only")
 	case buildCacheModeScheduledAuto:
 		args = append(args, "--scheduled-auto")
+	case buildCacheModeMessages:
+		args = append(args, "--messages")
+	case buildCacheModeLocked:
+		args = append(args, "--locked")
 	default:
 		return nil, fmt.Errorf("construct build-cache subprocess: unknown mode %d", mode)
 	}
@@ -624,6 +639,12 @@ func newBuildCacheSubprocessCommand(ctx context.Context, mode buildCacheMode) (*
 	// plus operator-controlled config flags, not untrusted input.
 	cmd := exec.CommandContext(ctx, exe, args...) //nolint:gosec // exe is os.Executable; args are internally constructed
 	cmd.Env = daemonRuntimeChildEnv(ctx, buildCacheDaemonChildEnv(os.Environ(), os.Getpid()))
+	if state := invocationFromContext(ctx); state != nil && state.cfg != nil && state.cfg.Data.DataDir != "" {
+		// A database URL can hold a password, so it must not be an argument.
+		cmd.Env = append(cmd.Env,
+			buildCacheDataDirEnv+"="+state.cfg.Data.DataDir,
+			buildCacheDatabaseURLEnv+"="+state.cfg.Data.DatabaseURL)
+	}
 	consolewindow.Hide(cmd)
 	return cmd, nil
 }
@@ -870,4 +891,9 @@ func init() {
 		"Internal: scheduled staleness-derived build with lock-held interval recheck",
 	)
 	_ = buildCacheCmd.Flags().MarkHidden("scheduled-auto")
+	buildCacheCmd.Flags().BoolVar(&buildCacheMessagesFlag, "messages", false,
+		"Internal: re-export every message and keep unchanged email records")
+	_ = buildCacheCmd.Flags().MarkHidden("messages")
+	buildCacheCmd.Flags().BoolVar(&buildCacheLockedFlag, "locked", false, "Internal: full rebuild under a lock held by the daemon")
+	_ = buildCacheCmd.Flags().MarkHidden("locked")
 }

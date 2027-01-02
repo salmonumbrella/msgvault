@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -96,7 +97,7 @@ func (f *fixture) packed(data []byte) (hash, path string) {
 	require.NoError(err)
 	hash = pack.ComputeBlobID(data).String()
 	f.row(hash, hash[:2]+"/"+hash, len(data))
-	require.NoError(f.st.RecordPackedBlobs(f.t.Context(), store.PackRecord{PackID: id, EntryCount: 1, StoredBytes: int64(entry.StoredLen), CreatedAt: time.Now().UTC()}, []store.PackIndexEntry{{BlobHash: hash, PackID: id, Offset: int64(entry.Offset), StoredLen: int64(entry.StoredLen), RawLen: int64(entry.RawLen), Flags: uint8(entry.Flags), CRC32C: entry.CRC32C}}))
+	require.NoError(packcatalog.New(f.st).RecordPackedBlobs(f.t.Context(), packstore.PackRecord{PackID: id, EntryCount: 1, StoredBytes: int64(entry.StoredLen), CreatedAt: time.Now().UTC()}, []packcatalog.PackIndexEntry{{BlobHash: hash, PackID: id, Offset: int64(entry.Offset), StoredLen: int64(entry.StoredLen), RawLen: int64(entry.RawLen), Flags: uint8(entry.Flags), CRC32C: entry.CRC32C}}))
 	return
 }
 
@@ -615,6 +616,25 @@ func TestLateNotExistErrors(t *testing.T) {
 	}
 }
 
+// expiringContext reaches its deadline when expire is closed, so a test can time
+// out a query without waiting for a clock.
+type expiringContext struct {
+	context.Context
+
+	expire chan struct{}
+}
+
+func (c expiringContext) Done() <-chan struct{} { return c.expire }
+
+func (c expiringContext) Err() error {
+	select {
+	case <-c.expire:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 // sqlBoundaryHandler observes real catalogue queries after QueryRowContext,
 // before Scan. Cancelling here exercises database/sql's actual error path.
 type sqlBoundaryHandler struct{ observe func(slog.Record) }
@@ -675,12 +695,12 @@ func TestCatalogueInterruptionPreservesResumeCursor(t *testing.T) {
 				last, _ := f.row(lastHash, lastPath, len(lastData))
 				f.write(lastPath, lastData)
 				f.st.DB().SetMaxOpenConns(1)
-				ctx, cancel := context.WithCancel(t.Context())
+				ctx, interrupt := context.WithCancel(t.Context())
+				defer interrupt()
 				if interruption == "timeout" {
-					cancel()
-					ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+					expiring := expiringContext{t.Context(), make(chan struct{})}
+					ctx, interrupt = expiring, sync.OnceFunc(func() { close(expiring.expire) })
 				}
-				defer cancel()
 				var armed, fired, closed atomic.Bool
 				armed.Store(strings.HasPrefix(phase, "initial"))
 				previousLogger := slog.Default()
@@ -700,10 +720,7 @@ func TestCatalogueInterruptionPreservesResumeCursor(t *testing.T) {
 						return
 					}
 					fired.Store(true)
-					if interruption == "cancel" {
-						cancel()
-					}
-					<-ctx.Done()
+					interrupt()
 					// Wait for database/sql to close the cancelled rows, so Scan
 					// deterministically reports interruption on either backend.
 					require.Eventually(func() bool { return f.st.DB().Stats().InUse == 0 }, 5*time.Second, 10*time.Millisecond)

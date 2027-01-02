@@ -53,11 +53,20 @@ type Importer struct {
 	store  *store.Store
 	client meetingSource
 	now    func() time.Time
+	// location is the time zone for the date in an untitled meeting's name.
+	location *time.Location
 }
 
 // NewImporter creates an Importer backed by the given store and session.
 func NewImporter(s *store.Store, c meetingSource) *Importer {
-	return &Importer{store: s, client: c, now: time.Now}
+	return &Importer{store: s, client: c, now: time.Now, location: time.Local}
+}
+
+// WithLocation sets the time zone for the date in an untitled meeting's name.
+// The default is the computer's.
+func (imp *Importer) WithLocation(loc *time.Location) *Importer {
+	imp.location = loc
+	return imp
 }
 
 // ImportOptions controls a sync run.
@@ -228,9 +237,9 @@ func pendingTranscriptSlice(pendingByID map[string]pendingTranscript) []pendingT
 }
 
 // Import runs a full or incremental import for the configured account.
-func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSummary, error) {
+func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (_ *ImportSummary, err error) {
 	start := imp.now()
-	src, err := imp.store.GetOrCreateSource(SourceType, opts.Identifier)
+	src, err := imp.store.GetOrCreateSourceContext(ctx, SourceType, opts.Identifier)
 	if err != nil {
 		return nil, err
 	}
@@ -243,9 +252,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 	); err != nil {
 		return nil, fmt.Errorf("confirm Circleback account identity: %w", err)
 	}
-	// The identity lookup ignores cancellation, as it did before, so a canceled
-	// import still starts and then fails a sync run the user can see.
-	accountIdentities, err := meetingidentity.ForSource(context.WithoutCancel(ctx), imp.store, src.ID, opts.AccountEmail)
+	accountIdentities, err := meetingidentity.ForSource(ctx, imp.store, src.ID, opts.AccountEmail)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +261,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 		progress = func(string) {}
 	}
 
-	syncID, err := imp.store.StartSync(src.ID, SourceType)
+	syncID, err := imp.store.StartSyncContext(ctx, src.ID, SourceType)
 	if err != nil {
 		return nil, err
 	}
@@ -263,8 +270,14 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 	imp = &scoped
 	var hardErrors []error
 	defer func() {
+		// Release the source lock through the normal failure checkpoint.
+		if recover() != nil {
+			err = errors.New("unexpected internal failure")
+		}
 		if err != nil {
-			_ = imp.store.FailSyncWithCheckpoint(syncID, err.Error(), &store.Checkpoint{
+			cleanup, cancel := meetingarchive.CheckpointContext(ctx)
+			defer cancel()
+			_ = imp.store.FailSyncWithCheckpointContext(cleanup, syncID, err.Error(), &store.Checkpoint{
 				MessagesProcessed: sum.MeetingsProcessed,
 				MessagesAdded:     sum.MeetingsAdded,
 				MessagesUpdated:   sum.MeetingsUpdated,
@@ -519,7 +532,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 							return err
 						}
 						result, ingErr := imp.ingestMeeting(
-							context.WithoutCancel(ctx), src.ID, opts, accountIdentities, m, nil,
+							ctx, src.ID, opts, accountIdentities, m, nil,
 							transcriptStateUnavailable,
 						)
 						if result.Created {
@@ -539,7 +552,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 						}
 						progress(fmt.Sprintf(
 							"refreshed %q (%s); transcript retry expired, use --full to check again",
-							meetingTitle(m), m.ID,
+							meetingTitle(m, imp.location), m.ID,
 						))
 						continue
 					}
@@ -605,7 +618,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 						return err
 					}
 					result, ingErr := imp.ingestMeeting(
-						context.WithoutCancel(ctx), src.ID, opts, accountIdentities, m, tr,
+						ctx, src.ID, opts, accountIdentities, m, tr,
 						desiredState,
 					)
 					if result.Created {
@@ -623,11 +636,11 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 					if ct := m.CreatedTime(); ct.After(maxCreated) {
 						maxCreated = ct
 					}
-					progress(fmt.Sprintf("imported %q (%s)", meetingTitle(m), m.ID))
+					progress(fmt.Sprintf("imported %q (%s)", meetingTitle(m, imp.location), m.ID))
 				}
 			}
 
-			if cpErr := imp.store.UpdateSyncCheckpoint(syncID, &store.Checkpoint{
+			if cpErr := imp.store.UpdateSyncCheckpointContext(ctx, syncID, &store.Checkpoint{
 				MessagesProcessed: sum.MeetingsProcessed,
 				MessagesAdded:     sum.MeetingsAdded,
 				MessagesUpdated:   sum.MeetingsUpdated,
@@ -781,7 +794,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (*ImportSum
 	if cancelIfDone(1) {
 		return sum, err
 	}
-	if err = imp.store.CompleteSync(syncID, completedState.marshal()); err != nil {
+	if err = imp.store.CompleteSyncContext(ctx, syncID, completedState.marshal()); err != nil {
 		sum.Errors++
 		return sum, err
 	}
@@ -1021,14 +1034,14 @@ func (imp *Importer) ingestMeeting(
 	for _, a := range m.Attendees {
 		attendees = append(attendees, meetingarchive.Person{Name: a.Name, Email: a.Email})
 	}
-	body := buildBody(m, tr)
+	body := buildBody(m, tr, imp.location)
 	return meetingarchive.New(imp.store).Upsert(ctx, meetingarchive.Snapshot{
 		SourceID:             sourceID,
 		AccountEmail:         opts.AccountEmail,
 		SourceMessageID:      smid,
 		SourceConversationID: smid,
-		Title:                meetingTitle(m),
-		StartedAt:            m.StartedAt().UTC(),
+		Title:                meetingTitle(m, imp.location),
+		StartedAt:            m.startedAtIn(imp.location).UTC(),
 		Body:                 body,
 		Snippet:              meetingarchive.Snippet(body),
 		Metadata:             metaJSON,

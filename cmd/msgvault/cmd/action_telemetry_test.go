@@ -72,12 +72,13 @@ func TestCLIActionOwnersReportSuccessAndSuppressHooksAndFailures(t *testing.T) {
 		},
 	} {
 		for _, outcome := range []struct {
-			name                                             string
-			indexState                                       string
-			fails, paused, outputFails, json, body, nonempty bool
+			name                                                      string
+			indexState                                                string
+			fails, paused, outputFails, json, body, nonempty, grouped bool
 		}{
 			{name: "success"},
 			{name: "nonempty", nonempty: true},
+			{name: "conversation", nonempty: true, grouped: true},
 			{name: "failure", fails: true},
 			{name: "building", indexState: "building"},
 			{name: "paused", paused: true},
@@ -89,7 +90,7 @@ func TestCLIActionOwnersReportSuccessAndSuppressHooksAndFailures(t *testing.T) {
 			if outcome.nonempty && action != "search" && action != "media" && action != "visual" && action != "vector" && action != "hybrid" {
 				continue
 			}
-			if outcome.indexState != "" && action != "search" {
+			if (outcome.indexState != "" || outcome.grouped) && action != "search" {
 				continue
 			}
 			if outcome.paused && action != "sync-omi" || outputFails && action != "show-message" {
@@ -130,20 +131,20 @@ func TestCLIActionOwnersReportSuccessAndSuppressHooksAndFailures(t *testing.T) {
 					}
 					switch action {
 					case "search":
+						if outcome.grouped {
+							_, _ = w.Write([]byte(`{"results":[],"conversations":[{"message":{"id":1,"subject":"Synthetic result"},"message_count":1,"participants":[]}]}`))
+							return
+						}
 						_, _ = fmt.Fprintf(w, `{"results":%s,"index_state":%q}`, results, outcome.indexState)
 					case "show-message":
 						_, _ = w.Write([]byte(`{"id":1,"message_type":"email"}`))
 					case "sync-omi":
 						w.Header().Set("Content-Type", "application/x-ndjson")
 						_, _ = fmt.Fprintln(w, `{"type":"stdout","data":"Omi sync output"}`)
-						var waitErr error
 						if outcome.paused {
-							waitErr = helperProcessCommand(r.Context(), "paused").Run()
+							_, _ = fmt.Fprintln(w, `{"type":"outcome","data":"paused"}`)
 						}
-						assert.NoError(classifyDaemonCLIWaitErr(waitErr, []string{"sync-omi"}, func(stream, data string) error {
-							return json.MarshalWrite(w, map[string]string{"type": stream, "data": data})
-						}))
-						_, _ = fmt.Fprintln(w, "\n"+`{"type":"complete"}`)
+						_, _ = fmt.Fprintln(w, `{"type":"complete"}`)
 					case "sync", "sync-slack", "muesli-hook":
 						w.Header().Set("Content-Type", "application/x-ndjson")
 						_, _ = w.Write([]byte("{\"type\":\"complete\"}\n"))
@@ -177,6 +178,9 @@ func TestCLIActionOwnersReportSuccessAndSuppressHooksAndFailures(t *testing.T) {
 					oldJSON, oldBody := showMessageJSON, showMessageBodyOnly
 					showMessageJSON, showMessageBodyOnly = outcome.json, outcome.body
 					t.Cleanup(func() { showMessageJSON, showMessageBodyOnly = oldJSON, oldBody })
+				}
+				if outcome.grouped {
+					searchGroupBy = "conversation"
 				}
 				err := run(cmd)
 				invocationFromCommand(cmd).sends.Wait(time.Second)
@@ -305,13 +309,13 @@ func TestCLIActionSenderSuppressesNonInteractiveCalls(t *testing.T) {
 		{name: "stderr", stream: "stderr", want: true},
 		{name: "Codex", stream: "stdout", env: "CODEX_THREAD_ID"},
 		{name: "Claude Code", stream: "stdout", env: "CLAUDECODE"},
-		{name: "daemon subprocess", stream: "stdout", env: daemonCLISubprocessEnv},
+		{name: "daemon subprocess", stream: "stdout", env: backupScannerEnv},
 		{name: "delegated agent", stream: "stdout", agent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CODEX_THREAD_ID", "")
 			t.Setenv("CLAUDECODE", "")
-			t.Setenv(daemonCLISubprocessEnv, "")
+
 			if tc.env != "" {
 				t.Setenv(tc.env, strconv.Itoa(os.Getppid()))
 			}

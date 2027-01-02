@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/msgvault/internal/senderauth"
 	"go.kenn.io/msgvault/internal/senderclass"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/docbank/ledger"
 )
 
 // AggregateRow represents a single row in an aggregate view.
@@ -29,6 +30,11 @@ type AggregateRow struct {
 // MessageSummary represents a message in list views.
 // Contains enough information for display without fetching the full body.
 type MessageSummary struct {
+	IsDraft          bool                    `json:"is_draft,omitzero"`
+	IsEdited         bool                    `json:"is_edited,omitzero"`
+	Reactions        []store.MessageReaction `json:"reactions,omitempty"`
+	ReplyToMessageID *int64                  `json:"reply_to_message_id,omitempty"`
+
 	AttachmentNames   []string `json:"attachment_names,omitzero"`
 	MatchSnippet      string   `json:"match_snippet,omitempty"`
 	HiddenTextPresent bool     `json:"hidden_text_present"`
@@ -74,8 +80,13 @@ type DeletionTarget struct {
 type MessageDetail struct {
 	senderclass.Readout
 
+	IsDraft   bool                    `json:"is_draft,omitzero"`
+	IsEdited  bool                    `json:"is_edited,omitzero"`
+	Reactions []store.MessageReaction `json:"reactions,omitempty"`
+
 	ImportedRecords  []mailrecords.ImportedRecord `json:"imported_records,omitempty"`
 	LinkedMessageIDs []int64                      `json:"linked_message_ids,omitempty"`
+	RawVersions      []store.MessageRawVersion    `json:"raw_versions,omitempty"`
 
 	SenderAuth        *senderauth.Verdict       `json:"sender_auth,omitempty"`
 	ReplyToMessageID  *int64                    `json:"reply_to_message_id,omitempty"`
@@ -125,8 +136,8 @@ type Address struct {
 
 // AttachmentInfo represents attachment metadata.
 type AttachmentInfo struct {
-	MessageID   int64                        `json:"-"`
-	Docbank     []store.DocbankAttachmentRef `json:"docbank,omitempty"`
+	MessageID   int64                         `json:"-"`
+	Docbank     []ledger.DocbankAttachmentRef `json:"docbank,omitempty"`
 	ID          int64
 	SourceID    int64 `json:"-"`
 	Filename    string

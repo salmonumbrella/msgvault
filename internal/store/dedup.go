@@ -15,6 +15,9 @@ import (
 
 	"go.kenn.io/msgvault/internal/identityindex"
 	"go.kenn.io/msgvault/internal/mime"
+	"go.kenn.io/msgvault/internal/store/dbcore"
+	"go.kenn.io/msgvault/internal/store/rawmessage"
+	"go.kenn.io/msgvault/internal/store/sqltrace"
 )
 
 // DuplicateGroupKey identifies a group of messages sharing the same
@@ -68,6 +71,47 @@ type DuplicateMessageRow struct {
 	// case-sensitive for synthetic identifiers (Matrix MXIDs, chat
 	// handles).
 	FromEmail string
+}
+
+// DuplicateContent is the parsed content that decides whether two messages with
+// the same Message-ID are copies of one email.
+type DuplicateContent struct {
+	Text, HTML  string
+	Attachments []DuplicateAttachment
+}
+
+// DuplicateAttachment is one attachment. ContentHash is empty if the archive does
+// not have its bytes.
+type DuplicateAttachment struct {
+	ContentHash, MimeType string
+}
+
+// DuplicateContentContext loads the parsed content of one message. It leaves out
+// images that msgvault downloaded later, because they are not part of the email.
+func (s *Store) DuplicateContentContext(ctx context.Context, messageID int64) (DuplicateContent, error) {
+	var content DuplicateContent
+	err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT COALESCE(body_text, ''), COALESCE(body_html, '')
+		FROM message_bodies WHERE message_id = ?`), messageID).Scan(&content.Text, &content.HTML)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return DuplicateContent{}, fmt.Errorf("read body of message %d: %w", messageID, err)
+	}
+	rows, err := s.db.QueryContext(ctx, s.Rebind(`SELECT COALESCE(content_hash, ''), COALESCE(mime_type, '')
+		FROM attachments WHERE message_id = ? AND COALESCE(source_attachment_id, '') NOT LIKE 'remote-image:%'`), messageID)
+	if err != nil {
+		return DuplicateContent{}, fmt.Errorf("read attachments of message %d: %w", messageID, err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var attachment DuplicateAttachment
+		if err := rows.Scan(&attachment.ContentHash, &attachment.MimeType); err != nil {
+			return DuplicateContent{}, fmt.Errorf("scan attachment of message %d: %w", messageID, err)
+		}
+		content.Attachments = append(content.Attachments, attachment)
+	}
+	if err := rows.Err(); err != nil {
+		return DuplicateContent{}, fmt.Errorf("read attachments of message %d: %w", messageID, err)
+	}
+	return content, nil
 }
 
 // MergeResult holds the counts from a MergeDuplicates operation.
@@ -277,14 +321,14 @@ func (s *Store) DuplicateConversationMessages(ctx context.Context, ids []int64, 
 	query := `SELECT m.id, m.conversation_id, m.sent_at FROM messages m WHERE ` + LiveMessagesWhere("m", true)
 	var args []any
 	if len(sourceIDs) > 0 {
-		filter, sources := messageExportInClause("m.source_id", sourceIDs)
+		filter, sources := dbcore.InClause("m.source_id", sourceIDs)
 		query += " AND " + filter
 		args = sources
 	}
 	scope, scopeArgs := s.incomingScopeClause(ctx, "m.id", "m.source_id")
 	query += scope + " AND m.conversation_id IN (%s)"
 	var out []DuplicateConversationMessage
-	err := queryInChunksContext(ctx, s.db, ids, append(args, scopeArgs...), query, func(rows *loggedRows) error {
+	err := queryInChunksContext(ctx, s.db, ids, append(args, scopeArgs...), query, func(rows *sqltrace.Rows) error {
 		var m DuplicateConversationMessage
 		if err := rows.Scan(&m.ID, &m.ConversationID, &m.SentAt); err != nil {
 			return err
@@ -488,7 +532,7 @@ func (s *Store) GetDuplicateGroupMessagesBatchContext(
 		ORDER BY m.id`
 
 	err := queryInChunksContext(ctx, s.db, storageForms, prefixArgs, queryTemplate,
-		func(rows *loggedRows) error {
+		func(rows *sqltrace.Rows) error {
 			var dm DuplicateMessageRow
 			var rfc822ID string
 			var sentAt, archivedAt sql.NullTime
@@ -615,6 +659,19 @@ func (s *Store) MergeDuplicates(
 				return fmt.Errorf("count hidden duplicates: %w", err)
 			}
 			hidden += n
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO message_raw_history (message_id, raw_data, raw_format, compression, replaced_at)
+				SELECT ?, d.raw_data, d.raw_format, d.compression, d.replaced_at
+				FROM message_raw_history d
+				WHERE d.message_id = ? AND NOT EXISTS (
+					SELECT 1 FROM message_raw_history s
+					WHERE s.message_id = ? AND s.replaced_at = d.replaced_at
+					  AND s.raw_format = d.raw_format AND s.raw_data = d.raw_data
+					  AND s.compression IS NOT DISTINCT FROM d.compression
+				)
+				ORDER BY d.id`, survivorID, dupID, survivorID); err != nil {
+				return fmt.Errorf("copy raw history from %d: %w", dupID, err)
+			}
 		}
 		if err := s.journalDedupChange(ctx, tx, hidden); err != nil {
 			return err
@@ -1329,7 +1386,7 @@ func validateAppliedRFC822IDBackfill(
 }
 
 func deriveRFC822MessageID(rawData []byte, compression sql.NullString) (string, bool) {
-	raw, err := decodeMessageRaw(rawData, compression)
+	raw, err := rawmessage.Decode(rawData, compression)
 	if err != nil {
 		return "", false
 	}
@@ -1382,14 +1439,14 @@ func (s *Store) hiddenDuplicateBatches(ctx context.Context, q accountIdentityQue
 	query = `SELECT m.delete_batch_id, r.raw_data, r.compression
 		FROM messages m JOIN message_raw r ON r.message_id = m.id
 		WHERE COALESCE(r.raw_format, 'mime') = 'mime' AND m.id IN (%s)`
-	err = queryInChunksContext(ctx, q, unmatched, nil, query, func(rows *loggedRows) error {
+	err = queryInChunksContext(ctx, q, unmatched, nil, query, func(rows *sqltrace.Rows) error {
 		var batch string
 		var raw []byte
 		var compression sql.NullString
 		if err := rows.Scan(&batch, &raw, &compression); err != nil {
 			return err
 		}
-		hash, err := mime.NormalizedRawMIMEHash(raw, compression.String)
+		_, hash, err := mime.NormalizedRawMIMEHashes(raw, compression.String)
 		if err == nil && removed[hash] {
 			batches = append(batches, batch)
 		}
@@ -1413,7 +1470,7 @@ func (s *Store) visibleMessageHashes(ctx context.Context, q contextRowsQuerier, 
 		if err := rows.Scan(&raw, &compression); err != nil {
 			return nil, err
 		}
-		hash, err := mime.NormalizedRawMIMEHash(raw, compression.String)
+		_, hash, err := mime.NormalizedRawMIMEHashes(raw, compression.String)
 		if err == nil {
 			hashes[hash] = true
 		}

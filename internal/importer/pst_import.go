@@ -98,6 +98,12 @@ func (s *PstImportSummary) noteNeeds(kind string) {
 	s.NeedsImages = s.NeedsImages || strings.Contains(kind, "remote_image")
 }
 
+// noteFailedCheck records that the archive's messages couldn't be checked.
+func (s *PstImportSummary) noteFailedCheck(archive string) {
+	s.Errors++
+	s.NotImported = append(s.NotImported, archive+": couldn't check what's already archived")
+}
+
 // pstCheckpoint tracks resume state for PST imports. ArchiveID is the
 // content-based fingerprint from pstArchiveFingerprint and is the
 // authoritative identity check during resume — path/inode comparisons
@@ -180,12 +186,12 @@ func importPstWithBatchSize(
 	}
 
 	// Get or create source.
-	src, err := st.GetOrCreateSource(opts.SourceType, opts.Identifier)
+	ownershipCtx := context.WithoutCancel(ctx)
+	src, err := st.GetOrCreateSourceContext(ownershipCtx, opts.SourceType, opts.Identifier)
 	if err != nil {
 		return nil, fmt.Errorf("get/create source: %w", err)
 	}
 	summary.SourceID = src.ID
-	ownershipCtx := context.WithoutCancel(ctx)
 	execution, err := st.AcquireSyncExecutionContext(ownershipCtx, src.ID)
 	if err != nil {
 		return nil, fmt.Errorf("acquire sync execution: %w", err)
@@ -193,16 +199,16 @@ func importPstWithBatchSize(
 	defer func() {
 		retErr = errors.Join(retErr, execution.Release())
 	}()
-	rederive.Heal(ctx, slog.Default(), st, src)
+	rederive.Heal(ctx, log, st, src)
 
 	// Set display name to the PST filename so it appears in list-accounts / get_stats.
 	pstBase := filepath.Base(absPath)
 	if !src.DisplayName.Valid || src.DisplayName.String == "" {
-		if err := st.UpdateSourceDisplayNameContext(ctx, src.ID, pstBase); err != nil {
-			log.Warn("failed to set source display name", "error", err)
-		} else {
+		if err := st.UpdateSourceDisplayNameContext(ctx, src.ID, pstBase); err == nil {
 			src.DisplayName.Valid = true
 			src.DisplayName.String = pstBase
+		} else if !isImportCancellation(ctx, err) {
+			log.Warn("failed to set source display name", "error", err)
 		}
 	}
 
@@ -280,7 +286,7 @@ func importPstWithBatchSize(
 	interrupted := false
 
 	failSync := func(msg string) {
-		if fsErr := st.FailSync(syncID, msg); fsErr != nil {
+		if fsErr := st.FailSyncContext(context.WithoutCancel(ctx), syncID, msg); fsErr != nil {
 			log.Warn("failed to record sync failure", "error", fsErr)
 		}
 	}
@@ -359,13 +365,6 @@ func importPstWithBatchSize(
 	}
 	folderWhere := func(path string) string { return pstBase + " › " + pstFolderName(path) }
 
-	// Save initial checkpoint only for new syncs; resuming preserves the existing cursor.
-	if !summary.WasResumed {
-		if err := savePstCheckpoint(st, syncID, cpFile, archiveID, 0, "", 0, &cp); err != nil {
-			log.Warn("failed to save initial checkpoint", "error", err)
-		}
-	}
-
 	// Open PST file.
 	pstFile, err := pstreader.Open(absPath)
 	if err != nil {
@@ -403,7 +402,7 @@ func importPstWithBatchSize(
 	}); err != nil {
 		// The archive's folders can't be read at all, which Sources lists too.
 		omit(folderPrefix+"#folders", "pst_folders_unreadable", pstBase)
-		if err := st.UpdateSyncCheckpoint(syncID, &cp); err != nil {
+		if err := st.UpdateSyncCheckpointContext(context.WithoutCancel(ctx), syncID, &cp); err != nil {
 			log.Warn("failed to save final counts", "error", err)
 		}
 		failSync(err.Error())
@@ -438,6 +437,7 @@ func importPstWithBatchSize(
 
 	type pendingPstMessage struct {
 		Raw         []byte
+		RFC822ID    string
 		RawHash     string
 		SourceMsgID string
 		Where       string
@@ -461,7 +461,7 @@ func importPstWithBatchSize(
 		if checkpointBlocked {
 			return
 		}
-		if err := savePstCheckpoint(st, syncID, cpFile, archiveID, fi, fp, mi, &cp); err != nil {
+		if err := savePstCheckpoint(ctx, st, syncID, cpFile, archiveID, fi, fp, mi, &cp); err != nil {
 			cp.ErrorsCount++
 			summary.Errors++
 			log.Warn("failed to save checkpoint", "error", err)
@@ -470,7 +470,7 @@ func importPstWithBatchSize(
 
 	// A clean batch commits the threading facts with the messages. Repairs,
 	// incomplete reads, and downloads still need per-message saving markers.
-	saveNew := func(existing, withRaw map[string]int64) []bool {
+	saveNew := func(existing, withRaw, earlier map[string]int64) []bool {
 		if retryArchive || opts.IngestFunc != nil || opts.RemoteImages != nil {
 			return nil
 		}
@@ -481,7 +481,7 @@ func importPstWithBatchSize(
 			if ctx.Err() != nil {
 				return nil
 			}
-			if _, archived := existing[p.SourceMsgID]; archived || seen[p.SourceMsgID] {
+			if _, archived := existing[p.SourceMsgID]; archived || seen[p.SourceMsgID] || earlier[p.SourceMsgID] != 0 {
 				continue
 			}
 			seen[p.SourceMsgID] = true
@@ -551,32 +551,58 @@ func importPstWithBatchSize(
 			ids[i] = p.SourceMsgID
 		}
 
-		existingWithRaw, errWithRaw := st.MessageExistsWithRawBatchContext(ctx, src.ID, ids)
-		if errWithRaw != nil && (ctx.Err() == nil || !errors.Is(errWithRaw, ctx.Err())) {
+		// Saving without knowing what's archived could add mail twice, so a
+		// failed check fails the run for a rerun to repeat.
+		failCheck := func(err error) (stop bool) {
 			cp.ErrorsCount++
-			summary.Errors++
-			log.Warn("existence check failed", "error", errWithRaw)
-		}
-		if ctx.Err() != nil {
-			stopAt(0)
+			summary.noteFailedCheck(pstBase)
+			hardErrors = true
+			summary.Duration = time.Since(start)
+			log.Warn("existence check failed", "error", err)
+			if err := failPstRun(ctx, st, src.ID, syncID, &cp, err.Error(), log); err != nil {
+				log.Warn("failed to record sync failure", "error", err)
+			}
 			return true
 		}
 
-		existingAny, errAny := st.MessageExistsBatchContext(ctx, src.ID, ids)
-		if errAny != nil && (ctx.Err() == nil || !errors.Is(errAny, ctx.Err())) {
-			cp.ErrorsCount++
-			summary.Errors++
-			log.Warn("existence check (any) failed", "error", errAny)
-		}
+		existingWithRaw, errWithRaw := st.MessageExistsWithRawBatchContext(ctx, src.ID, ids)
 		if ctx.Err() != nil {
 			stopAt(0)
 			return true
 		}
-		before := cp.MessagesProcessed
-		var saved []bool
-		if errAny == nil && errWithRaw == nil {
-			saved = saveNew(existingAny, existingWithRaw)
+		if errWithRaw != nil {
+			return failCheck(errWithRaw)
 		}
+
+		existingAny, errAny := st.MessageExistsBatchContext(ctx, src.ID, ids)
+		if ctx.Err() != nil {
+			stopAt(0)
+			return true
+		}
+		if errAny != nil {
+			return failCheck(errAny)
+		}
+
+		// earlier maps a message new to this archive to the copy another saved.
+		earlier := make(map[string]int64)
+		for _, p := range pending {
+			if _, archived := existingAny[p.SourceMsgID]; archived {
+				continue
+			}
+			copies, err := earlierPstCopy(ctx, st, src.ID, messagePrefix, p.Raw, p.FallbackDate)
+			if ctx.Err() != nil {
+				stopAt(0)
+				return true
+			}
+			if err != nil {
+				return failCheck(err)
+			}
+			if len(copies) > 0 {
+				earlier[p.SourceMsgID] = copies[0].ID
+			}
+		}
+		before := cp.MessagesProcessed
+		saved := saveNew(existingAny, existingWithRaw, earlier)
 		for i, p := range pending {
 			if saved != nil && saved[i] {
 				cp.MessagesProcessed++
@@ -591,14 +617,27 @@ func importPstWithBatchSize(
 			cp.MessagesProcessed++
 			summary.MessagesProcessed++
 
+			if id := earlier[p.SourceMsgID]; id != 0 {
+				if p.AttachmentKind != "" && !omit(p.SourceMsgID+"#attachments", p.AttachmentKind, p.Where) {
+					continue
+				}
+				if err := updateEarlierCopy(ctx, st, id, p.LabelID, p.Raw, true, opts.AttachmentsDir, log, opts.RemoteImages); err != nil {
+					if errors.Is(err, context.Canceled) && ctx.Err() != nil && OnlyErrorsOf(err, context.Canceled) {
+						stopAt(i)
+						return true
+					}
+					omit(p.SourceMsgID, importErrorKind("pst", err), p.Where)
+					checkpointBlocked = true
+					hardErrors = true
+					log.Warn("update earlier copy", "source_msg_id", p.SourceMsgID, "error", err)
+					continue
+				}
+				summary.MessagesSkipped++
+				continue
+			}
+
 			// Re-import repairs header facts while preserving archived content.
 			existingID, exists := existingWithRaw[p.SourceMsgID]
-			if errWithRaw != nil {
-				one, err := st.MessageExistsWithRawBatchContext(ctx, src.ID, []string{p.SourceMsgID})
-				if err == nil {
-					existingID, exists = one[p.SourceMsgID]
-				}
-			}
 			// A retry imports archived messages again, except one that reads
 			// short now, so its archived copy is never cut down.
 			retry := retryArchive && p.AttachmentKind == ""
@@ -630,10 +669,7 @@ func importPstWithBatchSize(
 				continue
 			}
 
-			alreadyExists := false
-			if errAny == nil {
-				_, alreadyExists = existingAny[p.SourceMsgID]
-			}
+			_, alreadyExists := existingAny[p.SourceMsgID]
 
 			lblIDs := []int64{}
 			if p.LabelID != 0 {
@@ -793,6 +829,12 @@ func importPstWithBatchSize(
 				break
 			}
 
+			// Save the initial checkpoint when the iterator yields the first message.
+			if cp.PageToken == "" {
+				if err := savePstCheckpoint(ctx, st, syncID, cpFile, archiveID, 0, "", 0, &cp); err != nil {
+					log.Warn("failed to save initial checkpoint", "error", err)
+				}
+			}
 			currentMsgIdx++
 
 			// Resume: skip messages already processed in the resumed folder.
@@ -885,7 +927,13 @@ func importPstWithBatchSize(
 				fallbackDate = entry.CreationTime
 			}
 
+			rfcID, _, _ := mime.ParseThreadingHeaders(raw) // an email is compared with the files the last one with its ID added
+			if slices.ContainsFunc(pending, func(p pendingPstMessage) bool { return rfcID != "" && p.RFC822ID == rfcID }) && flushPending() {
+				summary.HardErrors = hardErrors
+				return summary, nil
+			}
 			pending = append(pending, pendingPstMessage{
+				RFC822ID:       rfcID,
 				Raw:            raw,
 				RawHash:        rawHash,
 				SourceMsgID:    sourceMsgID,
@@ -930,17 +978,7 @@ func importPstWithBatchSize(
 	}
 	finalMsg := fmt.Sprintf("folders:%d messages:%d", summary.FoldersImported, summary.MessagesProcessed)
 	if hardErrors {
-		// Thread what this run saved, since saving a message again can move
-		// it out of a conversation an earlier import joined.
-		if err := threadPstMessages(context.WithoutCancel(ctx), st, src.ID); err != nil {
-			log.Warn("failed to thread pst messages", "error", err)
-		}
-		// Keep the run's error count with the last safe cursor, so Sources
-		// shows a partial import rather than a failed one.
-		if err := st.UpdateSyncCheckpoint(syncID, &cp); err != nil {
-			log.Warn("failed to save final counts", "error", err)
-		}
-		if err := st.FailSync(syncID, fmt.Sprintf("completed with %d errors", cp.ErrorsCount)); err != nil {
+		if err := failPstRun(ctx, st, src.ID, syncID, &cp, fmt.Sprintf("completed with %d errors", cp.ErrorsCount), log); err != nil {
 			return summary, fmt.Errorf("fail sync: %w", err)
 		}
 		return summary, nil
@@ -990,6 +1028,24 @@ func finishPstThreads(ctx context.Context, st *store.Store, sourceID int64) erro
 		return fmt.Errorf("reconcile PST email threads: %w", err)
 	}
 	return nil
+}
+
+// failPstRun ends a run with errors. It first threads what the run saved, since
+// saving a message again can move it out of a conversation an earlier import
+// joined.
+func failPstRun(
+	ctx context.Context, st *store.Store, sourceID, syncID int64,
+	cp *store.Checkpoint, msg string, log *slog.Logger,
+) error {
+	if err := threadPstMessages(context.WithoutCancel(ctx), st, sourceID); err != nil {
+		log.Warn("failed to thread pst messages", "error", err)
+	}
+	// Keep the run's error count with the last safe cursor, so Sources shows a
+	// partial import rather than a failed one.
+	if err := st.UpdateSyncCheckpointContext(context.WithoutCancel(ctx), syncID, cp); err != nil {
+		log.Warn("failed to save final counts", "error", err)
+	}
+	return st.FailSyncContext(context.WithoutCancel(ctx), syncID, msg)
 }
 
 // walkPstFolders lets tests fail reading the folder tree, which a sound PST fixture can't.
@@ -1071,7 +1127,7 @@ func pstArchiveFingerprint(path string) (string, error) {
 	return hex.EncodeToString(sum[:6]), nil
 }
 
-func savePstCheckpoint(st *store.Store, syncID int64, file, archiveID string, folderIndex int, folderPath string, msgIndex int64, cp *store.Checkpoint) error {
+func savePstCheckpoint(ctx context.Context, st *store.Store, syncID int64, file, archiveID string, folderIndex int, folderPath string, msgIndex int64, cp *store.Checkpoint) error {
 	b, err := json.Marshal(pstCheckpoint{
 		File:        file,
 		ArchiveID:   archiveID,
@@ -1083,5 +1139,5 @@ func savePstCheckpoint(st *store.Store, syncID int64, file, archiveID string, fo
 		return fmt.Errorf("marshal checkpoint: %w", err)
 	}
 	cp.PageToken = string(b)
-	return st.UpdateSyncCheckpoint(syncID, cp)
+	return st.UpdateSyncCheckpointContext(context.WithoutCancel(ctx), syncID, cp)
 }

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/kit/textcut"
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/msgsegment"
 	"go.kenn.io/msgvault/internal/store"
@@ -146,8 +147,8 @@ func mapMessage(message *Message, conversationID, sourceID int64, channelNames m
 			ReceivedAt:      sql.NullTime{Time: message.Timestamp, Valid: !message.Timestamp.IsZero()},
 			Snippet:         sql.NullString{String: discordSnippet(body), Valid: body != ""},
 			SizeEstimate:    int64(len(raw)),
-			HasAttachments:  len(attachments) > 0,
-			AttachmentCount: len(attachments),
+			// Attachment replacement counts the rows that survive the import.
+			PreserveAttachmentStats: true,
 		},
 		BodyText:    body,
 		Metadata:    metadata,
@@ -200,11 +201,7 @@ func buildMessageMetadata(message *Message) messageMetadata {
 }
 
 func discordSnippet(text string) string {
-	runes := []rune(text)
-	if len(runes) > 100 {
-		return string(runes[:100])
-	}
-	return text
+	return textcut.PrefixRunes(text, 100)
 }
 
 var (

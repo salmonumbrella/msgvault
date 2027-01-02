@@ -24,7 +24,9 @@ import (
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/apiprotocol"
+	"go.kenn.io/msgvault/internal/cliarchive"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/daemonanalytics"
 	"go.kenn.io/msgvault/internal/daemonauth"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/providercredentials"
@@ -283,10 +285,10 @@ func TestOpenHTTPStoreDisabledAutoStartDoesNotStartDaemon(t *testing.T) {
 	assert.Contains(err.Error(), dataDir)
 	assert.Contains(err.Error(), "msgvault daemon start")
 
-	held, err := daemonOwnerLockHeld(dataDir)
+	held, err := cliarchive.DaemonOwnerLockHeld(dataDir)
 	require.NoError(err, "check daemon ownership")
 	assert.False(held, "disabled auto-start must leave daemon ownership free")
-	owner, err := claimServeOwnership(testCtx, c, "127.0.0.1", 8123, "v-test")
+	owner, err := claimServeOwnership(testCtx, c, 8123, "v-test")
 	require.NoError(err, "supervised serve should claim ownership")
 	require.NoError(owner.Close(), "release supervised ownership")
 }
@@ -413,7 +415,7 @@ func TestOpenHTTPStoreReportsFulfilledStartupCacheBuild(t *testing.T) {
 	dataDir := t.TempDir()
 	testCtx := withStoreResolverConfig(t, lifecycleTestConfig(dataDir))
 	waitCh := make(chan error)
-	var gotIntent startupCacheBuildIntent
+	var gotIntent daemonanalytics.Intent
 	stubStartServeBackgroundProcess(t, func(
 		_ *config.Config,
 		opts backgroundServeStartOptions,
@@ -438,7 +440,7 @@ func TestOpenHTTPStoreReportsFulfilledStartupCacheBuild(t *testing.T) {
 			Service: daemonService,
 			Version: Version,
 			Metadata: map[string]string{
-				runtimeStartupCacheBuildOutcome: string(startupCacheBuildOutcomeFulfilled),
+				runtimeStartupCacheBuildOutcome: string(daemonanalytics.OutcomeFulfilled),
 			},
 		})
 		require.NoError(t, err, "write fresh startup outcome")
@@ -457,15 +459,15 @@ func TestOpenHTTPStoreReportsFulfilledStartupCacheBuild(t *testing.T) {
 	var err error
 	captureStderrDuring(t, func() {
 		st, info, err = openHTTPStoreWithStartupCacheIntent(
-			testCtx, startupCacheBuildIntentDefault,
+			testCtx, daemonanalytics.IntentDefault,
 		)
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 
-	assert.Equal(startupCacheBuildIntentDefault, gotIntent)
+	assert.Equal(daemonanalytics.IntentDefault, gotIntent)
 	assert.True(info.StartedLocalDaemon)
-	assert.Equal(startupCacheBuildOutcomeFulfilled, info.StartupCacheBuildOutcome)
+	assert.Equal(daemonanalytics.OutcomeFulfilled, info.StartupCacheBuildOutcome)
 	assert.Equal(filepath.Join(dataDir, "serve.log"), info.DaemonLogPath)
 }
 
@@ -490,7 +492,7 @@ func TestWaitForStartupCacheBuildOutcomeWaitsAfterHTTPReadiness(t *testing.T) {
 			synctest.Sleep(50 * time.Millisecond)
 			updated := record
 			updated.Metadata = map[string]string{
-				runtimeStartupCacheBuildOutcome: string(startupCacheBuildOutcomeFulfilled),
+				runtimeStartupCacheBuildOutcome: string(daemonanalytics.OutcomeFulfilled),
 			}
 			_, _ = daemonRuntimeStore(dataDir).Write(updated)
 		}()
@@ -500,7 +502,7 @@ func TestWaitForStartupCacheBuildOutcomeWaitsAfterHTTPReadiness(t *testing.T) {
 		)
 		require.NoError(err)
 		require.NotNil(gotRT)
-		assert.Equal(startupCacheBuildOutcomeFulfilled, outcome)
+		assert.Equal(daemonanalytics.OutcomeFulfilled, outcome)
 	})
 }
 
@@ -520,11 +522,11 @@ func TestWaitForStartupCacheBuildOutcomeConsumesFatalResultAfterDaemonExit(t *te
 	require := require.New(t)
 	dataDir := t.TempDir()
 	c := lifecycleTestConfig(dataDir)
-	owner, err := claimServeOwnership(t.Context(), c, "127.0.0.1", 8123, "v-test")
+	owner, err := claimServeOwnership(t.Context(), c, 8123, "v-test")
 	require.NoError(err, "claim serve ownership")
 	record := owner.record
 	require.NoError(
-		owner.SetStartupCacheBuildOutcome(startupCacheBuildOutcomeFatal),
+		owner.SetStartupCacheBuildOutcome(daemonanalytics.OutcomeFatal),
 		"publish fatal startup outcome",
 	)
 	require.NoError(owner.Close(), "close serve ownership")
@@ -538,8 +540,8 @@ func TestWaitForStartupCacheBuildOutcomeConsumesFatalResultAfterDaemonExit(t *te
 	require.NoError(err,
 		"durable fatal outcome must win over the process-exit notification")
 	require.NotNil(gotRT)
-	assert.Equal(startupCacheBuildOutcomeFatal, outcome)
-	assert.Equal(startupCacheBuildOutcomeFatal, startupCacheBuildOutcomeFromRuntime(gotRT))
+	assert.Equal(daemonanalytics.OutcomeFatal, outcome)
+	assert.Equal(daemonanalytics.OutcomeFatal, startupCacheBuildOutcomeFromRuntime(gotRT))
 	_, statErr := os.Stat(durableStartupCacheBuildOutcomePath(dataDir, record))
 	assert.ErrorIs(statErr, os.ErrNotExist, "the parent must consume the one-shot result")
 }
@@ -653,7 +655,7 @@ func TestCommandAwareDaemonAutostartCancellationStopsStartedDaemon(t *testing.T)
 	}
 	t.Cleanup(func() { stopBackgroundServeStartupForRun = oldStop })
 
-	st, _, err := openHTTPStoreWithStartupCacheIntent(ctx, startupCacheBuildIntentDefault)
+	st, _, err := openHTTPStoreWithStartupCacheIntent(ctx, daemonanalytics.IntentDefault)
 	if st != nil {
 		t.Cleanup(func() { _ = st.Close() })
 	}
@@ -1436,7 +1438,7 @@ func TestWaitForUsableBackgroundRuntimeWaitsWhileChildInitializing(t *testing.T)
 	require.NoError(err, "write runtime record")
 
 	rt, lock, err := waitForUsableBackgroundRuntimeOrLaunchLock(
-		t.Context(), dataDir, config.DaemonAutoRestartNewer, 750*time.Millisecond, //nolint:kennlint // deadlinetest: the wait must expire while the live child has no usable endpoint
+		t.Context(), dataDir, config.DaemonAutoRestartNewer, 100*time.Millisecond, //nolint:kennlint // deadlinetest: the wait must expire while the live child has no usable endpoint
 	)
 	require.NoError(err, "wait should reach the timeout path without error")
 	assert.Nil(rt, "initializing child is not yet usable")

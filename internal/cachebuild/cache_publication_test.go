@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/identityindex"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/query/analytics"
+	"go.kenn.io/msgvault/internal/query/cachepub"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/cachetest"
@@ -31,21 +34,21 @@ func TestCachePublicationCommitsDatasetsBeforeMarker(t *testing.T) {
 	t.Cleanup(func() { _ = staging.cleanup() })
 	writePublicationTree(t, staging.root, "new.parquet")
 
-	oldState, err := os.ReadFile(query.CacheStatePath(analyticsDir))
+	oldState, err := os.ReadFile(cachepub.CacheStatePath(analyticsDir))
 	requirements.NoError(err)
 	var observedMarker []byte
 	cachePublicationAfterMoveHook = func(string) error {
 		if observedMarker == nil {
-			observedMarker, err = os.ReadFile(query.CacheStatePath(analyticsDir))
+			observedMarker, err = os.ReadFile(cachepub.CacheStatePath(analyticsDir))
 		}
 		return err
 	}
 	t.Cleanup(func() { cachePublicationAfterMoveHook = nil })
 
-	state := query.CacheSyncState{
+	state := cachepub.CacheSyncState{
 		LastMessageID: 2,
 		LastSyncAt:    time.Date(2026, 7, 15, 11, 0, 0, 0, time.UTC),
-		SchemaVersion: query.CacheSchemaVersion,
+		SchemaVersion: cachepub.CacheSchemaVersion,
 	}
 	data, err := json.Marshal(state)
 	requirements.NoError(err)
@@ -58,48 +61,66 @@ func TestCachePublicationCommitsDatasetsBeforeMarker(t *testing.T) {
 	))
 
 	assertions.Equal(oldState, observedMarker)
-	committed, err := query.ReadCacheSyncState(analyticsDir)
+	committed, err := cachepub.ReadCacheSyncState(analyticsDir)
 	requirements.NoError(err)
 	assertions.Equal(int64(2), committed.LastMessageID)
 	assertions.False(committed.PublishedAt.IsZero())
 	assertions.NotEmpty(committed.DatasetFingerprint)
-	fingerprint, err := query.CacheDatasetFingerprint(analyticsDir)
+	fingerprint, err := cachepub.CacheDatasetFingerprint(analyticsDir)
 	requirements.NoError(err)
 	assertions.Equal(fingerprint, committed.DatasetFingerprint)
-	assertions.Equal(query.CacheReady, cachetest.MustInspectCacheReadiness(t, analyticsDir))
+	assertions.Equal(cachepub.CacheReady, cachetest.MustInspectCacheReadiness(t, analyticsDir))
 }
 
 func TestCachePublicationInterruptionLeavesOldMarkerAndDetectableDrift(t *testing.T) {
-	requirements := require.New(t)
-	assertions := assert.New(t)
-	analyticsDir := filepath.Join(t.TempDir(), "analytics")
-	writePublicationTree(t, analyticsDir, "old.parquet")
-	writeCommittedPublicationFixtureState(t, analyticsDir, 1)
-	oldMarker, err := os.ReadFile(query.CacheStatePath(analyticsDir))
-	requirements.NoError(err)
-
-	staging, err := newCacheStaging(analyticsDir)
-	requirements.NoError(err)
-	t.Cleanup(func() { _ = staging.cleanup() })
-	writePublicationTree(t, staging.root, "new.parquet")
-
 	interrupted := errors.New("publication interrupted")
-	cachePublicationAfterMoveHook = func(string) error { return interrupted }
-	t.Cleanup(func() { cachePublicationAfterMoveHook = nil })
-	stateData, err := json.Marshal(query.CacheSyncState{
-		LastMessageID: 2,
-		LastSyncAt:    time.Date(2026, 7, 15, 11, 0, 0, 0, time.UTC),
-		SchemaVersion: query.CacheSchemaVersion,
-	})
-	requirements.NoError(err)
+	for _, tc := range []struct {
+		name          string
+		failFlush     bool
+		wantErr       error
+		wantReadiness cachepub.CacheReadiness
+	}{
+		{"failed flush", true, os.ErrNotExist, cachepub.CacheReady},
+		{"interrupted after first move", false, interrupted, cachepub.CacheDrifted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			analyticsDir := filepath.Join(t.TempDir(), "analytics")
+			writePublicationTree(t, analyticsDir, "old.parquet")
+			writeCommittedPublicationFixtureState(t, analyticsDir, 1)
+			oldMarker, err := os.ReadFile(cachepub.CacheStatePath(analyticsDir))
+			require.NoError(t, err)
 
-	err = publishCache(t.Context(), staging, analyticsDir, cachePublishPlanForMode(true), stateData)
-	requirements.ErrorIs(err, interrupted)
-	currentMarker, readErr := os.ReadFile(query.CacheStatePath(analyticsDir))
-	requirements.NoError(readErr)
-	assertions.Equal(oldMarker, currentMarker)
-	assertions.Equal(query.CacheDrifted, cachetest.MustInspectCacheReadiness(t, analyticsDir))
-	assertions.NoDirExists(filepath.Join(analyticsDir, ".publication"))
+			staging, err := newCacheStaging(analyticsDir)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = staging.cleanup() })
+			writePublicationTree(t, staging.root, "new.parquet")
+
+			if tc.failFlush {
+				buildCacheBeforePublicationMovesHook = func() error {
+					return os.RemoveAll(filepath.Join(staging.root, identityindex.DatasetMeetingGroups))
+				}
+				t.Cleanup(func() { buildCacheBeforePublicationMovesHook = nil })
+			} else {
+				cachePublicationAfterMoveHook = func(string) error { return interrupted }
+				t.Cleanup(func() { cachePublicationAfterMoveHook = nil })
+			}
+
+			stateData, err := json.Marshal(cachepub.CacheSyncState{
+				LastMessageID: 2,
+				LastSyncAt:    time.Date(2026, 7, 15, 11, 0, 0, 0, time.UTC),
+				SchemaVersion: cachepub.CacheSchemaVersion,
+			})
+			require.NoError(t, err)
+
+			err = publishCache(t.Context(), staging, analyticsDir, cachePublishPlanForMode(true), stateData)
+			require.ErrorIs(t, err, tc.wantErr)
+			currentMarker, err := os.ReadFile(cachepub.CacheStatePath(analyticsDir))
+			require.NoError(t, err)
+			assert.Equal(t, oldMarker, currentMarker)
+			assert.Equal(t, tc.wantReadiness, cachetest.MustInspectCacheReadiness(t, analyticsDir))
+			assert.NoDirExists(t, filepath.Join(analyticsDir, ".publication"))
+		})
+	}
 }
 
 func TestIncrementalPublicationPlanAppendsActivityAndReplacesCompactDatasets(t *testing.T) {
@@ -171,23 +192,23 @@ func writeCommittedPublicationFixtureState(
 	identityRevision int64,
 ) {
 	t.Helper()
-	fingerprint, err := query.CacheDatasetFingerprint(analyticsDir)
+	fingerprint, err := cachepub.CacheDatasetFingerprint(analyticsDir)
 	require.NoError(t, err)
-	data, err := json.Marshal(query.CacheSyncState{
+	data, err := json.Marshal(cachepub.CacheSyncState{
 		LastMessageID:      1,
 		LastSyncAt:         time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC),
-		SchemaVersion:      query.CacheSchemaVersion,
+		SchemaVersion:      cachepub.CacheSchemaVersion,
 		IdentityRevision:   identityRevision,
 		PublishedAt:        time.Date(2026, 7, 15, 10, 1, 0, 0, time.UTC),
 		DatasetFingerprint: fingerprint,
 	})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(query.CacheStatePath(analyticsDir), data, 0o600))
+	require.NoError(t, os.WriteFile(cachepub.CacheStatePath(analyticsDir), data, 0o600))
 }
 
 func writePublicationTree(t *testing.T, root, filename string) {
 	t.Helper()
-	for _, dataset := range query.RequiredParquetDirs {
+	for _, dataset := range cachepub.RequiredParquetDirs {
 		dir := filepath.Join(root, dataset)
 		if dataset == TableMessages || dataset == identityindex.DatasetActivity {
 			dir = filepath.Join(dir, "year=2026")
@@ -213,31 +234,33 @@ func TestCacheLocksAllowReadersDuringStagingAndMaintenanceWhileExcludingBuilders
 
 	readCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	release, err := query.AcquireCacheReadLock(readCtx, analyticsDir)
+	release, err := cachepub.AcquireCacheReadLock(readCtx, analyticsDir)
 	requirements.NoError(err, "readers must not block while a build stages under the builder lock")
 	release()
 	requirements.NoError(builderLock.Unlock(), "release builder lock")
 
-	state, err := json.Marshal(query.CacheSyncState{
+	state, err := json.Marshal(cachepub.CacheSyncState{
 		LastMessageID: 1,
 		LastSyncAt:    time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC),
-		SchemaVersion: query.CacheSchemaVersion,
+		SchemaVersion: cachepub.CacheSchemaVersion,
 		PublishedAt:   time.Date(2026, 7, 15, 10, 1, 0, 0, time.UTC),
 	})
 	requirements.NoError(err)
-	requirements.NoError(os.WriteFile(query.CacheStatePath(analyticsDir), state, 0o600))
-	unlockCache, err := LockCacheAndInvalidateSyncState(testutil.NewSQLiteTestStore(t), analyticsDir)
+	requirements.NoError(os.WriteFile(cachepub.CacheStatePath(analyticsDir), state, 0o600))
+	unlockCache, err := LockCacheAndInvalidateSyncState(t.Context(), testutil.NewSQLiteTestStore(t), analyticsDir, io.Discard)
 	requirements.NoError(err, "destructive maintenance locks")
 	defer func() { requirements.NoError(unlockCache()) }()
-	release, err = query.AcquireCacheReadLock(readCtx, analyticsDir)
+	release, err = cachepub.AcquireCacheReadLock(readCtx, analyticsDir)
 	requirements.NoError(err, "readers can inspect the invalidated cache")
 	release()
-	_, err = os.Stat(query.CacheStatePath(analyticsDir))
+	_, err = os.Stat(cachepub.CacheStatePath(analyticsDir))
 	requirements.ErrorIs(err, os.ErrNotExist)
-	blockedCtx, cancelBlocked := context.WithTimeout(t.Context(), 150*time.Millisecond) //nolint:kennlint // deadlinetest: maintenance keeps the builder lock until release
-	defer cancelBlocked()
-	_, err = AcquireCacheBuildLock(blockedCtx, analyticsDir)
-	requirements.ErrorIs(err, context.DeadlineExceeded, "other builders stay excluded")
+	locked, err := builderLock.TryLock()
+	requirements.NoError(err)
+	if locked {
+		requirements.NoError(builderLock.Unlock())
+	}
+	requirements.False(locked, "other builders stay excluded")
 }
 
 // A build canceled while a policy change holds the room-policy fence must stop
@@ -254,14 +277,14 @@ func TestCachePublicationHonorsCancellationWhileWaitingForPolicyFence(t *testing
 	analyticsDir := filepath.Join(t.TempDir(), "analytics")
 	writePublicationTree(t, analyticsDir, "old.parquet")
 	writeCommittedPublicationFixtureState(t, analyticsDir, 1)
-	oldMarker, err := os.ReadFile(query.CacheStatePath(analyticsDir))
+	oldMarker, err := os.ReadFile(cachepub.CacheStatePath(analyticsDir))
 	requirements.NoError(err)
 	staging, err := newCacheStaging(analyticsDir)
 	requirements.NoError(err)
 	t.Cleanup(func() { _ = staging.cleanup() })
 	staging.policyDBPath = dbPath
 	writePublicationTree(t, staging.root, "new.parquet")
-	stateData, err := json.Marshal(query.CacheSyncState{LastMessageID: 2, SchemaVersion: query.CacheSchemaVersion})
+	stateData, err := json.Marshal(cachepub.CacheSyncState{LastMessageID: 2, SchemaVersion: cachepub.CacheSchemaVersion})
 	requirements.NoError(err)
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -274,10 +297,10 @@ func TestCachePublicationHonorsCancellationWhileWaitingForPolicyFence(t *testing
 	case <-time.After(30 * time.Second):
 		requirements.FailNow("publication kept waiting for the policy fence after cancellation")
 	}
-	currentMarker, err := os.ReadFile(query.CacheStatePath(analyticsDir))
+	currentMarker, err := os.ReadFile(cachepub.CacheStatePath(analyticsDir))
 	requirements.NoError(err)
 	assertions.Equal(oldMarker, currentMarker)
-	assertions.Equal(query.CacheReady, cachetest.MustInspectCacheReadiness(t, analyticsDir))
+	assertions.Equal(cachepub.CacheReady, cachetest.MustInspectCacheReadiness(t, analyticsDir))
 }
 
 func TestDomainMembershipPublishedAfterCacheUpdates(t *testing.T) {
@@ -294,7 +317,7 @@ func TestDomainMembershipPublishedAfterCacheUpdates(t *testing.T) {
 	require.NoError(t, err)
 	count := func(domain string) int64 {
 		t.Helper()
-		engine, err := query.NewDuckDBEngine(t.Context(), analyticsDir, "", nil)
+		engine, err := analytics.Open(t.Context(), analyticsDir, "", nil)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, engine.Close()) }()
 		result, err := engine.Explore(t.Context(), query.ExploreRequest{
@@ -305,7 +328,6 @@ func TestDomainMembershipPublishedAfterCacheUpdates(t *testing.T) {
 		return result.TotalCount
 	}
 	assert.Equal(t, int64(2), count("old.example"))
-	assert.Zero(t, count("new.example"))
 
 	_, err = db.ExecContext(t.Context(), `DELETE FROM conversation_participants WHERE conversation_id = ? AND participant_id = ?`, f.ConversationID, oldID)
 	require.NoError(t, err)

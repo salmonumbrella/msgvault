@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -13,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"text/tabwriter"
 
 	"go.kenn.io/kit/agentsetup"
 	"go.kenn.io/kit/embedclient"
@@ -283,6 +280,7 @@ func setupVisualConsent(ctx context.Context, cfg *config.Config, st *store.Store
 			return false
 		}
 	}
+	policyFingerprint = vecCfg.MultimodalPolicyFingerprint(policyFingerprint)
 	fingerprint := vecCfg.MultimodalGenerationFingerprint()
 	for _, read := range []func(context.Context) (store.VisualGeneration, error){st.ActiveVisualGeneration, st.BuildingVisualGeneration} {
 		generation, err := read(ctx)
@@ -544,6 +542,12 @@ func peopleInferenceLane(cfg *config.Config, env setupEnvironment) laneStatus {
 		if err == nil && provider.Auth != peoplesweep.AuthNone && provider.Credential == peoplesweep.CredentialEnv {
 			env.reportMissingCredential(&lane, provider.CredentialEnv)
 		}
+		if err == nil && provider.Credential == peoplesweep.CredentialFile {
+			if _, err := peoplesweep.ReadFileCredential(provider.CredentialFile); err != nil {
+				lane.State = laneStatePending
+				lane.Reason += "; shared provider key file unavailable: " + err.Error()
+			}
+		}
 		if err == nil && provider.Credential == peoplesweep.CredentialStored {
 			profile, credentialErr := sweep.Profile()
 			if credentialErr == nil {
@@ -636,13 +640,8 @@ func liveMCPTools(cfg *config.Config) []string {
 	return tools
 }
 
-func writeLaneReport(w io.Writer, report laneReport, jsonOutput bool) error {
-	if jsonOutput {
-		encoder := jsontext.NewEncoder(w, jsontext.WithIndentPrefix(""), jsontext.WithIndent("  "))
-
-		return json.MarshalEncode(encoder, report, json.Deterministic(true))
-	}
-	table := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+func writeLaneReport(w io.Writer, report laneReport) error {
+	table := newTableWriter(w)
 	_, _ = fmt.Fprintln(table, "LANE\tSTATE\tPROVIDER\tMODEL\tCONSENT\tSCHEDULE")
 	for _, lane := range report.Lanes {
 		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n",

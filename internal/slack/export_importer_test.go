@@ -96,6 +96,9 @@ func TestImportSlackdumpPersistsSlackSemantics(t *testing.T) {
 	assert.EqualValues(1, total)
 	require.Len(results, 1)
 	assert.Equal(rootSourceID, results[0].SourceMessageID)
+	before, after := testutil.SearchAroundFTSRebuild(t, st, "alice@example.com")
+	assert.NotEmpty(before["alice@example.com"])
+	assert.Equal(before, after)
 }
 
 func TestImportSlackdumpNamesListedConversationsWithoutFolder(t *testing.T) {
@@ -243,6 +246,31 @@ func TestImportSlackdumpMarksMissingConversationRosterUnknown(t *testing.T) {
 	assert.JSONEq(t, `{"member_count_unknown":true}`, metadata)
 }
 
+// A later export can lack a group chat's roster. The archive then keeps the
+// recipients it stored before, so searching for them must keep working.
+func TestImportSlackdumpWithoutRosterKeepsRecipientSearch(t *testing.T) {
+	t.Parallel()
+	assert, require := assert.New(t), require.New(t)
+
+	root := copySlackdumpFixture(t)
+	st := testutil.NewTestStore(t)
+	opts := SlackdumpImportOptions{Me: "UALICE"}
+	_, err := ImportSlackdump(t.Context(), st, root, opts)
+	require.NoError(err)
+
+	require.NoError(os.WriteFile(
+		filepath.Join(root, "mpims.json"),
+		[]byte(`[{"id":"G002","name":"mpdm-alice--bob-1","is_group":true,"is_mpim":true,"is_private":true,"is_member":true}]`),
+		0o644,
+	))
+	_, err = ImportSlackdump(t.Context(), st, root, opts)
+	require.NoError(err)
+
+	before, after := testutil.SearchAroundFTSRebuild(t, st, "bob@example.com")
+	assert.Contains(before["bob@example.com"], "G002:1704326400.000004")
+	assert.Equal(before, after)
+}
+
 func TestImportSlackdumpUnknownRosterFailsParticipantPolicyClosed(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -306,6 +334,33 @@ func TestImportSlackdumpUsesCatalogMemberCountWithoutRoster(t *testing.T) {
 		SELECT COALESCE(CAST(metadata AS TEXT), '') FROM conversations
 		WHERE source_conversation_id = 'C001'`).Scan(&metadata))
 	assert.JSONEq(t, `{"member_count":7}`, metadata)
+}
+
+func TestImportSlackdumpRetriesFailedAttachmentCount(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	st := testutil.NewTestStore(t)
+	opts := SlackdumpImportOptions{Me: "UALICE", AttachmentsDir: t.TempDir()}
+	release := testutil.FailAttachmentCountUpdates(t, st)
+	_, err := ImportSlackdump(t.Context(), st, slackdumpFixture, opts)
+	require.ErrorContains(err, "forced attachment count failure")
+	release()
+
+	check := func(want int) {
+		t.Helper()
+		var has bool
+		var count, rows int
+		require.NoError(st.DB().QueryRowContext(t.Context(), `
+			SELECT has_attachments, attachment_count, (SELECT COUNT(*) FROM attachments WHERE message_id = messages.id)
+			FROM messages WHERE source_message_id = 'C001:1704067200.000001'`).Scan(&has, &count, &rows))
+		assert.Equal(t, want > 0, has)
+		assert.Equal(t, want, count)
+		assert.Equal(t, want, rows)
+	}
+	check(0)
+	_, err = ImportSlackdump(t.Context(), st, slackdumpFixture, opts)
+	require.NoError(err)
+	check(1)
 }
 
 func TestImportSlackdumpStoresDirectoryAndZIPAttachments(t *testing.T) {

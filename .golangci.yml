@@ -247,6 +247,14 @@ linters:
         description: Kit sleeptest, deadlinetest, and benchtest checks in tests.
         original-url: go.kenn.io/kit/lint
         settings:
+          enable: [packagesize]
+          packagesize:
+            max-lines: 100000
+            # Larger packages, until they are split. Then they get the general limit.
+            ceilings:
+              - go.kenn.io/msgvault/cmd/msgvault/cmd=300000
+              - go.kenn.io/msgvault/internal/api=200000
+              - go.kenn.io/msgvault/internal/store=300000
           benchtest:
             enabled: true
           disable:

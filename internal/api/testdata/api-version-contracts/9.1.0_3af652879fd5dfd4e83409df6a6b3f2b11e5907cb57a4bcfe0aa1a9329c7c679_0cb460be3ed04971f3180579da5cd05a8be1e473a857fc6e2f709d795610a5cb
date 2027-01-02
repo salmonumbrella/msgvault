@@ -1,0 +1,1 @@
+The message change feed accepts start=now, which older servers ignore.

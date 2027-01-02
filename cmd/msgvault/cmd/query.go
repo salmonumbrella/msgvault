@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/tui/termtext"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/httpretry"
 	"go.kenn.io/msgvault/internal/query"
 )
 
@@ -82,7 +84,7 @@ func runHTTPQuery(cmd *cobra.Command, sqlStr string) error {
 				}
 				reportedStartup = true
 			}
-			if !waitForRetry(cmd.Context(), 250*time.Millisecond) {
+			if !httpretry.Wait(cmd.Context(), 250*time.Millisecond) {
 				return fmt.Errorf("query: %w", cmd.Context().Err())
 			}
 			continue
@@ -187,16 +189,17 @@ func writeTable(
 		}
 	}
 
-	// Calculate column widths (min = header length)
+	// Calculate column widths (min = header length), measuring each value once
 	widths := make([]int, len(cols))
 	for i, col := range cols {
-		widths[i] = len(col)
+		widths[i] = termtext.DisplayWidth(col)
 	}
-	for _, row := range strRows {
-		for i, val := range row {
-			if len(val) > widths[i] {
-				widths[i] = len(val)
-			}
+	cellWidths := make([][]int, len(strRows))
+	for i, row := range strRows {
+		cellWidths[i] = make([]int, len(row))
+		for j, val := range row {
+			cellWidths[i][j] = termtext.DisplayWidth(val)
+			widths[j] = max(widths[j], cellWidths[i][j])
 		}
 	}
 
@@ -205,7 +208,7 @@ func writeTable(
 		if i > 0 {
 			_, _ = fmt.Fprint(w, "  ")
 		}
-		_, _ = fmt.Fprintf(w, "%-*s", widths[i], col)
+		_, _ = fmt.Fprint(w, padRight(col, widths[i]))
 	}
 	_, _ = fmt.Fprintln(w)
 
@@ -219,12 +222,12 @@ func writeTable(
 	_, _ = fmt.Fprintln(w)
 
 	// Print rows
-	for _, row := range strRows {
-		for i, val := range row {
-			if i > 0 {
+	for i, row := range strRows {
+		for j, val := range row {
+			if j > 0 {
 				_, _ = fmt.Fprint(w, "  ")
 			}
-			_, _ = fmt.Fprintf(w, "%-*s", widths[i], val)
+			_, _ = fmt.Fprint(w, val, strings.Repeat(" ", widths[j]-cellWidths[i][j]))
 		}
 		_, _ = fmt.Fprintln(w)
 	}

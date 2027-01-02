@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
+	"go.kenn.io/msgvault/internal/conversationpolicy"
 	attachmentexport "go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/mime"
+	"go.kenn.io/msgvault/internal/roomretention"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -104,7 +106,7 @@ func ImportSlackdump(
 		return nil, err
 	}
 
-	source, err := st.GetOrCreateSource(sourceTypeSlackdump, me.TeamID+":"+me.ID)
+	source, err := st.GetOrCreateSourceContext(ctx, sourceTypeSlackdump, me.TeamID+":"+me.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +116,7 @@ func ImportSlackdump(
 		summary.Duration = time.Since(started)
 	}()
 
-	syncID, err := st.StartSync(source.ID, sourceTypeSlackdump)
+	syncID, err := st.StartSyncContext(ctx, source.ID, sourceTypeSlackdump)
 	if err != nil {
 		return summary, err
 	}
@@ -139,9 +141,11 @@ func ImportSlackdump(
 		Progress:       opts.Progress,
 	}
 	importer.sourceID, importer.ownerID = source.ID, me.ID
+	// The run record stays complete after cancellation.
+	recordCtx := context.WithoutCancel(ctx)
 	defer func() {
 		if err != nil {
-			_ = scopedStore.FailSyncWithCheckpoint(syncID, err.Error(), slackdumpCheckpoint(summary))
+			_ = scopedStore.FailSyncWithCheckpointContext(recordCtx, syncID, err.Error(), slackdumpCheckpoint(summary))
 		}
 	}()
 
@@ -175,10 +179,6 @@ func ImportSlackdump(
 		if _, err = scopedStore.RefreshConversationPolicyIfNeeded(ctx, []int64{conversationID}, time.Now()); err != nil {
 			return summary, err
 		}
-		wasFull, err := scopedStore.ConversationFullEligibleContext(ctx, conversationID)
-		if err != nil {
-			return summary, err
-		}
 		var replyLinks [][2]string
 		before := summary.MessagesProcessed
 		cc := &convScope{
@@ -189,10 +189,19 @@ func ImportSlackdump(
 			opts:                   importer.opts,
 			toRecipients:           toRecipients,
 			filesHandledExternally: true,
+			indexStoredRows:        true,
 		}
 		cc.opts.MediaConversation = attachmentpolicy.Conversation{
 			Type:             conversationType(conversation),
 			ParticipantCount: participantCount,
+		}
+		cc.retention, err = roomretention.Tier(ctx, scopedStore, conversationID)
+		if err != nil {
+			return summary, err
+		}
+		if cc.retention == conversationpolicy.Skip {
+			summary.ConversationsProcessed++
+			continue
 		}
 		var folderExists bool
 		folderExists, err = export.walkMessages(*conversation, func(message *Message) error {
@@ -248,7 +257,7 @@ func ImportSlackdump(
 		if err != nil {
 			return summary, err
 		}
-		if !wasFull && isFull {
+		if cc.retention != conversationpolicy.Full && isFull {
 			userIDs := conversation.Members
 			if conversation.IsIM {
 				userIDs = []string{conversation.User, me.ID}
@@ -279,14 +288,14 @@ func ImportSlackdump(
 	if err = scopedStore.RecomputeConversationStatsContext(ctx, source.ID); err != nil {
 		return summary, err
 	}
-	if err = scopedStore.UpdateSyncCheckpoint(syncID, slackdumpCheckpoint(summary)); err != nil {
+	if err = scopedStore.UpdateSyncCheckpointContext(recordCtx, syncID, slackdumpCheckpoint(summary)); err != nil {
 		return summary, err
 	}
 	if err = export.Close(); err != nil {
 		return summary, fmt.Errorf("close Slackdump export %s: %w", inputPath, err)
 	}
 	exportClosed = true
-	if err = scopedStore.CompleteSync(syncID, ""); err != nil {
+	if err = scopedStore.CompleteSyncContext(recordCtx, syncID, ""); err != nil {
 		return summary, err
 	}
 	return summary, nil
@@ -580,9 +589,6 @@ func persistSlackdumpAttachments(
 	}
 	if err := st.ReplaceMessageSlackAttachmentsContext(ctx, messageID, refs); err != nil {
 		return fmt.Errorf("replace attachment rows: %w", err)
-	}
-	if err := st.RecomputeMessageAttachmentStatsContext(ctx, messageID); err != nil {
-		return fmt.Errorf("recompute attachment stats: %w", err)
 	}
 	return nil
 }
