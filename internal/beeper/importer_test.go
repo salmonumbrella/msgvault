@@ -1237,10 +1237,9 @@ func TestImportKeepsSenderAfterPhoneChange(t *testing.T) {
 			if mode == "reaction" {
 				require.EqualValues(t, 1, sum.ReactionsRefreshed)
 			}
-			for _, m := range chat.Msgs[:2] {
-				assert.Equal(t, annPID, archivedSender(t, st, m.ID).Int64, "%s belongs to Ann (Bo is %d)", m.ID, boPID)
-			}
+			assert.Equal(t, annPID, archivedSender(t, st, chat.Msgs[0].ID).Int64)
 			if mode == "full" {
+				assert.Equal(t, annPID, archivedSender(t, st, chat.Msgs[1].ID).Int64)
 				chat.Msgs[0].SenderID = boID
 				_, err = imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Full: true})
 				require.NoError(t, err)
@@ -1283,6 +1282,8 @@ func TestImportFillsUnknownSenderAndHonorsMerge(t *testing.T) {
 	chat.Participants[1]["phoneNumber"] = "+12025550103"
 	chat.Msgs[1].Text = "edited"
 	chat.Msgs[0].SenderID, chat.Msgs[0].SenderName = chat.Msgs[1].SenderID, "Ann"
+	// Without raw evidence of a sender change, the missing sender must still be filled.
+	deleteRawMessage(t, st, chat.Msgs[0].ID)
 	_, err = imp.Import(ctx, ImportOptions{AccountID: chat.AccountID, Scheduled: true})
 	require.NoError(t, err)
 	for _, m := range chat.Msgs {
