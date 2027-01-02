@@ -1262,8 +1262,7 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *w
 	// resumed keep-history walk, or re-anchored unfinished chat) fetches newer
 	// messages and refreshes archived replies before continuing older history.
 	fetchErrsBefore := sum.FetchErrors
-	// A keep-history walk continues before the recheck of recent messages, which
-	// can use up a run's limit every time and would then hold the walk back.
+	// A keep-history walk continues before the recheck of recent messages.
 	resumesKeepHistory := cs.Done && cs.walkUnfinished()
 	if cs.Newest != "" {
 		reconcileCutoff = cs.saveRecheckFrom(reconcileCutoff)
@@ -2315,7 +2314,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			existing[id] = stored.ID
 		}
 		reachedCutoff := false
-		processed := 0
+		savedBefore := sum.MessagesAdded + sum.MessagesUpdated
 		for i := range page.Items {
 			m := &page.Items[i]
 			if m.Timestamp.Before(cutoff) {
@@ -2358,9 +2357,10 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			if sum.Stopped {
 				return nil
 			}
-			processed++
 		}
-		cc.chargeBudget(processed)
+		// Each recheck starts at the newest page. Charging for skipped events
+		// could spend the limit on the same events every run.
+		cc.chargeBudget(int(sum.MessagesAdded + sum.MessagesUpdated - savedBefore))
 		if cc.opts.stopRequested() {
 			sum.Stopped = true
 			return nil

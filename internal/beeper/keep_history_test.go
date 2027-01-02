@@ -225,8 +225,7 @@ func TestReanchorKeepHistoryWalkResumesAfterChatReturns(t *testing.T) {
 		archivedSourceMessageIDs(t, imp, "new-0", "new-1", "new-2", "new-3"))
 }
 
-// Hidden events have no archived row, so each recheck of recent messages counts
-// them again. They must not hold back a walk that a limited run left behind.
+// Recent hidden events must not hold back a walk that a limited run left behind.
 func TestReanchorKeepHistoryWalkAdvancesUnderSameLimit(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)

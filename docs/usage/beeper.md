@@ -119,6 +119,7 @@ deletions, and reaction changes are captured. After a gap between syncs, it
 starts 24 hours before the newest chat activity the account's last complete sync
 saw. If `--limit` leaves a chat unchecked or partly checked, a later sync
 rechecks it from the same starting time, even if the chat has gone quiet.
+During this recheck, only messages added or updated count toward `--limit`.
 The recheck stops after 50 pages per chat. msgvault rewrites only messages
 that changed since they were archived and counts them as `updated` in the
 summary, while `added` counts only messages archived for the first time. Changes

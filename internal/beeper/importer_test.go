@@ -1060,6 +1060,86 @@ func requireChatNotVisited(t *testing.T, f *beepertest.Server, imp *Importer, ch
 	}
 }
 
+func TestImportLimitedProgress(t *testing.T) {
+	t.Parallel()
+	const chatID = "!progress:example.test"
+	now := time.Now().UTC().Truncate(time.Second)
+	opts := ImportOptions{AccountID: "signal", NoMedia: true, Limit: 20}
+
+	t.Run("stub", func(t *testing.T) {
+		f := beepertest.New(t)
+		f.PageSize = 20
+		ch := budgetTestChat(chatID, 45, now.Add(-time.Hour))
+		ch.Type = "group"
+		ch.Msgs[0].Mentions = []string{"@me:beeper.local"}
+		mine := &ch.Msgs[43]
+		mine.IsSender, mine.SenderID, mine.SenderName = true, "@me:beeper.local", "Test User"
+		f.AddChat(ch)
+		imp, st, done := coldPolicyImporter(t, f)
+		defer done()
+		settings := conversationpolicy.RecommendedSettings()
+		settings.Overrides = []conversationpolicy.Override{{
+			SourceType: "beeper", SourceIdentifier: "signal", ConversationID: chatID, Tier: conversationpolicy.Stub,
+		}}
+		_, err := st.ConfigureConversationPolicy(t.Context(), settings, now)
+		require.NoError(t, err)
+
+		for range 3 {
+			_, err := imp.Import(t.Context(), opts)
+			require.NoError(t, err)
+		}
+		requireArchivedSnippet(t, st, ch.Msgs[0].ID, ch.Msgs[0].Text)
+		require.Equal(t, 2, countBeeperMessages(t, imp))
+	})
+
+	t.Run("full", func(t *testing.T) {
+		f := beepertest.New(t)
+		f.PageSize = 20
+		ch := budgetTestChat(chatID, 101, now.Add(-2*time.Hour))
+		for i := 2; i < len(ch.Msgs); i += 3 {
+			ch.Msgs[i].Type = "REACTION"
+			ch.Msgs[i].LinkedMessageID = ch.Msgs[i-1].ID
+		}
+		f.AddChat(ch)
+		imp, _, done := newTestImporter(t, f)
+		defer done()
+
+		for range 15 {
+			sum, err := imp.Import(t.Context(), opts)
+			require.NoError(t, err)
+			require.LessOrEqual(t, sum.MessagesAdded+sum.MessagesUpdated, int64(opts.Limit+f.PageSize))
+		}
+		assert.Equal(t, 68, countBeeperMessages(t, imp))
+		cs := latestBeeperState(t, imp).Chats[chatID]
+		require.NotNil(t, cs)
+		assert.False(t, cs.walkUnfinished())
+		assert.Empty(t, cs.RecheckFrom)
+	})
+
+	t.Run("edit behind reactions", func(t *testing.T) {
+		f := beepertest.New(t)
+		f.PageSize = 20
+		ch := budgetTestChat(chatID, 22, now.Add(-time.Hour))
+		for i := 1; i < len(ch.Msgs); i++ {
+			ch.Msgs[i].Type = "REACTION"
+			ch.Msgs[i].LinkedMessageID = ch.Msgs[0].ID
+		}
+		f.AddChat(ch)
+		imp, st, done := newTestImporter(t, f)
+		defer done()
+		_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
+		require.NoError(t, err)
+		require.True(t, latestBeeperState(t, imp).Chats[chatID].Done)
+
+		ch.Msgs[0].Text = "edited"
+		for range 2 {
+			_, err := imp.Import(t.Context(), opts)
+			require.NoError(t, err)
+		}
+		requireArchivedSnippet(t, st, ch.Msgs[0].ID, "edited")
+	})
+}
+
 func TestImportResumesLimitedRecheck(t *testing.T) {
 	t.Parallel()
 	const chatID = "!edit:example.test"
