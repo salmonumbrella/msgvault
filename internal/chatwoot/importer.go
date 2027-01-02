@@ -189,18 +189,10 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 	if err != nil {
 		return nil, err
 	}
+	// Rebuild these each run so a failed read cannot outlive its delivery window.
+	delivery := make(map[string][]string)
 	for _, ref := range checks {
-		cs := state.Conversations[ref.ChatID]
-		if cs == nil {
-			cs = &conversationState{}
-			state.Conversations[ref.ChatID] = cs
-		}
-		if cs.Artifacts == nil {
-			cs.Artifacts = map[string]int64{}
-		}
-		if _, exists := cs.Artifacts[ref.SourceMessageID]; !exists {
-			cs.Artifacts[ref.SourceMessageID] = ref.SentAt.Unix()
-		}
+		delivery[ref.ChatID] = append(delivery[ref.ChatID], ref.SourceMessageID)
 	}
 	interval := opts.ReconcileInterval
 	if interval <= 0 {
@@ -282,7 +274,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 		if err = imp.checkpoint(ctx, syncID, state, sum); err != nil {
 			return sum, err
 		}
-		if err = imp.processSavedWork(ctx, source.ID, syncID, state, listed, visited, failures, opts, sum, &requests, budget); err != nil {
+		if err = imp.processSavedWork(ctx, source.ID, syncID, state, delivery, listed, visited, failures, opts, sum, &requests, budget); err != nil {
 			return sum, err
 		}
 		if state.Walk == "" || state.NextPage == 0 || requests >= budget || requests == before {
@@ -490,10 +482,9 @@ func (imp *Importer) enqueue(ctx context.Context, sourceID int64, state *syncSta
 	return nil
 }
 
-// processSavedWork rotates through conversations with pending history or live
-// artifacts, so a bounded run cannot starve any of them.
-func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int64, state *syncState, listed map[int64]Conversation, visited map[string]bool, failures map[string]error, opts ImportOptions, sum *ImportSummary, requests *int, budget int) error {
-	keys := make([]string, 0, len(state.Conversations))
+// Rotate saved work and delivery checks together so bounded runs cannot starve either.
+func (state *syncState) workKeys(delivery map[string][]string, visited map[string]bool) []string {
+	keys := make([]string, 0, len(state.Conversations)+len(delivery))
 	for key, cs := range state.Conversations {
 		if cs.idle() {
 			delete(state.Conversations, key)
@@ -504,6 +495,11 @@ func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int6
 			keys = append(keys, key)
 		}
 	}
+	for key := range delivery {
+		if !visited[key] && state.Conversations[key] == nil {
+			keys = append(keys, key)
+		}
+	}
 	slices.Sort(keys)
 	for index, key := range keys {
 		if key > state.LastSavedConversation {
@@ -511,7 +507,11 @@ func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int6
 			break
 		}
 	}
-	for _, key := range keys {
+	return keys
+}
+
+func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int64, state *syncState, delivery map[string][]string, listed map[int64]Conversation, visited map[string]bool, failures map[string]error, opts ImportOptions, sum *ImportSummary, requests *int, budget int) error {
+	for _, key := range state.workKeys(delivery, visited) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -524,6 +524,9 @@ func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int6
 			return errors.New("invalid Chatwoot saved conversation")
 		}
 		cs := state.Conversations[key]
+		if cs == nil {
+			cs = &conversationState{}
+		}
 		c, ok := listed[id]
 		if !ok {
 			*requests++
@@ -532,18 +535,23 @@ func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int6
 			case errors.Is(err, ErrNotFound):
 				// Deleted or no longer visible conversations cannot supply new history.
 				// Keep their archived records, and retire the unavailable work item.
-				cs = &conversationState{}
+				cs = nil
 				err = nil
 			case err == nil && (c.InboxID <= 0 || (c.AccountID != 0 && c.AccountID != imp.client.accountID)):
 				err = errors.New("chatwoot saved conversation scope mismatch")
 			case err == nil && c.InboxID != opts.InboxID:
 				// A moved conversation is discoverable under its new inbox. Retire
 				// this source's saved work while keeping its archived records.
-				cs = &conversationState{}
+				cs = nil
 			}
 		}
-		if err == nil && !cs.idle() {
-			err = imp.processConversation(ctx, sourceID, syncID, c, cs, state, opts, sum, requests, budget)
+		if err == nil && cs != nil {
+			err = imp.processConversation(ctx, sourceID, syncID, c, cs, delivery[key], state, opts, sum, requests, budget)
+		}
+		if cs == nil || cs.idle() {
+			delete(state.Conversations, key)
+		} else {
+			state.Conversations[key] = cs
 		}
 		if err != nil {
 			var fatal *fatalImportError
@@ -552,8 +560,6 @@ func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int6
 			}
 			failures[key] = fmt.Errorf("chatwoot conversation %d: %w", id, err)
 			sum.Partial = true
-		} else if cs.idle() {
-			delete(state.Conversations, key)
 		}
 		state.LastSavedConversation = key
 		visited[key] = true
@@ -564,12 +570,12 @@ func (imp *Importer) processSavedWork(ctx context.Context, sourceID, syncID int6
 	return nil
 }
 
-func (imp *Importer) processConversation(ctx context.Context, sourceID, syncID int64, c Conversation, cs *conversationState, state *syncState, opts ImportOptions, sum *ImportSummary, requests *int, budget int) error {
+func (imp *Importer) processConversation(ctx context.Context, sourceID, syncID int64, c Conversation, cs *conversationState, delivery []string, state *syncState, opts ImportOptions, sum *ImportSummary, requests *int, budget int) error {
 	if cs.Artifacts == nil {
 		cs.Artifacts = map[string]int64{}
 	}
-	artifactIDs := make([]int64, 0, len(cs.Artifacts))
-	for idText := range cs.Artifacts {
+	artifactIDs := make([]int64, 0, len(cs.Artifacts)+len(delivery))
+	for _, idText := range slices.AppendSeq(delivery, maps.Keys(cs.Artifacts)) {
 		id, err := strconv.ParseInt(idText, 10, 64)
 		if err != nil || id <= 0 || id >= openBound {
 			return errors.New("invalid Chatwoot artifact checkpoint")
@@ -581,7 +587,7 @@ func (imp *Importer) processConversation(ctx context.Context, sourceID, syncID i
 	if err := imp.walkConversation(ctx, sourceID, syncID, c, cs, state, opts, sum, requests, budget, handled); err != nil {
 		return err
 	}
-	artifactIDs = slices.DeleteFunc(artifactIDs, func(id int64) bool { return handled[id] })
+	artifactIDs = slices.DeleteFunc(slices.Compact(artifactIDs), func(id int64) bool { return handled[id] })
 	if len(cs.Pending) > 0 {
 		sum.Partial = true
 	}

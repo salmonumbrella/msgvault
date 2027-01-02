@@ -24,7 +24,7 @@ func TestLimitBoundsHistoryNotArtifactRefresh(t *testing.T) {
 	require := require.New(t)
 	messages := []map[string]any{}
 	for id := int64(901); id <= 902; id++ {
-		message := chatwootapi.Message(id, 1767225600+id, nil)
+		message := agentMessage(id, 1767225600+id, "Voice reply")
 		message["attachments"] = []any{map[string]any{
 			"id": id + 1000, "file_type": "audio", "content_type": "audio/ogg",
 			"data_url": fmt.Sprintf("https://chatwoot.example.com/audio-%d.ogg", id),
@@ -41,7 +41,7 @@ func TestLimitBoundsHistoryNotArtifactRefresh(t *testing.T) {
 	opts.Limit = 1
 	limited, err := importer.Import(t.Context(), opts)
 	require.NoError(err)
-	assert.Equal(2, limited.MessagesProcessed, "--limit bounds history, so every pending artifact is rechecked")
+	assert.Equal(2, limited.MessagesProcessed, "each pending audio reply is refreshed once even with a delivery check")
 	assert.False(limited.Partial)
 	conversation := savedState(t, st, source).Conversations["42"]
 	require.NotNil(conversation)
@@ -85,6 +85,57 @@ func TestHistoryHandlesSavedArtifactsOnce(t *testing.T) {
 			assert.Equal(tc.limit, strings.Count(strings.Join(requests, "\n"), "messages 42 902 903"), "history limits leave the second artifact for refresh")
 		})
 	}
+}
+
+func deniedDeliveryCheck(t *testing.T) (*Importer, *store.Source, *contractAPI) {
+	t.Helper()
+	reply := agentMessage(102, now().Add(-time.Hour).Unix(), "Can you confirm delivery?")
+	reply["status"] = "sent"
+	st := testutil.NewTestStore(t)
+	api := newContractAPI(t, 20, []map[string]any{reply})
+	imp, source := contractRegister(t, st, api)
+	_, err := imp.Import(t.Context(), ImportOptions{InboxID: 7})
+	require.NoError(t, err)
+	api.Hidden = map[int64]bool{42: true}
+	api.DeniedDetails = map[int64]bool{42: true}
+	return imp, source, api
+}
+
+func TestDeliveryCheckStaysOutOfCheckpoint(t *testing.T) {
+	t.Parallel()
+	imp, source, api := deniedDeliveryCheck(t)
+	var running *syncState
+	var readErr error
+	api.OnRequest = func(path string) {
+		if path == "/conversations/42" {
+			running, readErr = imp.resumeState(t.Context(), source.ID)
+		}
+	}
+	_, err := imp.Import(t.Context(), ImportOptions{InboxID: 7})
+	require.ErrorContains(t, err, "HTTP 401")
+	api.TakeRequests()
+	require.NoError(t, readErr)
+	require.NotNil(t, running)
+	assert.NotContains(t, running.Conversations, "42")
+	failed, err := imp.resumeState(t.Context(), source.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, failed.Conversations, "42")
+}
+
+// serial: swaps the package clock now.
+func TestDeniedDeliveryCheckExpires(t *testing.T) {
+	imp, _, _ := deniedDeliveryCheck(t)
+	opts := ImportOptions{InboxID: 7}
+	sum, err := imp.Import(t.Context(), opts)
+	require.ErrorContains(t, err, "HTTP 401")
+	assert.True(t, sum.Partial)
+
+	clock := now
+	now = func() time.Time { return clock().Add(24 * time.Hour) }
+	t.Cleanup(func() { now = clock })
+	sum, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assert.False(t, sum.Partial)
 }
 
 func TestSavedWorkAccessFailuresKeepHealthyProgress(t *testing.T) {
