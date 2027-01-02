@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/gcal"
+	"go.kenn.io/msgvault/internal/gcal/gcalmodel"
 )
 
 func TestFutureSeriesSplitAndDelete(t *testing.T) {
@@ -502,18 +503,29 @@ func TestFutureSplitValidatesGeneratedWritesBeforeTruncating(t *testing.T) {
 }
 
 func TestFutureSplitRejectsFieldsItCannotPreserve(t *testing.T) {
-	for _, raw := range []string{`{"conferenceData":{"conferenceId":"meeting"}}`, `{"colorId":"4"}`, `{"eventLabelId":"label-1"}`, `{"extendedProperties":{"private":{"key":"value"}}}`, `{"guestsCanInviteOthers":false}`} {
+	for _, raw := range []string{
+		`{"conferenceData":{"conferenceId":"meeting"}}`,
+		`{"colorId":"4"}`,
+		`{"eventLabelId":"label-1"}`,
+		`{"extendedProperties":{"private":{"key":"value"}}}`,
+		`{"guestsCanInviteOthers":false}`,
+		`{"attendeesOmitted":true,"attendees":[{"email":"guest@example.com"}]}`,
+	} {
 		t.Run(raw, func(t *testing.T) {
 			s, f, r := fixture(t)
 			start, end := *r.Event.Start, *r.Event.End
 			r.Action, r.EventID, r.Scope, r.OriginalStart = "update", "series", "future", "2026-10-03T09:00:00Z"
 			r.Event = gcal.EventInput{Summary: r.Event.Summary}
-			f.EventsByID["team@example.com"] = map[string]gcal.Event{"series": {ID: "series", Start: start, End: end, Recurrence: []string{"RRULE:FREQ=DAILY;COUNT=4"}, Raw: jsontext.Value(raw)}}
+			series, err := gcalmodel.DecodeEvent([]byte(raw))
+			require.NoError(t, err)
+			series.ID, series.Start, series.End = "series", start, end
+			series.Recurrence = []string{"RRULE:FREQ=DAILY;COUNT=4"}
+			f.EventsByID["team@example.com"] = map[string]gcal.Event{"series": series}
 			f.instances = []gcal.Event{{ID: "instance", RecurringEventID: "series", OriginalStartTime: gcal.EventDateTime{DateTime: start.DateTime.Add(24 * time.Hour)}, Start: gcal.EventDateTime{DateTime: start.DateTime.Add(24 * time.Hour)}, End: gcal.EventDateTime{DateTime: end.DateTime.Add(24 * time.Hour)}}}
-			_, err := s.Execute(t.Context(), r, nil)
+			_, err = s.Execute(t.Context(), r, nil)
+			assert.Empty(t, f.calls)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "manual series edit")
-			assert.Empty(t, f.calls)
 		})
 	}
 }
