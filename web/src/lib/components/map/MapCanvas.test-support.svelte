@@ -3,7 +3,7 @@
   import { onMount, untrack, type ComponentProps } from 'svelte';
   import type MapCanvas from './MapCanvas.svelte';
 
-  let { people, camera, selected, lasso, onSelect, onMove, onOpenPerson, onUnsupported, onFailed }: ComponentProps<typeof MapCanvas> = $props();
+  let { people, camera, selected, lasso, onSelect, onMove, onOpenPerson, onAddToGroup, onUnsupported, onFailed }: ComponentProps<typeof MapCanvas> = $props();
   const openedAt = untrack(() => camera);
   let asked = $state('');
 
@@ -23,6 +23,7 @@
   <button onclick={() => onSelect([1, 3])}>Draw round Ana and Suva</button>
   <button onclick={() => onSelect([1, 2])}>Draw round Lisbon</button>
   <button onclick={() => onOpenPerson(1)}>Open from the map</button>
+  <button onclick={() => onAddToGroup(people[0]!)}>Add from the card</button>
   <button onclick={onUnsupported}>Lose WebGL</button>
   <button onclick={onFailed}>Break the map</button>
 </section>

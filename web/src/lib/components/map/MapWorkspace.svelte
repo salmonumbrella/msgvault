@@ -18,6 +18,7 @@
   import { reportError } from '../../telemetry/actions';
   import { RowGeometry } from '../../theme/preferences.svelte';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
+  import AddToGroupDialog from './AddToGroupDialog.svelte';
   import type MapCanvas from './MapCanvas.svelte';
 
   interface Props {
@@ -40,6 +41,9 @@
   const rowHeight = new RowGeometry('--person-list-item-h');
   /** Zoom to selection goes no closer than about one town. */
   const SELECTION_ZOOM = 12;
+  /** The most people the server takes at once: store.MaxPersonBatch. */
+  const MAX_ADDED = 500;
+  const LIMIT = `Select up to ${MAX_ADDED} people to add them to a group.`;
   // Drawing takes a mouse, so a touch screen is offered All in view alone.
   const touch = new MediaQuery(MEDIA.touch);
 
@@ -57,6 +61,8 @@
   let lasso = $state(false);
   let selectOpen = $state(false);
   let selectionBar = $state<HTMLElement>();
+  /** Who the Add to group dialog is for: the selection, or the person whose card asked. */
+  let adding = $state.raw<'selection' | PlacedPerson | null>(null);
   let request: AbortController | undefined;
 
   const everyone = $derived(loaded?.people ?? []);
@@ -76,6 +82,7 @@
     `${selected.length.toLocaleString()} selected${hidden ? ` (${hidden.toLocaleString()} hidden by filter)` : ''}`,
   );
   const selecting = $derived(drawable && selected.length > 0);
+  const tooMany = $derived(selected.length > MAX_ADDED);
   // Without a map there is no view, so the list holds everyone shown.
   const rows = $derived([...(selecting ? selected : drawable ? inside : shown)].sort(listOrder));
   const mapped = $derived(drawable && everyone.length > 0);
@@ -282,7 +289,7 @@
       {/if}
       {#if mapped}
         <!-- Outlives the bar, so the first count is announced. -->
-        <span class="kit-sr-only" role="status" aria-label="Selection status">{summary}</span>
+        <span class="kit-sr-only" role="status" aria-label="Selection status">{summary}{tooMany ? `. ${LIMIT}` : ''}</span>
       {/if}
     </div>
   </div>
@@ -299,16 +306,18 @@
         {#if selected.length}
           <div class="map-page__selection kit-popover-card" bind:this={selectionBar}>
             <span class="map-page__count">{summary}</span>
-            <!-- Wraps as one, so neither button is left on a line of its own. -->
+            {#if tooMany}<span>{LIMIT}</span>{/if}
+            <!-- Wraps apart from the count, so the buttons stay together as far as they fit. -->
             <div class="map-page__selection-actions">
               <Button size="sm" surface="soft" label="Zoom to selection" onclick={() => canvas?.fit(selected, true, SELECTION_ZOOM)} />
+              {#if !tooMany}<Button size="sm" surface="soft" label="Add to group" onclick={() => (adding = 'selection')} />{/if}
               <Button size="sm" surface="soft" label="Clear selection" onclick={clearSelection} />
             </div>
           </div>
         {/if}
         <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
           camera={chosen.length ? null : savedView.value} {ringID} {selected} {lasso} above={() => selectionBar?.offsetHeight ?? 0}
-          onSelect={select} onMove={moved} {onOpenPerson}
+          onSelect={select} onMove={moved} {onOpenPerson} onAddToGroup={(person) => (adding = person)}
           onUnsupported={() => (drawable = false)} onFailed={fail} />
       {/if}
       {#if listShown}
@@ -323,6 +332,12 @@
       {/if}
     {/if}
   </div>
+  {#if adding}
+    <!-- The live selection, so that a second try leaves out people a reload dropped. -->
+    <AddToGroupDialog {client} people={adding === 'selection' ? selected : [adding]}
+      label={adding === 'selection' ? summary : adding.display_name}
+      onstale={() => void load()} onclose={() => (adding = null)} />
+  {/if}
 </main>
 
 <style>
@@ -382,6 +397,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: center;
     gap: var(--control-gap);
   }
 
@@ -393,7 +409,6 @@
     right: var(--space-3);
     left: var(--space-3);
     width: fit-content;
-    justify-content: center;
     margin-inline: auto;
     padding: var(--space-2) var(--space-3);
     grid-area: 1 / 1 / 2 / 2;
