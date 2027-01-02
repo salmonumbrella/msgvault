@@ -1,4 +1,5 @@
 import { localDateStr, monthLabels } from '@kenn-io/kit-ui';
+import { civilDateLabel } from '../timeline/format';
 import { formatShortDate } from '../util/format';
 
 // Mirrors PartialDate.Validate (internal/store/partialdate.go): year 1–9999,
@@ -92,13 +93,17 @@ type PartialDateParts = { year?: number; month?: number; day?: number };
  */
 export function readablePartialDate(value: string | PartialDateParts | null | undefined): string {
   if (!value) return '';
-  let date: PartialDateParts | undefined = typeof value === 'string' ? undefined : value;
+  let date: PartialDateParts;
   if (typeof value === 'string') {
-    const match = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(canonicalDate(value));
-    if (!match) return value.trim();
-    date = { year: Number(match[1]), month: match[2] ? Number(match[2]) : undefined, day: match[3] ? Number(match[3]) : undefined };
+    const parts = profileParts(canonicalDate(value));
+    if (!parts) return value.trim();
+    const [year, month, day] = parts;
+    date = { year, month, day };
+  } else date = value;
+  if (!date.year) {
+    if (!date.month || !date.day) return typeof value === 'string' ? value.trim() : '';
+    return civilDateLabel(formatPartialDate({ ...date, year: 2000 }), '2000');
   }
-  if (!date?.year) return '';
   const month = date.month ? MONTHS[date.month - 1] : '';
   if (!month) return String(date.year);
   if (!date.day) return `${month} ${date.year}`;

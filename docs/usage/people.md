@@ -727,13 +727,13 @@ both accept a date or RFC3339 timestamp.
 
 [Person briefs](/docs/usage/people-briefs/) summarize recent chat and text
 messages with citations. The guide covers enrollment, generation, reading in
-**People** **Details** or the TUI, refresh timing, and saved versions.
+**People → Dossier** or the TUI, refresh timing, and saved versions.
 For email-only contacts, [enable verified email](../configuration.md#peoplesweepbrief).
 
 ## Keep a person’s follow-ups in view
 
 Enable the [Kata connection](../configuration.md#integrationskata) to see live
-todos on a person's **Details** tab in **People**. You can create or unlink
+todos on a person's **Dossier** tab in **People**. You can create or unlink
 tasks there; to link existing tasks, use the
 [CLI](../cli-reference.md#person-agenda) or API. Editing and completing tasks
 happens in Kata. Tasks stay in Kata, and this connection requires Kata API

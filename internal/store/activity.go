@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/store/activityrecord"
+	"go.kenn.io/msgvault/internal/store/dbcore"
 )
 
 // ActivityProjectionPendingContext reports queued or unscanned messages that
@@ -115,6 +116,31 @@ func (s *Store) reconcilePersonActivityStateTx(
 	return nil
 }
 
+// recomputePersonActivityTx refreshes materialized events and contact state
+// after participant bindings change during a save, split, or confirmed link.
+// Automatic bindings leave that to the activity projector.
+func (s *Store) recomputePersonActivityTx(
+	ctx context.Context, tx *loggedTx, identityRevision int64, personIDs ...int64,
+) error {
+	accountRevision, err := dbcore.AccountIdentityRevision(ctx, tx)
+	if err != nil {
+		return err
+	}
+	revisions := activityrecord.Revisions{
+		IdentityRevision: identityRevision, AccountIdentityRevision: accountRevision,
+	}
+	contactIDs, err := s.reclassifyPersonActivityTx(ctx, tx, personIDs, revisions)
+	if err != nil {
+		return err
+	}
+	for _, personID := range contactIDs {
+		if err := activityrecord.RecomputeContact(ctx, s.coreTx(tx), s.ActivityRules(), personID, revisions, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // reclassifyPersonActivityTx starts from the affected people and indexed
 // participant/message edges and non-member event links. Membership-only events
 // stay outside the identity transaction, even when their old evidence is direct.
@@ -170,8 +196,13 @@ func (s *Store) reclassifyPersonActivityTx(
 	}
 	rewrites := make([]activityRewrite, 0, len(candidates))
 	contactPeople := make(map[int64]struct{}, len(personIDs))
-	for _, personID := range personIDs {
-		contactPeople[personID] = struct{}{}
+	// Merges and splits reconcile both people even when all evidence is gone.
+	// A save or link only adds bindings. Use the old and new direct links
+	// below so we neither create empty state nor clear an unrelated dirty mark.
+	if len(personIDs) > 1 {
+		for _, personID := range personIDs {
+			contactPeople[personID] = struct{}{}
+		}
 	}
 	for _, candidate := range candidates {
 		old, err := activityrecord.LoadEvent(ctx, bound, candidate.MessageID)

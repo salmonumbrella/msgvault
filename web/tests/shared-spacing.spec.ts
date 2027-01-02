@@ -715,7 +715,7 @@ test.describe('form picker focus', () => {
         await installDirectoryReviewArchive(page);
         await page.route('**/api/v1/organizations**', route => route.fulfill({ json: { organizations: [], total: 0, limit: 50, offset: 0 } }));
         await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'relationships', directoryPersonID: 7 })));
-        await page.getByRole('radio', { name: 'Details', exact: true }).click();
+        await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
         await page.getByRole('button', { name: 'Add job…', exact: true }).click();
       }
       const trigger = page.getByRole('button', { name: new RegExp(`^${picker}:`) });
@@ -834,7 +834,7 @@ test('brief sentences keep visible word spacing', async ({ page }) => {
     ]
   } }));
   await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'relationships', directoryPersonID: 7 })));
-  await page.getByRole('radio', { name: 'Details', exact: true }).click();
+  await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
   const first = page.getByRole('button', { name: 'First sentence.', exact: true });
   const second = page.getByRole('button', { name: 'Second sentence.', exact: true });
   await expect(first).toBeVisible();

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-29
+last_edited: 2027-01-01
 title: Open loops
 description: See which conversations still wait on your reply, and which replies you are waiting on.
 ---
@@ -25,7 +25,7 @@ oldest first. Each row shows how long the wait has lasted, the person, the
 subject, and the ID of the message that started the wait. To read that message,
 run `msgvault show-message <id>`.
 
-In the Web UI, open a saved person in **People** and select **Details**. The
+In the Web UI, open a saved person in **People** and select **Dossier**. The
 **Open loops** section counts that person's loops and starts with the five
 longest-waiting. **Show more** expands the list to 200 loops. Select it again
 to load the next 200. Selecting a loop opens its message. If **Check more**
@@ -209,7 +209,7 @@ Only the owner can use loops. Delegated agent tokens and remote clients can't.
   1,000 messages it hasn't seen before, oldest conversations first, and saves
   what it learned. If it stops early, the list notes that more history remains
   (`coverage_incomplete` in JSON). Run the command again to continue, or select
-  **Check more** in the **Details** card under **People**. The same thing
+  **Check more** under **Open loops** on the person's **Dossier** tab. The same thing
   happens when a request runs out of time.
 - **Unreadable messages are counted, not hidden.** If a stored email can't be
   parsed, the list reports how many it skipped, because a reply in one of them

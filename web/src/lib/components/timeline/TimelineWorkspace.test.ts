@@ -5,6 +5,7 @@ import type { TimelineResult } from '../../api/generated/models';
 import { parseExploreURLState } from '../../explore/state.svelte';
 import { TimelineController } from '../../timeline/controller.svelte';
 import { entries, golden } from '../../timeline/fixtures.test-support';
+import PersonHistory from '../people/PersonHistory.svelte';
 import TimelineWorkspace from './TimelineWorkspace.svelte';
 
 type Responder = (url: URL, request: Request) => Response | Promise<Response>;
@@ -50,6 +51,74 @@ function row(text: string | RegExp): HTMLElement {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('embedded person timeline', () => {
+  function history(result: Partial<TimelineResult>) {
+    const onOpenDay = vi.fn();
+    const fetchFn = vi.fn<typeof fetch>(async () => Response.json(only({ mode: 'relationship', ...result })));
+    render(PersonHistory, { client: createAPIClient(fetchFn), reference: 'person:7', name: 'Avery Example', onOpenDay });
+    return { fetchFn, onOpenDay };
+  }
+
+  it('loads one person without the page controls, heading, brief or agenda', async () => {
+    const { fetchFn } = history({
+      person: { name: 'Avery Example', brief: { text: 'A brief' }, agenda: ['Confirm dates'] },
+      history: [entries[1]!],
+    });
+    await screen.findByText('A conversation preview');
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const url = new URL((fetchFn.mock.calls[0]![0] as Request).url);
+    expect(url.pathname).toBe('/api/v1/timeline');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ mode: 'relationship', with: 'person:7' });
+    expect(screen.queryByRole('main')).toBeNull();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByText('Avery Example')).toBeNull();
+    expect(screen.queryByText('A brief')).toBeNull();
+    expect(screen.queryByText('Confirm dates')).toBeNull();
+  });
+
+  it('shows a personal empty title for a brief alone', async () => {
+    history({ person: { name: 'Avery Example', brief: { text: 'A brief' } } });
+    expect(await screen.findByText('Nothing with Avery Example yet')).toBeTruthy();
+  });
+
+  it('shows a neutral empty title when meetings may be missing', async () => {
+    history({ calendar_warnings: [{ ref: 'evt:90', reason: 'recurrence rule is not supported' }] });
+    expect(await screen.findByText('No activity to show')).toBeTruthy();
+  });
+
+  it('retries while indexing and stops once the embedded history is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const result = { activity_uninitialized: true };
+    const { fetchFn } = history(result);
+    await screen.findByText('No activity to show');
+    result.activity_uninitialized = false;
+    await vi.advanceTimersByTimeAsync(10_000);
+    await screen.findByText('Nothing with Avery Example yet');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('omits Around on every row and limits day actions to activity conversations and meetings', async () => {
+    history({ history: [entries[1]!, entries[4]!], upcoming: [entries[0]!], open_loops: [entries[3]!] });
+    await screen.findByText('Authored daily note');
+    expect(screen.queryByRole('button', { name: 'Around' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Messages on/ })).toHaveLength(1);
+  });
+
+  const time = new Date(2026, 9, 13, 0, 5).toISOString();
+  const timezone = time >= '2026-10-13T10:00:00Z' ? 'Pacific/Kiritimati' : 'Pacific/Honolulu';
+  const meeting = { ...entries[0]!.meeting!, all_day: true, start_date: '2026-10-23' };
+  it.each([
+    { day: 'browser day across time zones', entry: { ...entries[1]!, time }, label: 'Oct 13', date: '2026-10-13' },
+    { day: 'calendar date of an all-day meeting', entry: { ...entries[0]!, meeting }, label: 'Oct 23', date: '2026-10-23' },
+  ])('opens Messages on the $day', async ({ entry, label, date }) => {
+    const { onOpenDay } = history({ timezone, history: [entry] });
+    await fireEvent.click(await screen.findByRole('button', { name: `Messages on ${label}` }));
+    expect(onOpenDay).toHaveBeenCalledWith(date);
+  });
 });
 
 describe('TimelineWorkspace', () => {

@@ -190,6 +190,10 @@ export async function installMixedArchive(
       },
     }),
   );
+  // A person opens on their timeline; these fixtures hold nothing for it.
+  await page.route(/\/api\/v1\/timeline(\?|$)/, (route) => route.fulfill({
+    json: { mode: 'relationship', now: '2026-01-03T12:00:00Z', timezone: 'UTC', timezone_is_default: false, window: { from: '2026-01-03', to: '2026-01-03' } },
+  }));
   await page.route('**/api/v1/participants/search', (route) =>
     route.fulfill({
       json: {

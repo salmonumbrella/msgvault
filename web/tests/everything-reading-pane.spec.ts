@@ -630,7 +630,7 @@ test('keeps the message time clear of the menu beside a long sender on a phone',
     id: 42, conversation_id: 7, subject: 'Garden plans',
     body: 'Please send the revised budget by Friday.',
     from: 'Mira Alexandra Example With A Very Long Sender Name <mira@example.com>', to: ['team@example.com'],
-    sent_at: '2026-07-18T12:00:00Z', message_type: 'email', has_attachments: false, attachments: []
+    sent_at: '2026-07-18T12:00:00Z', message_type: 'email', has_attachments: false, attachments: [], from_participant_id: 12
   };
   await page.route('**/api/session', route => route.fulfill({ json: { auth_mode: 'loopback', https: false, plain_http_warning: false } }));
   await page.route('**/api/v1/explore', route => route.fulfill({ json: {
@@ -649,6 +649,10 @@ test('keeps the message time clear of the menu beside a long sender on a phone',
   const timeBox = (await time.boundingBox())!;
   const menuBox = (await menu.boundingBox())!;
   expect(timeBox.x + timeBox.width <= menuBox.x || timeBox.y >= menuBox.y + menuBox.height).toBe(true);
+  // A linked sender is a button, which has to draw its own ellipsis.
+  expect(await card.getByRole('button', { name: /^Mira Alexandra/ }).evaluate(el =>
+    ({ cut: el.scrollWidth > el.clientWidth, overflow: getComputedStyle(el).textOverflow })
+  )).toEqual({ cut: true, overflow: 'ellipsis' });
 });
 
 test('aligns the Kata link with the issue title', async ({ page }) => {

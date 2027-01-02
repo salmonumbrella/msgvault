@@ -17,11 +17,11 @@
   import { messageCount } from '../../util/format';
   import PossibleDuplicates from './PossibleDuplicates.svelte';
   import type { DirectoryReviewController } from '../../directory/review-controller.svelte';
-  import PersonPage from './PersonPage.svelte';
-  import { RELATIONSHIP_DAY_HISTORY_KEY, relationshipDayHistory } from '../../relationships/reader-history';
+  import PersonPage, { type PersonSection } from './PersonPage.svelte';
+  import { RELATIONSHIP_DAY_HISTORY_KEY, relationshipDayHistory, relationshipReaderHistory } from '../../relationships/reader-history';
   import type { ComponentProps } from 'svelte';
 
-  type PageProps = Omit<ComponentProps<typeof PersonPage>, 'directory' | 'onRecordDeleted' | 'onSplitCommitted' | 'onIdentityChange' | 'onBack' | 'onReconcilePersonMerge' | 'details' | 'selectedDate' | 'domainYear' | 'sort' | 'filenameQuery' | 'mimeFamilies'>;
+  type PageProps = Omit<ComponentProps<typeof PersonPage>, 'directory' | 'onRecordDeleted' | 'onSplitCommitted' | 'onIdentityChange' | 'onBack' | 'onReconcilePersonMerge' | 'section' | 'detailsOpen' | 'selectedDate' | 'domainYear' | 'sort' | 'filenameQuery' | 'mimeFamilies'>;
   let { reviews, onDuplicatesChanged, directory, urlState, restorationEpoch = 0, onNavigate, onReplaceNavigation, onDraftNavigation, onShowAllChange, ...page }:
     PageProps & { reviews: DirectoryReviewController; onDuplicatesChanged: () => void; directory: DirectoryController; urlState: ExploreURLState; restorationEpoch?: number; onReplaceNavigation: (patch: Partial<ExploreURLState>) => void;
       onNavigate: (patch: Partial<ExploreURLState>) => void; onDraftNavigation: (patch: Partial<ExploreURLState>) => void; onShowAllChange: (value: boolean) => void } = $props();
@@ -46,7 +46,13 @@
   const selection = new ExploreSelectionState();
   let root = $state<HTMLElement>();
   let narrow = $state(false);
-  let details = $state(false);
+  // A history entry with a chosen day or open message opens on Messages, so Back restores it.
+  function openingSection(target: string | null): PersonSection {
+    return target?.startsWith('domain:') || relationshipDayHistory(window.history.state, 'relationships', target)
+      || relationshipReaderHistory(window.history.state, 'relationships', target) ? 'messages' : 'timeline';
+  }
+  let section = $state<PersonSection>(untrack(() => openingSection(page.target)));
+  let detailsOpen = $state(false);
   let selectedDate = $state<string | null>(null);
   let domainYear = $state<number | null>(null);
   let fileSort = $state<FileSearchSort>({ field: 'occurred_at', direction: 'desc' });
@@ -56,7 +62,7 @@
   // Each history entry keeps its own day: Back restores that entry's day, even for the same target.
   $effect(() => { void page.target; untrack(() => selectedDate = relationshipDayHistory(window.history.state, 'relationships', page.target)); });
   $effect(() => { const target = untrack(() => page.target); window.history.replaceState({ ...window.history.state, [RELATIONSHIP_DAY_HISTORY_KEY]: selectedDate && target ? { target, date: selectedDate } : undefined }, ''); });
-  $effect(() => { void (selectedProfileID ?? target); untrack(() => { domainYear = null; details &&= controller.target === target && controller.detail !== null; filenameQuery = ''; mimeFamilies = []; }); });
+  $effect(() => { void (selectedProfileID ?? target); untrack(() => { domainYear = null; if (controller.target !== target || controller.detail === null) { section = openingSection(target); detailsOpen = false; } filenameQuery = ''; mimeFamilies = []; }); });
   const saved = $derived(urlState.relationshipSaved);
   let filterOpen = $state(false);
   const sort = $derived(urlState.relationshipSort);
@@ -295,7 +301,7 @@
   {#if soloPerson !== null && directory.selectedPersonID !== soloPerson}
     <section class="solo"><p role="status">Loading person…</p><Button label="Back to People" onclick={close} /></section>
   {:else}
-  <PersonPage {...page} {directory} bind:details bind:selectedDate bind:domainYear bind:sort={fileSort} bind:filenameQuery bind:mimeFamilies
+  <PersonPage {...page} {directory} bind:section bind:detailsOpen bind:selectedDate bind:domainYear bind:sort={fileSort} bind:filenameQuery bind:mimeFamilies
     onRecordDeleted={(deletedID) => void peopleDeleted([deletedID])}
     onSplitCommitted={async (context) => { onDuplicatesChanged(); onReplaceNavigation({ directoryPersonID: context.sourcePersonID }); await directory.reconcilePersonSplit(context); await controller.reconcilePersonMerge(controller.personMergeContextSnapshot()); }}
     onReconcilePersonMerge={(context, participantsLinked, success) => participantsLinked ? refreshProfiles() : reconcilePersonMerge(context, success)}

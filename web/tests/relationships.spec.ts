@@ -162,6 +162,7 @@ test('Display controls the active person Messages columns and reader position', 
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/?workspace=relationships');
   await page.getByRole('grid', { name: 'People results' }).getByText('Alice Example').click();
+  await page.getByRole('radio', { name: 'Messages', exact: true }).click();
   const grid = page.getByRole('grid', { name: 'Messages results' });
   await expect(grid.getByText('Team Chat')).toBeVisible();
   await expect(grid.getByRole('columnheader', { name: 'Size' })).toHaveCount(0);
@@ -221,6 +222,7 @@ test('People facet and person Back restore the list and close the reader', async
   // Opening a person from the ranked list drives the controller and shows
   // the timeline for that cluster.
   await list.getByText('Alice Example').click();
+  await page.getByRole('radio', { name: 'Messages', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Alice Example' })).toBeVisible();
   const timeline = page.getByRole('grid', { name: 'Messages results' });
   await expect(timeline.getByText('Subject line')).toBeVisible();
@@ -326,6 +328,7 @@ for (const facet of ['person', 'domain'] as const) {
     if (facet === 'domain') await page.getByRole('radio', { name: 'Domains', exact: true }).click();
     const label = facet === 'person' ? 'Alice Example' : 'example.com';
     await page.getByRole('grid', { name: 'People results' }).getByText(label, { exact: true }).click();
+    await page.getByRole('radio', { name: 'Messages', exact: true }).click();
     const calendar = page.getByRole('region', { name: 'Relationship activity calendar' });
     await calendar.getByRole('button', { name: 'Previous relationship year' }).click();
     const day = calendar.getByRole('button', { name: '2 messages on Jul 18, 2025' }).filter({ visible: true });
@@ -352,6 +355,7 @@ test('person messages keep their kind icon on hover at phone width', async ({ pa
   await page.setViewportSize({ width: 390, height: 844 });
   await prepare(page);
   await page.goto(`/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'relationships', relationshipTarget: 'cluster:1' }))}`);
+  await page.getByRole('radio', { name: 'Messages', exact: true }).click();
   const row = page.getByRole('grid', { name: 'Messages results' }).getByRole('row').filter({ hasText: 'Subject line' });
   const kind = row.locator('.cell--kind');
   await expect(kind).toBeVisible();
@@ -394,11 +398,13 @@ for (const facet of ['person', 'domain'] as const) {
       if (width === 420) await setTemporaryDensity(page, 'Comfortable');
       if (facet === 'domain') await page.getByRole('radio', { name: 'Domains', exact: true }).click();
       await page.getByRole('grid', { name: 'People results' }).getByText(facet === 'person' ? 'Alice Example' : 'example.com', { exact: true }).click();
+      await page.getByRole('radio', { name: 'Messages', exact: true }).click();
       const grid = page.getByRole('grid', { name: 'Messages results' });
       const primary = page.locator('.results-split > [data-split-pane] > [data-pane="primary"]');
       const secondary = page.locator('.results-split > [data-split-pane] > [data-pane="secondary"]');
       await expect(grid.getByText('Synthetic subject 1', { exact: true })).toBeVisible();
-      await page.getByRole('group', { name: 'Person page' }).evaluate(element => element.scrollTo(0, element.scrollHeight));
+      // The whole page scrolls on a phone; elsewhere the section column does.
+      await page.locator('.person-page, .person-page .section').evaluateAll(elements => elements.forEach(element => element.scrollTo(0, element.scrollHeight)));
       await expect(grid.locator('[data-row-key]').first()).toBeInViewport();
 
       const rowHeight = (await grid.locator('[data-row-key]').first().boundingBox())!.height;
@@ -436,6 +442,7 @@ for (const [width, height] of [[1440, 900], [420, 900], [1280, 720]]) {
     await page.setViewportSize({ width, height });
     await prepare(page);
     await page.goto(`/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'relationships', relationshipTarget: 'cluster:1' }))}`);
+    await page.getByRole('radio', { name: 'Messages', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Relationship activity calendar' })).toBeVisible();
     await page.getByRole('group', { name: 'Person page' }).hover();
     await page.mouse.wheel(0, 700);
@@ -623,6 +630,7 @@ test('People history and reload restore participant scope without a message quer
     await route.fulfill({ json: { rows: [{ ...messageRow, title: 'Alias activity', kind: 'message', message_type: 'email', conversation_type: 'email', source_identifier: 'archive@example.com', source_type: 'gmail', participant_labels: ['Alice Alias'], participant_ids: [2], attachment_count: 0, attachment_size: 0, deleted_from_source: false, match: {} }], total_count: 1, cache_revision: 'cache-relationships', search_provenance: {} } });
   });
   await page.goto(`/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'relationships', identityQuery: 'alice', relationshipTarget: 'cluster:1', filters: [{ dimension: 'participant', values: ['2'] }] }))}`);
+  await page.getByRole('radio', { name: 'Messages', exact: true }).click();
   await expect(page.getByRole('grid', { name: 'Messages results' }).getByText('Alias activity')).toBeVisible();
   await page.getByRole('radio', { name: 'Files', exact: true }).click();
   await expect(page.getByText('notes.pdf', { exact: true })).toBeVisible();
@@ -633,6 +641,7 @@ test('People history and reload restore participant scope without a message quer
   await page.goBack();
   await expect.poll(async () => (await exploreHistoryState(page)).filters).toEqual([{ dimension: 'participant', values: ['2'] }]);
   await page.reload();
+  await page.getByRole('radio', { name: 'Messages', exact: true }).click();
   await expect(page.getByRole('grid', { name: 'Messages results' }).getByText('Alias activity')).toBeVisible();
   expect(requests.at(-1)?.filters).toEqual([{ dimension: 'participant', values: ['2'] }]);
   expect(requests.at(-1)).not.toHaveProperty('query');
@@ -708,6 +717,7 @@ for (const close of ['Escape', 'Back to People']) {
     await expect(list).toBeHidden();
     const back = page.getByRole('button', { name: 'Back to People', exact: true });
     await expect.configure({ soft: true }).poll(() => page.locator('.body').evaluate(element => element.contains(document.activeElement))).toBe(true);
+    await page.getByRole('radio', { name: 'Messages', exact: true }).click();
 
     const messages = page.getByRole('grid', { name: 'Messages results' });
     await expect(messages.getByText('Team Chat')).toBeVisible();
@@ -726,6 +736,7 @@ for (const close of ['Escape', 'Back to People']) {
       await expect(list).toBeFocused();
       await page.keyboard.press('Home');
       await page.keyboard.press('Enter');
+      await page.getByRole('radio', { name: 'Messages', exact: true }).click();
       await messages.focus();
       await page.keyboard.press('Home');
       await page.keyboard.press('ArrowDown');
@@ -750,7 +761,6 @@ test('missing saved profiles keep Back to People on narrow screens', async ({ pa
   await page.setViewportSize({ width: 640, height: 900 });
   await page.route('**/api/v1/people/999', route => route.fulfill({ status: 404, json: { message: 'Person not found' } }));
   await page.goto(`/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'relationships', directoryPersonID: 999 }))}`);
-  await expect(page.getByRole('radio', { name: 'Details', exact: true })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Back to People', exact: true }).click();
   await expect(page.getByRole('grid', { name: 'People results' })).toBeVisible();
 });
@@ -853,6 +863,7 @@ test('People calendar day survives an Action items archived-meeting round trip',
   } }));
   await page.goto('/?workspace=relationships');
   await page.getByRole('grid', { name: 'People results' }).getByText('Alice Example').click();
+  await page.getByRole('radio', { name: 'Messages', exact: true }).click();
   const day = page.getByRole('button', { name: '2 messages on Jul 18, 2026' }).filter({ visible: true });
   await day.click();
   await expect(day).toHaveAttribute('aria-pressed', 'true');
@@ -880,6 +891,7 @@ test('a person Messages row at the bottom of the page opens on the first click',
   await prepare(page);
   await page.goto('/?workspace=relationships');
   await page.getByRole('grid', { name: 'People results' }).getByText('Alice Example').click();
+  await page.getByRole('radio', { name: 'Messages', exact: true }).click();
   await expect(page.getByRole('button', { name: '2 messages on Jul 18, 2026' }).filter({ visible: true })).toBeVisible();
   const grid = page.getByRole('grid', { name: 'Messages results' });
   await expect(grid).toHaveAttribute('aria-busy', 'false');
@@ -899,6 +911,7 @@ for (const change of ['filter', 'sort', 'show-all'] as const) {
     await page.route('**/api/v1/conversations/21**', route => route.fulfill({ json: { id: 21, anchor_id: 1, has_before: false, has_after: false, total: 1, messages: [{ id: 1, conversation_id: 21, subject: 'Subject line', message_type: 'email', from: 'Alice Example', to: [], sent_at: '2026-07-18T09:00:00Z', body: 'Email body', snippet: 'Email body', attachments: [] }] } }));
     await page.goto('/?workspace=relationships');
     await page.getByRole('grid', { name: 'People results' }).getByText('Alice Example').click();
+    await page.getByRole('radio', { name: 'Messages', exact: true }).click();
     const grid = page.getByRole('grid', { name: 'Messages results' });
     const day = page.getByRole('button', { name: '2 messages on Jul 18, 2026' }).filter({ visible: true });
     if (change === 'filter') {
@@ -961,6 +974,7 @@ test('People list keys stay in that grid while Messages is open', async ({ page 
   await page.goto('/?workspace=relationships');
   const list = page.getByRole('grid', { name: 'People results' });
   await list.getByText('Alice Example').click();
+  await page.getByRole('radio', { name: 'Messages', exact: true }).click();
   const messages = page.getByRole('grid', { name: 'Messages results' });
   await expect(messages.getByText('Subject line')).toBeVisible();
   const active = await messages.getAttribute('aria-activedescendant');

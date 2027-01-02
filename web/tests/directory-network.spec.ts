@@ -19,7 +19,7 @@ test('Directory Network keeps desktop and phone section geometry and opens organ
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(directoryURL(42));
   await expect(page.getByRole('heading', { name: 'Archive Person' })).toBeVisible();
-  await page.getByRole('radio', { name: 'Details', exact: true }).click();
+  await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
 
   const network = page.getByRole('region', { name: 'Network', exact: true });
   await expect(network.locator('.summary')).not.toHaveText(/Loading/);

@@ -20,8 +20,8 @@
   import { narrowTimeFilters } from '../../explore/group-context';
   import type { MeetingRef } from '../../api/generated/models';
 
-  let { client, identityScope, target, predicate, period = null, onOpenPerson, onOpenMeeting, onOpenFiles, onOpenSettings, onClearPeriod, onFiltersChange, onMessagesTableChange }:
-    { client: APIClient; identityScope: TimelineScope; target: string; predicate: ExplorePredicate; period?: { after: string; before: string } | null;
+  let { client, identityScope, target, predicate, period = null, hidden = false, onOpenPerson, onOpenMeeting, onOpenFiles, onOpenSettings, onClearPeriod, onFiltersChange, onMessagesTableChange }:
+    { client: APIClient; identityScope: TimelineScope; target: string; predicate: ExplorePredicate; period?: { after: string; before: string } | null; hidden?: boolean;
       onOpenPerson?: (id: number) => void; onOpenMeeting?: (meeting: MeetingRef) => void;
       onMessagesTableChange?: (table: MessagesTable | undefined) => void;
       onOpenFiles: () => void; onFiltersChange: (filters: ExploreFilter[]) => void; onClearPeriod: () => void; onOpenSettings?: (category?: string) => void } = $props();
@@ -31,7 +31,9 @@
   const exploreState = new ExploreState(null);
   let resultsWidth = $state(0);
   let readingTitle = $state('');
+  // A hidden list takes no keys, from here or from the app shell.
   $effect(() => {
+    if (hidden) return;
     onMessagesTableChange?.({ state: exploreState, loader, openRow: (row) => navigate({ selectedRow: row.key }), get resultsWidth() { return resultsWidth; }, get readingTitle() { return readingTitle; } });
     return () => onMessagesTableChange?.(undefined);
   });
@@ -84,7 +86,7 @@
   });
   $effect(() => { if (exploreState.current.selectedRow !== restoredRow) restoredBounds = undefined; });
   function escape(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || !exploreState.current.selectedRow || appShortcuts.activeScope() !== ROOT_SCOPE) return;
+    if (hidden || event.key !== 'Escape' || !exploreState.current.selectedRow || appShortcuts.activeScope() !== ROOT_SCOPE) return;
     if ((event.target as Element | null)?.closest('input, textarea, select, [contenteditable]') || document.querySelector('.kit-popover-card')) return;
     closeReadingPane();
     event.preventDefault();

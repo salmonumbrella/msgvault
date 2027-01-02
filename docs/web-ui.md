@@ -21,7 +21,7 @@ deletions, or people edits you make in one place show up in the others.
 | What happened on a day, or lately with one person? | Timeline |
 | Who have I been in contact with? | People |
 | Where is an attachment, image, or video? | Files |
-| What do I know about this person? | People → Details |
+| What do I know about this person? | People → Details and Dossier |
 | Which identity matches or profile facts need my decision? | People: Possible duplicates or Facts |
 | Can I return to this search later? | Saved views in the sidebar |
 | Did sync, enrichment, or indexing finish? | Status dot, Past runs, and Sources |
@@ -115,8 +115,10 @@ without TLS. `HttpOnly` and `SameSite=Strict` do not encrypt that traffic.
 
 ## Messages and search
 
-At 640px or narrower, message rows display the sender and time, the subject,
-and a one-line preview, while conversation rows show their participants. Group
+At 640px or narrower, and wherever the message table is too narrow for its
+columns, such as beside a person's details, message rows display the sender and
+time, the subject, and a one-line preview, while conversation rows show their
+participants. Group
 rows show the name, item count, size, and latest date. **Columns** still
 controls which parts appear.
 
@@ -483,25 +485,38 @@ saved profiles in bulk, select them from the list.
 
 When you sort **People** by **Closest**, the list also shows any keep-in-touch list or custom frequency and any due status for saved people. Open **Filter** and choose **Keep in touch** to narrow the ranked People list to people who are overdue, due within 0–3660 UTC days (including overdue), on no list, or with an unknown due date. To use the **Keep in touch** filter, sort by **Closest** and clear search, **Saved**, and profile filters; unsaved clusters have no cadence. **Due date updating** marks stale cadence without claiming a current due date.
 
-Selecting a person or domain opens three tabs: **Messages**, **Files**, and
-**Details**. **Messages** uses the same table and reader as the Messages
-workspace. A person's events and meetings appear when an account owner
-attended, while email and chat keep their participant scope. **Details** holds
-contact fields, custom attributes, Work, Connections, Network, Open loops,
-Tasks, Facts, Last time we talked, Meetings, and Linked addresses.
-To save an observed person,
-select **Save** in the header. Selecting the avatar also opens **Details**, as
-does the name of a domain or an observed person. Selecting a saved person's
-name renames them. **Merge with…** beside the person's menu lets you find
-another saved profile or observed person. For a saved profile, **Files** covers all
-bound identities, while **Messages** and the calendar open its first observed
-identity cluster. Profiles without archived activity open directly on
-**Details**.
+Selecting a person opens their **Timeline**, even if you have no history with
+them yet. Their page has these sections:
+
+- **Timeline** shows your history together: conversations, meetings, daily
+  notes, and open loops. People filters don't narrow it. Beside a past
+  conversation or meeting, **Messages on Oct 13** shows that day in
+  **Messages**. **Timeline** lists the newest 40 daily conversation
+  entries, 20 meetings, and 15 notes; **Messages** has the older conversations.
+- **Messages** has the Activity calendar above the same table and reader as the
+  Messages workspace. A person's events and meetings appear when an account
+  owner attended, while email and chat keep their participant scope.
+- **Details** holds contact fields, custom attributes, and Linked addresses. On
+  a wide page it has no tab and stays beside the others.
+- **Files** lists the files you exchanged.
+- **Dossier** holds Last time we talked, Tasks, Open loops, Work, Connections,
+  Network, Facts, and Meetings. Only saved people have it.
+
+A domain opens on **Messages**, with **Files** and **Details** beside it.
+
+To save an observed person, select **Save** in the header; until then,
+**Details** holds only Linked addresses. Selecting the avatar also takes you to
+**Details**, as does the name of a domain or an observed person. Selecting a
+saved person's name renames them. **Merge with…** beside the person's menu lets you find
+another saved profile or observed person. For a saved profile, **Timeline** and
+**Files** cover all bound identities, while **Messages** and the calendar open
+its first observed identity cluster, so a day opened from **Timeline** can be
+missing messages from another identity.
 
 The Activity calendar opens to the latest active year, showing the first month
 of contact beside its title. Select a day to narrow **Messages** and its
-conversation reader. **Details** keeps that day selected; select the day again
-or choose **Clear date** to restore the shared date filters. Editing a message
+conversation reader. Every tab except **Files** keeps that day selected; select
+the day again or choose **Clear date** to restore the shared date filters. Editing a message
 filter also clears the selected day without copying its bounds to **Files**.
 People and domains use your browser's local time zone, and domain days count
 individual sent messages, including chats that span several days. Calendars
@@ -528,14 +543,25 @@ and two date fields, **Last contacted after** and **Last contacted before**.
 Each active filter appears as a chip with a remove button. The **Sort** menu
 orders profiles by **Most recent**, **Name**, or **Least recently contacted**.
 
-When you select a saved profile, msgvault opens **Messages** and the calendar
-if the person has archived activity, or **Details** if they do not. Each field
-value has its own row that you can click to edit. Below the existing values,
-the add line offers **Add phone**, **Add email**, **Add address**, **Add
-birthday**, and **More fields**. Once a phone, email, or address kind is
-filled, it moves into **More fields**. After you fill in a birthday, open
-**Date** in **More fields** to edit dates. Removing a value asks for
-confirmation and keeps the row visible until the save succeeds.
+In **Details**, click a value's row to edit it, or select **Add** beside a label
+to add another value.
+
+- **Labels.** Select the label beside an email, phone, or postal address, or
+  **+ label** if it has none, and choose **Work**, **Home**, **Other**, or, for
+  a phone, **Mobile**.
+- **Copy and remove.** Open the menu at the end of a row for **Copy** and
+  **Remove**. Selecting an email or phone also copies it. A field with several
+  text values shows them as chips, each with its own remove button. Removing a
+  value asks for confirmation and keeps it visible until the save succeeds.
+- **Primary values.** **Make primary** in the same menu moves a contact value or
+  address to the top of its kind.
+- **Dates.** Dates read in words, such as "May 14, 1990". A yearly date
+  such as a birthday shows **Today** or a countdown such as **in 15d** when it
+  is 30 days away or less.
+
+Under the groups, **Add phone**, **Add email**, **Add address**, and **Add
+birthday** appear for whichever of those the person lacks. **More fields** lists
+the other fields that have no group yet.
 
 When you add or edit a postal address, msgvault checks that profile locally
 and shows a possible match and its source. It recognizes Ave, St, Rd, Blvd,
@@ -555,7 +581,7 @@ opens them. **History** lists merges first, followed by names, email and phone,
 and each field, with earlier values folded under each group. Sensitive
 attributes stay hidden until you reveal them.
 
-Below the profile fields, **Work** and **Connections** keep employment and
+In **Dossier**, **Work** and **Connections** keep employment and
 typed relationships editable. Use each row's **⋯** menu to edit, end, or delete
 a job, mark it primary, or edit or delete a connection. **Add job** can create
 an employer directly in its Organization picker. If the person has current jobs
@@ -596,7 +622,7 @@ decisions. Merging two saved profiles requires choosing a survivor and then
 confirming the refreshed pair. **Evidence and notes** keeps the reviewed
 details and decision note beside the pair.
 
-Open **Facts** in a person's **Details** to inspect claims, evidence, and
+Open **Facts** in a person's **Dossier** to inspect claims, evidence, and
 decisions. **Claims** opens first, and choosing a field shows its saved value
 above its claims. **Claim Details** links to the decision and sources. Scored
 decisions display the claim score and its maximum, with each score part in

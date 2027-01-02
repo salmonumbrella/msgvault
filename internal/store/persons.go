@@ -186,12 +186,17 @@ func (s *Store) createPersonFromComponentTx(
 			return nil, false, err
 		}
 	}
+	var identityRevision int64
 	if created || bindingsChanged {
-		if _, err := s.bumpIdentityRevisionContext(ctx, tx); err != nil {
+		identityRevision, err = s.bumpIdentityRevisionContext(ctx, tx)
+		if err != nil {
 			return nil, false, err
 		}
 	}
 	if bindingsChanged {
+		if err := s.recomputePersonActivityTx(ctx, tx, identityRevision, personID); err != nil {
+			return nil, false, err
+		}
 		if err := s.coalescePersonSweepPeopleTx(ctx, tx, []int64{personID}); err != nil {
 			return nil, false, err
 		}

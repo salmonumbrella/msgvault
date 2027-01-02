@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -2543,7 +2543,7 @@ consent and failure recovery.
 ### Open loops
 
 These owner-only routes back `msgvault loops`, the Open loops section in
-People Details, and the MCP loop tools. See [Open loops](usage/open-loops.md)
+People → Dossier, and the MCP loop tools. See [Open loops](usage/open-loops.md)
 for what counts as a loop.
 
 `GET /api/v1/loops` lists loops, oldest first. Optional query parameters are

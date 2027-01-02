@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 
-	"go.kenn.io/msgvault/internal/store/activityrecord"
-	"go.kenn.io/msgvault/internal/store/dbcore"
 	"go.kenn.io/msgvault/internal/store/dbschema"
 	"go.kenn.io/msgvault/internal/store/personmerge"
 )
@@ -429,15 +427,7 @@ func (s *Store) splitPersonMergeOnce(
 		if err != nil {
 			return err
 		}
-		accountRevision, err := dbcore.AccountIdentityRevision(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if err := s.recomputePersonSplitActivityTx(
-			ctx, tx, request.SourcePersonID, newPersonID, activityrecord.Revisions{
-				IdentityRevision: identityRevision, AccountIdentityRevision: accountRevision,
-			},
-		); err != nil {
+		if err := s.recomputePersonActivityTx(ctx, tx, identityRevision, request.SourcePersonID, newPersonID); err != nil {
 			return err
 		}
 		if err := s.bumpSplitPersonsTx(ctx, tx, request.SourcePersonID, newPersonID, newUID, request.Actor); err != nil {
@@ -2509,27 +2499,4 @@ func (s *Store) getPersonSplitTx(
 		return nil, fmt.Errorf("get person split %d: %w", splitID, err)
 	}
 	return &split, nil
-}
-
-// recomputePersonSplitActivityTx reclassifies materialized activity from its
-// native participant evidence after bindings are divided. Messages remain
-// immutable; only the derived activity links and contact aggregates change.
-func (s *Store) recomputePersonSplitActivityTx(
-	ctx context.Context,
-	tx *loggedTx,
-	sourceID, newPersonID int64,
-	revisions activityrecord.Revisions,
-) error {
-	contactIDs, err := s.reclassifyPersonActivityTx(
-		ctx, tx, []int64{sourceID, newPersonID}, revisions,
-	)
-	if err != nil {
-		return err
-	}
-	for _, personID := range contactIDs {
-		if err := activityrecord.RecomputeContact(ctx, s.coreTx(tx), s.ActivityRules(), personID, revisions, true); err != nil {
-			return err
-		}
-	}
-	return nil
 }

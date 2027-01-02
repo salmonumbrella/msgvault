@@ -6,6 +6,7 @@
 :root,
 :root[data-density="compact"] {
   --row-height: 36px;
+  --table-stacked-row-height: 72px;
   --table-header-height: 34px;
   --control-height: 32px;
   --density-block-padding: 4px;
@@ -14,6 +15,7 @@
 
 :root[data-density="comfortable"] {
   --row-height: 46px;
+  --table-stacked-row-height: 80px;
   --table-header-height: 36px;
   --control-height: 38px;
   --density-block-padding: 8px;
@@ -24,12 +26,12 @@
 @media (max-width: 640px) {
   :root,
   :root[data-density="compact"] {
-    --table-row-height: 72px;
+    --table-row-height: var(--table-stacked-row-height);
     --table-short-row-height: 58px;
   }
 
   :root[data-density="comfortable"] {
-    --table-row-height: 80px;
+    --table-row-height: var(--table-stacked-row-height);
     --table-short-row-height: 66px;
   }
 }

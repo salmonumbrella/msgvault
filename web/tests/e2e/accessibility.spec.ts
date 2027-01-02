@@ -10,7 +10,7 @@ import { sourceStatus } from '../../src/lib/jobs/fixtures.test-support';
 async function openPersonFacts(page: Page): Promise<void> {
   await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'relationships', directoryPersonID: 42 })));
   await expect(page.getByRole('radio', { name: 'Messages', exact: true })).toBeVisible();
-  await page.getByRole('radio', { name: 'Details', exact: true }).click();
+  await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
   await page.getByRole('region', { name: 'Facts', exact: true }).getByRole('button', { name: 'Show', exact: true }).click();
 }
 
@@ -212,6 +212,7 @@ for (const theme of ['light', 'dark'] as const) {
       await assertNoViolations(page, `Relationships list ${theme}/${density}`);
       await relationshipList.getByText('Archive Person').click();
       await expect(page.getByRole('heading', { name: 'Archive Person' })).toBeVisible();
+      await page.getByRole('radio', { name: 'Messages', exact: true }).click();
       const relationshipTimeline = page.getByRole('grid', { name: 'Messages results' });
       await expect(relationshipTimeline.locator('[data-row-key]').first()).toBeVisible();
       await assertNoViolations(page, `Relationships timeline ${theme}/${density}`);
@@ -222,7 +223,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByRole('button', { name: 'Open archive-photo.png' })).toBeVisible();
       await assertNoViolations(page, `Person media ${theme}/${density}`);
       await page.getByRole('radio', { name: 'Messages' }).click();
-      await expect(relationshipTimeline).toBeVisible();
+      await expect(relationshipTimeline.locator('[data-row-key]').first()).toBeVisible();
       await relationshipTimeline.focus();
       await page.keyboard.press('Enter');
       await expect(page.getByRole('complementary', { name: /Reading pane/ })).toBeVisible();
@@ -321,7 +322,7 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-const PERSON_SECTIONS = ['Messages', 'Files', 'Details'];
+const PERSON_SECTIONS = ['Timeline', 'Messages', 'Details', 'Files', 'Dossier'];
 
 for (const theme of ['light', 'dark'] as const) {
   test(`${theme} Directory filters and every person section have no axe violations`, async ({ page }) => {
@@ -350,12 +351,13 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(tab).toBeChecked();
       await assertNoViolations(page, `Person ${section} ${theme}`);
     }
+    // The loop ends on Dossier, where Network is.
     for (const depth of [2, 3]) {
       await detail.getByRole('radio', { name: `${depth} steps` }).click();
       const network = detail.getByRole('region', { name: `Network at ${depth} steps` });
       await expect(network).toHaveAttribute('aria-busy', 'false');
       await expect(network.getByRole('button', { name: 'Shared Organization' })).toBeVisible();
-      await assertNoViolations(page, `Person Details ${depth} steps ${theme}`);
+      await assertNoViolations(page, `Person Dossier ${depth} steps ${theme}`);
     }
   });
 
@@ -375,7 +377,7 @@ for (const theme of ['light', 'dark'] as const) {
       }))}`);
       await setKitTheme(page, theme);
       await expect(page.getByRole('radio', { name: 'Messages', exact: true })).toBeVisible();
-      await page.getByRole('radio', { name: 'Details', exact: true }).click();
+      await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
       await expect(page.getByText(/^Friend · from a contact file/)).toBeVisible();
       await assertNoViolations(page, `Imported relationships ${theme} ${viewport.width}`);
     }

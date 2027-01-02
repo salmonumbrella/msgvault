@@ -8,6 +8,7 @@ import { RelationshipsController } from '../../relationships/controller.svelte';
 import PersonPage from './PersonPage.svelte';
 import PersonAddresses from './PersonAddresses.svelte';
 import PersonQuickActions from './PersonQuickActions.svelte';
+import { personFixtureResponse } from './fixtures.test-support';
 
 vi.mock('./PersonAddresses.svelte', { spy: true });
 vi.mock('./PersonQuickActions.svelte', { spy: true });
@@ -36,7 +37,7 @@ async function renderAddressPage(profileResponse: Response | Promise<Response>, 
     if (path === '/api/v1/people/7/contact-state') return Response.json({ person_id: 7, cadence_status: 'unknown', interaction_count: 0, computed_at: when, stale: false });
     if (path === '/api/v1/participants/1') return Response.json(summary);
     if (path.endsWith('/files/search')) return Response.json({ files: [], total_count: 0, cache_revision: 'cache-detail', search_provenance: {} });
-    return Response.json({ rows: [], total_count: 0, cache_revision: 'cache-detail', search_provenance: {} });
+    return personFixtureResponse(path) ?? Response.json({ rows: [], total_count: 0, cache_revision: 'cache-detail', search_provenance: {} });
   });
   const controller = new RelationshipsController(client, () => 'UTC');
   const directory = new DirectoryController(client);

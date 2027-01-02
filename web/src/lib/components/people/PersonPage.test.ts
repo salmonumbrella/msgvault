@@ -1,17 +1,46 @@
+import { entries as timelineEntries } from '../../timeline/fixtures.test-support';
 import { collection, organizationProfile } from '../../directory/entity-fixtures.test-support';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, expect, it, vi } from 'vitest';
+import type { ComponentProps } from 'svelte';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { MessagesTable } from '../../explore/loader.svelte';
 import { DirectoryController } from '../../directory/controller.svelte';
 import { createAPIClient } from '../../api/client';
 import { RelationshipsController, type RelationshipsMergeContext } from '../../relationships/controller.svelte';
-import { emptyCalendar } from './fixtures.test-support';
-import { meetingFixtureResponse } from '../../meetings/fixtures.test-support';
+import { emptyCalendar, personFixtureResponse } from './fixtures.test-support';
 import PersonPage from './PersonPage.svelte';
+import PersonHistory from './PersonHistory.svelte';
+import PersonMessages from './PersonMessages.svelte';
+import PersonDossier from './PersonDossier.svelte';
+import FilesWorkspace from '../files/FilesWorkspace.svelte';
 import { openTypeahead } from '../../../test/kit-ui';
 
+vi.mock('./PersonHistory.svelte', { spy: true });
+vi.mock('./PersonMessages.svelte', { spy: true });
+vi.mock('./PersonDossier.svelte', { spy: true });
+vi.mock('../files/FilesWorkspace.svelte', { spy: true });
+
 const when = '2026-07-19T10:00:00Z';
-afterEach(() => { window.history.replaceState(null, '', '/'); vi.unstubAllEnvs(); });
+// jsdom lays nothing out, so a test sets the page's width and reports the change itself.
+let paneWidth = 0;
+// The page's own binding and its scrollbars both observe it.
+const observed = new Map<Element, ResizeObserverCallback[]>();
+vi.stubGlobal('ResizeObserver', class {
+  constructor(private callback: ResizeObserverCallback) {}
+  observe(target: Element) { observed.set(target, [...observed.get(target) ?? [], this.callback]); }
+  unobserve() {}
+  disconnect() {}
+});
+async function resize(width: number): Promise<void> {
+  paneWidth = width;
+  const target = screen.getByRole('group', { name: 'Person page' });
+  await act(() => observed.get(target)!.forEach(report => report([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], {} as ResizeObserver)));
+}
+const tabNames = () => within(screen.getByRole('radiogroup', { name: 'Person tabs' })).getAllByRole('radio').map(tab => tab.textContent?.trim());
+const checked = (name: string) => within(screen.getByRole('radiogroup', { name: 'Person tabs' })).getByRole('radio', { name }).getAttribute('aria-checked');
+beforeEach(() => { paneWidth = 0; vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => paneWidth); });
+afterEach(() => { window.history.replaceState(null, '', '/'); vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 it('forwards visual search setup from files for a person', async () => {
   const client = createAPIClient(async input => {
@@ -19,7 +48,7 @@ it('forwards visual search setup from files for a person', async () => {
     const path = new URL(request.url).pathname;
     if (path === '/api/v1/participants/1') return Response.json({ id: 1, display_label: 'Alice Example', identifiers: [], first_at: when, last_at: when, activity_count: 1, file_count: 0, source_counts: [] });
     if (path.endsWith('/files/search')) return Response.json({ files: [], total_count: 0, cache_revision: 'cache-rel', search_provenance: {} });
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const controller = new RelationshipsController(client, () => 'UTC');
   await controller.openTarget('cluster:1', {});
@@ -39,10 +68,10 @@ it('refreshes the open person after linking and profile reconciliation', async (
     '/api/v1/identity/links': () => { linked = true; return Response.json({ identity_revision: 2, cache_state: 'ready' }); },
     '/api/v1/participants/1/timeline': () => Response.json({ rows: [{ key: 'message:1', kind: 'email', match: {}, title: linked ? 'Linked message' : 'Original message', occurred_at: when, message_count: 1, participant_labels: [], participant_ids: [1], message_type: 'email', conversation_type: 'email', attachment_count: 0, attachment_size: 0, deleted_from_source: false, source_identifier: 'owner@example.com', source_type: 'gmail', source_id: 1 }], total_count: 1, cache_revision: 'cache-rel', search_provenance: {} })
   };
-  const client = createAPIClient(async input => { const request = input instanceof Request ? input : new Request(input); const path = new URL(request.url).pathname; return routes[path]?.(request) ?? meetingFixtureResponse(path) ?? Response.json({ rows: [] }); });
+  const client = createAPIClient(async input => { const request = input instanceof Request ? input : new Request(input); const path = new URL(request.url).pathname; return routes[path]?.(request) ?? personFixtureResponse(path) ?? Response.json({ rows: [] }); });
   const controller = new RelationshipsController(client, () => 'UTC'); const predicate = { filters: [], presentation: 'table' as const };
   await controller.openTarget('cluster:1', predicate);
-  const view = render(PersonPage, { props: { client, directory: new DirectoryController(client), controller, onReconcilePersonMerge: (context: RelationshipsMergeContext) => controller.reconcilePersonMerge(context), target: 'cluster:1', filesOpen: false, predicate, onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  const view = render(PersonPage, { props: { client, directory: new DirectoryController(client), controller, onReconcilePersonMerge: (context: RelationshipsMergeContext) => controller.reconcilePersonMerge(context), section: 'messages', target: 'cluster:1', filesOpen: false, predicate, onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
     await screen.findByText('Original message');
     await controller.linkParticipants(1, 2);
@@ -71,13 +100,13 @@ it('reloads Messages after calendar revision recovery with no selected day', asy
       timelineRequests.push(await request.json());
       return Response.json({ rows: [{ key: 'message:1', kind: 'email', match: {}, title: rebuilt ? 'Refreshed message' : 'Original message', occurred_at: when, message_count: 1, participant_labels: [], participant_ids: [1], message_type: 'email', conversation_type: 'email', attachment_count: 0, attachment_size: 0, deleted_from_source: false, source_identifier: 'owner@example.com', source_type: 'gmail', source_id: 1 }], total_count: 1, cache_revision: cacheRevision, search_provenance: {} });
     }
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const controller = new RelationshipsController(client, () => 'UTC');
   const directory = new DirectoryController(client);
   const predicate = { filters: [], presentation: 'table' as const };
   await controller.openTarget('cluster:1', predicate);
-  const view = render(PersonPage, { props: { client, directory, controller, target: 'cluster:1', filesOpen: false, predicate, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
+  const view = render(PersonPage, { props: { client, directory, controller, section: 'messages', target: 'cluster:1', filesOpen: false, predicate, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
   try {
     await screen.findByText('Original message');
     await waitFor(() => expect(controller.relationshipCalendar?.year).toBe(2026));
@@ -104,12 +133,15 @@ it('refetches domain day counts when its cache revision changes', async () => {
       dayRequests.push(await request.json());
       return Response.json({ rows: [{ key: '2026-07-19', label: 'Jul 19', count: rebuilt ? 2 : 1, estimated_bytes: rebuilt ? 2048 : 1024, latest_at: when, level: 'FIRST_QUARTILE' }], total_count: 1, cache_revision: rebuilt ? 'cache-2' : 'cache-1', search_provenance: {} });
     }
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const controller = new RelationshipsController(client, () => 'UTC');
   await controller.openTarget('domain:example.com', {});
   const view = render(PersonPage, { props: { client, directory: new DirectoryController(client), controller, target: 'domain:example.com', filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
   try {
+    await resize(1024);
+    expect(tabNames()).toEqual(['Messages', 'Files', 'Details']);
+    expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
     await screen.findAllByRole('button', { name: '1 message on Jul 19, 2026' });
     expect(dayRequests).toHaveLength(1);
     rebuilt = true;
@@ -139,11 +171,11 @@ it('opening Files drops the selected day from the conversation reader', async ()
     }
     if (url.pathname === '/api/v1/cli/accounts') return Response.json({ accounts: [] });
     if (url.pathname.endsWith('/files/search')) return Response.json({ files: [], total_count: 0, cache_revision: 'cache-1', search_provenance: {} });
-    return meetingFixtureResponse(url.pathname) ?? Response.json({ rows: [] });
+    return personFixtureResponse(url.pathname) ?? Response.json({ rows: [] });
   });
   const controller = new RelationshipsController(client, () => 'UTC');
   await controller.openTarget('cluster:1', {});
-  const props = { client, directory: new DirectoryController(client), controller, onReconcilePersonMerge: (context: RelationshipsMergeContext) => controller.reconcilePersonMerge(context), target: 'cluster:1', filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn() };
+  const props = { client, directory: new DirectoryController(client), controller, onReconcilePersonMerge: (context: RelationshipsMergeContext) => controller.reconcilePersonMerge(context), section: 'messages' as const, target: 'cluster:1', filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn() };
   const view = render(PersonPage, { props });
   try {
     await fireEvent.click((await screen.findAllByRole('button', { name: '1 message on Jul 18, 2026' }))[0]);
@@ -179,11 +211,11 @@ it.each([
     if (path === '/api/v1/participants/1') return Response.json({ id: 1, display_label: 'Synthetic contact', identifiers: [], ...(activity ? { first_at: when, last_at: when } : {}), activity_count: activity, file_count: 0, source_counts: [] });
     if (path === '/api/v1/participants/1/summary') return Response.json({ error: 'analytical_cache_unavailable', readiness: 'stale', recovery_action: '', message: 'Filtered activity is unavailable.' }, { status: 503 });
     if (path === '/api/v1/relationships/1/calendar') return Response.json(emptyCalendar((await request.json()).year));
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const controller = new RelationshipsController(client, () => 'UTC');
   await controller.openTarget('cluster:1', predicate);
-  const view = render(PersonPage, { props: { client, directory: new DirectoryController(client), controller, onReconcilePersonMerge: (context: RelationshipsMergeContext) => controller.reconcilePersonMerge(context), target: 'cluster:1', filesOpen: false, predicate, onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  const view = render(PersonPage, { props: { client, directory: new DirectoryController(client), controller, onReconcilePersonMerge: (context: RelationshipsMergeContext) => controller.reconcilePersonMerge(context), section: 'messages', target: 'cluster:1', filesOpen: false, predicate, onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
     if (!missing) await screen.findByRole('heading', { name: 'Synthetic contact' });
     if (!missing && !calendar) await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
@@ -207,7 +239,7 @@ it('keeps Back to People available after an observed person fails to load', asyn
 });
 
 it.each([
-  { editing: false, name: 'keeps Messages selected after a delayed unfiltered summary' },
+  { editing: false, name: 'keeps Timeline selected after a delayed unfiltered summary' },
   { editing: true, name: 'preserves explicit Details and its draft after a delayed unfiltered summary' },
 ])('$name', async ({ editing }) => {
   const person = { id: 7, revision: 1, display_name: 'Saved Person', participant_ids: [1], vcard_uid: 'saved-7', created_at: when, updated_at: when };
@@ -225,7 +257,7 @@ it.each([
     if (path.endsWith('/organizations')) return Response.json({ organizations: [], total: 0, limit: 50, offset: 0 });
     if (path.endsWith('/relationships')) return Response.json({ relationships: [] });
     if (path.endsWith('/network')) return Response.json({ root_person_id: 7, depth: 1, nodes: [], edges: [], truncated: false });
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const directory = new DirectoryController(client); const controller = new RelationshipsController(client, () => 'UTC');
   await directory.loadSelection(7);
@@ -240,19 +272,20 @@ it.each([
       await fireEvent.input(screen.getByRole('textbox', { name: 'Contact value' }), { target: { value: '+1 202 555 0199' } });
     }
     await act(async () => { release(Response.json({ id: 1, display_label: 'Saved Person', identifiers: [], profile: person, first_at: when, last_at: when, activity_count: 1, file_count: 0, source_counts: [] })); await opening; });
-    expect(screen.getByRole('radio', { name: editing ? 'Details' : 'Messages' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: editing ? 'Details' : 'Timeline' }).getAttribute('aria-checked')).toBe('true');
     if (editing) expect(screen.getByRole('textbox', { name: 'Contact value' })).toHaveProperty('value', '+1 202 555 0199');
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
 
 it.each([
-  { activity: 50, bindings: [1] },
-  { activity: 0, bindings: [1] },
-  { activity: 0, bindings: [] },
-])('chooses the saved person tab from unfiltered activity (activity=$activity, bindings=$bindings)', async ({ activity, bindings }) => {
+  { activity: 50, bindings: [1], saved: true, reference: 'person:7' },
+  { activity: 0, bindings: [1], saved: true, reference: 'person:7' },
+  { activity: 0, bindings: [], saved: true, reference: 'person:7' },
+  { activity: 50, bindings: [1], saved: false, reference: 'participant:1' },
+])('opens on the timeline of $reference (activity=$activity, bindings=$bindings)', async ({ activity, bindings, saved, reference }) => {
   const person = { id: 7, revision: 1, display_name: 'Saved Person', participant_ids: bindings, vcard_uid: 'saved-7', created_at: when, updated_at: when };
-  const summary = { id: 1, display_label: 'Saved Person', identifiers: [], profile: person, first_at: when, last_at: when, activity_count: activity, file_count: 0, source_counts: [], cache_revision: 'cache-1' };
-  const predicate = { filters: [{ dimension: 'source' as const, values: ['999'] }], presentation: 'table' as const };
+  const summary = { id: 1, display_label: 'Saved Person', identifiers: [], ...(saved ? { profile: person } : {}), first_at: when, last_at: when, activity_count: activity, file_count: 0, source_counts: [], cache_revision: 'cache-1' };
+  const predicate = { filters: saved ? [{ dimension: 'source' as const, values: ['999'] }] : [], presentation: 'table' as const };
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input); const path = new URL(request.url).pathname;
     if (path === '/api/v1/participants/1') return activity > 0 ? Response.json(summary) : Response.json({ error: 'participant_not_found', message: 'Participant cluster not found' }, { status: 404 });
@@ -267,29 +300,26 @@ it.each([
     if (path.endsWith('/employments')) return Response.json({ employments: [] });
     if (path.endsWith('/relationships')) return Response.json({ relationships: [] });
     if (path.endsWith('/network')) return Response.json({ root_person_id: 7, depth: 1, nodes: [], edges: [], truncated: false });
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const directory = new DirectoryController(client), controller = new RelationshipsController(client, () => 'UTC');
   const target = bindings.length ? 'cluster:1' : null;
-  await directory.loadSelection(7);
+  if (saved) await directory.loadSelection(7);
   if (target) await controller.openTarget(target, predicate);
-  const view = render(PersonPage, { props: { client, directory, controller, durablePersonID: 7, target, filesOpen: false, predicate, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
+  const view = render(PersonPage, { props: { client, directory, controller, durablePersonID: saved ? 7 : null, target, filesOpen: false, predicate, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
   try {
-    if (activity > 0) {
-      expect(screen.getByRole('radio', { name: 'Messages' }).getAttribute('aria-checked')).toBe('true');
-      expect(screen.getByRole('region', { name: 'Relationship activity calendar' })).toBeDefined();
-      expect(await screen.findByText('No items match this view')).toBeDefined();
-    } else {
-      expect(screen.getByRole('radio', { name: 'Details' }).getAttribute('aria-checked')).toBe('true');
-      expect(screen.queryByRole('region', { name: 'Relationship activity calendar' })).toBeNull();
-      await fireEvent.click(screen.getByRole('radio', { name: 'Messages' }));
-      expect(screen.getByText('No items match this view')).toBeDefined();
-      expect(screen.queryByText('Relationship activity has not loaded.')).toBeNull();
-    }
+    expect(checked('Timeline')).toBe('true');
+    expect(vi.mocked(PersonHistory).mock.calls.at(-1)![1].reference).toBe(reference);
+    expect(tabNames()).toEqual(['Timeline', 'Messages', 'Details', 'Files', ...(saved ? ['Dossier'] : [])]);
+    if (!saved) return;
+    await fireEvent.click(screen.getByRole('radio', { name: 'Messages' }));
+    expect(await screen.findByText('No items match this view')).toBeDefined();
+    expect(screen.queryByText('Relationship activity has not loaded.')).toBeNull();
+    expect(Boolean(screen.queryByRole('region', { name: 'Relationship activity calendar' }))).toBe(activity > 0);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
 
-it.each([true, false])('reads jobs once and prepares organizations only in Details (filesOpen=%s)', async filesOpen => {
+it.each([true, false])('reads jobs once and prepares organizations only in Dossier (filesOpen=%s)', async filesOpen => {
   const saved = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [], vcard_uid: 'person-7', created_at: when, updated_at: when };
   const paths: string[] = [];
   const client = createAPIClient(async input => {
@@ -300,17 +330,17 @@ it.each([true, false])('reads jobs once and prepares organizations only in Detai
     if (path === '/api/v1/people/7/profile') return Response.json(emptyProfile(saved), { headers: { ETag: '"person-7-r1"' } });
     if (path === '/api/v1/people/7/employments') return collection();
     if (path === '/api/v1/organizations/21') return Response.json(organizationProfile());
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client);
   const opening = directory.loadSelection(7);
-  const view = render(PersonPage, { props: { client, directory, controller, target: null, durablePersonID: 7, filesOpen, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
+  const view = render(PersonPage, { props: { client, directory, controller, section: 'dossier', target: null, durablePersonID: 7, filesOpen, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
   try {
     await act(async () => { await opening; });
     expect(await screen.findByText('Engineer at Synthetic Org')).toBeDefined();
     expect(paths.filter(path => path.endsWith('/employments'))).toHaveLength(1);
     expect(paths.filter(path => path.endsWith('/organizations/21'))).toHaveLength(filesOpen ? 0 : 1);
-    expect(screen.getByRole('radio', { name: 'Details' }).getAttribute('aria-checked')).toBe(String(!filesOpen));
+    expect(checked('Dossier')).toBe(String(!filesOpen));
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
 
@@ -325,13 +355,13 @@ it('reports a stale header edit in the header while Details is open', async () =
     if (path === '/api/v1/people/7/attributes') return Response.json({ person_id: 7, attributes: [] });
     if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [] });
     if (path === '/api/v1/people/7/employments') return Response.json({ employments: [] });
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client);
   await directory.loadSelection(7);
   const view = render(PersonPage, { props: { client, directory, controller, target: null, durablePersonID: 7, filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
   try {
-    expect(screen.getByRole('radio', { name: 'Details' }).getAttribute('aria-checked')).toBe('true');
+    await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
     const header = screen.getByRole('heading', { level: 2, name: 'Avery Example' }).closest('header')!;
     await fireEvent.click(within(header).getByRole('button', { name: '+ tag' }));
     const field = within(header).getByRole('textbox', { name: 'Add tags' });
@@ -341,4 +371,144 @@ it('reports a stale header edit in the header while Details is open', async () =
     // Details, on the same controller, does not repeat it.
     await waitFor(() => expect(screen.getAllByText('This person changed since you opened it.')).toHaveLength(1));
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
+});
+
+function savedPersonPage(props: Partial<ComponentProps<typeof PersonPage>> = {}, route?: (request: Request) => Promise<Response | undefined>) {
+  const person = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [1], vcard_uid: 'person-7', created_at: when, updated_at: when };
+  const client = createAPIClient(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = new URL(request.url).pathname;
+    const routed = await route?.(request);
+    if (routed) return routed;
+    if (path === '/api/v1/participants/1') return Response.json({ id: 1, display_label: 'Avery Example', identifiers: [], profile: person, first_at: when, last_at: when, activity_count: 1, file_count: 0, source_counts: [], cache_revision: 'cache-1' });
+    if (path === '/api/v1/relationships/1/calendar') return Response.json(emptyCalendar(2026));
+    if (path === '/api/v1/people/7') return Response.json(person, { headers: { ETag: '"person-7-r1"' } });
+    if (path === '/api/v1/people/7/profile') return Response.json(emptyProfile(person), { headers: { ETag: '"person-7-r1"' } });
+    if (path === '/api/v1/people/7/attributes') return Response.json({ person_id: 7, attributes: [] });
+    if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [] });
+    if (path === '/api/v1/people/7/employments') return Response.json({ employments: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [], total_count: 0, cache_revision: 'cache-1', search_provenance: {} });
+  });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client);
+  return Promise.all([directory.loadSelection(7), controller.openTarget('cluster:1', {})]).then(() => {
+    const view = render(PersonPage, { props: { client, directory, controller, target: 'cluster:1', filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: (context: RelationshipsMergeContext) => controller.reconcilePersonMerge(context), ...props } });
+    return () => { view.unmount(); controller.destroy(); directory.destroy(); };
+  });
+}
+
+it('shows Details beside the tabs when wide, keeping the open section and a Details draft across widths', async () => {
+  paneWidth = 600;
+  let table: MessagesTable | undefined;
+  const close = await savedPersonPage({ onMessagesTableChange: value => table = value });
+  try {
+    expect(tabNames()).toEqual(['Timeline', 'Messages', 'Details', 'Files', 'Dossier']);
+    expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Open details' }));
+    expect(checked('Details')).toBe('true');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add phone' }));
+    const draft = screen.getByRole('textbox', { name: 'Contact value' });
+    await fireEvent.input(draft, { target: { value: '+1 202 555 0199' } });
+
+    await resize(1024);
+    expect(tabNames()).toEqual(['Timeline', 'Messages', 'Files', 'Dossier']);
+    expect(checked('Timeline')).toBe('true');
+    const details = screen.getByRole('region', { name: 'Details' });
+    expect(within(details).getByRole('textbox', { name: 'Contact value' })).toBe(draft);
+    await fireEvent.click(screen.getByRole('button', { name: 'Open details' }));
+    expect(document.activeElement).toBe(details);
+
+    await resize(600);
+    expect(checked('Details')).toBe('true');
+    expect(screen.getByRole('textbox', { name: 'Contact value' })).toBe(draft);
+    expect(draft).toHaveProperty('value', '+1 202 555 0199');
+
+    await fireEvent.click(screen.getByRole('radio', { name: 'Messages' }));
+    const messages = vi.mocked(PersonMessages).mock.calls.length;
+    await resize(1024);
+    await resize(600);
+    expect(checked('Messages')).toBe('true');
+    expect(vi.mocked(PersonMessages).mock.calls).toHaveLength(messages);
+
+    // Under Details the list stays mounted, but neither Escape nor the shell's reader controls reach it.
+    const shown = table!;
+    await act(() => shown.openRow({ key: 'conversation:2' } as Parameters<MessagesTable['openRow']>[0]));
+    await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
+    expect(table).toBeUndefined();
+    expect(await fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true);
+    expect(shown.state.current.selectedRow).toBe('conversation:2');
+    await resize(1024);
+    expect(checked('Messages')).toBe('true');
+    expect(table?.state).toBe(shown.state);
+    expect(vi.mocked(PersonMessages).mock.calls).toHaveLength(messages);
+    expect(await fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false);
+    expect(shown.state.current.selectedRow).toBeNull();
+  } finally { close(); }
+});
+
+it.each([
+  { tab: 'Timeline', component: PersonHistory, props: {} },
+  { tab: 'Messages', component: PersonMessages, props: { section: 'messages' as const } },
+  { tab: 'Files', component: FilesWorkspace, props: { filesOpen: true } },
+  { tab: 'Dossier', component: PersonDossier, props: { section: 'dossier' as const } },
+])('keeps $tab mounted under Details and shows it again once wide', async ({ tab, component, props }) => {
+  paneWidth = 600;
+  const close = await savedPersonPage(props);
+  try {
+    await waitFor(() => expect(component).toHaveBeenCalled());
+    const mounts = vi.mocked(component).mock.calls.length;
+    const section = document.querySelector<HTMLElement>('[data-scroll-pane]')!;
+    await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
+    expect(section.hidden).toBe(true);
+    await resize(1024);
+    expect(section.hidden).toBe(false);
+    expect(checked(tab)).toBe('true');
+    expect(vi.mocked(component).mock.calls).toHaveLength(mounts);
+  } finally { close(); }
+});
+
+it('opens timeline items through the page handlers', async () => {
+  const onOpenFileItem = vi.fn(), onOpenFileConversation = vi.fn(), onOpenMeeting = vi.fn();
+  const close = await savedPersonPage({ onOpenFileItem, onOpenFileConversation, onOpenMeeting });
+  try {
+    const history = vi.mocked(PersonHistory).mock.calls.at(-1)![1];
+    history.onOpenMessage!(41);
+    history.onOpenConversation!(3);
+    history.onOpenConversation!(3, 42);
+    history.onOpenMeeting!(43);
+    expect(onOpenFileItem.mock.calls).toEqual([['recording:41'], ['conversation:3']]);
+    expect(onOpenFileConversation).toHaveBeenCalledWith('conversation:3', 42, 3);
+    expect(onOpenMeeting).toHaveBeenCalledWith({ message_id: 43 });
+  } finally { close(); }
+});
+
+it('drops the open message when a timeline day opens Messages', async () => {
+  const at = '2026-07-18T10:00:00Z';
+  const time = '2026-07-17T10:00:00Z';
+  const conversation = timelineEntries[1]!;
+  const burst = { ...conversation, time, burst: { ...conversation.burst!, first_at: time, last_at: time } };
+  vi.stubEnv('TZ', 'UTC');
+  const close = await savedPersonPage({}, async request => {
+    const path = new URL(request.url).pathname;
+    if (path === '/api/v1/timeline') return Response.json({ mode: 'relationship', now: when, timezone: 'UTC', timezone_is_default: false, window: { from: '2026-07-19', to: '2026-07-19' }, history: [burst] });
+    if (path === '/api/v1/participants/1/timeline') {
+      // The chosen day holds no messages; without a day the list holds one from another date.
+      const day = (await request.json()).filters?.length;
+      return Response.json({ rows: day ? [] : [{ key: 'conversation:2', kind: 'conversation', title: 'Saved conversation', occurred_at: at, first_at: at, message_type: 'slack', conversation_type: 'chat', source_id: 1, source_type: 'slack', source_identifier: 'owner@example.com', participant_labels: [], participant_ids: [], attachment_count: 0, attachment_size: 0, message_count: 1, deleted_from_source: false, conversation_id: 2, anchor_message_id: 2, match: {} }], total_count: day ? 0 : 1, cache_revision: 'cache-1', search_provenance: {} });
+    }
+    if (path === '/api/v1/conversations/2') return Response.json({ id: 2, messages: [{ id: 2, conversation_id: 2, subject: 'Saved conversation', sent_at: at, message_type: 'slack', from: 'Avery Example', to: [], body: 'Conversation body', snippet: 'Conversation body', attachments: [] }], anchor_id: 2, total: 1, has_before: false, has_after: false });
+    if (path === '/api/v1/cli/accounts') return Response.json({ accounts: [] });
+  });
+  try {
+    await fireEvent.click(screen.getByRole('radio', { name: 'Messages' }));
+    await fireEvent.click(await screen.findByText('Saved conversation'));
+    await screen.findByText('Conversation body');
+    await fireEvent.click(screen.getByRole('radio', { name: 'Timeline' }));
+    await fireEvent.click(await screen.findByRole('button', { name: /^Messages on Jul 17/ }));
+    expect(checked('Messages')).toBe('true');
+    expect(await screen.findByRole('button', { name: 'Clear date' })).toBeDefined();
+    const grid = await screen.findByRole('grid', { name: 'Messages results' });
+    await waitFor(() => expect(grid.getAttribute('aria-busy')).toBe('false'));
+    expect(screen.queryByText('The selected entry is no longer available in this context.')).toBeNull();
+    expect(screen.queryByText('Conversation body')).toBeNull();
+  } finally { close(); }
 });

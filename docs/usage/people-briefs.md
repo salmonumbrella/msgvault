@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: Person Briefs
 description: Remember what someone recently shared before your next conversation, with links to the archived sources.
 ---
@@ -78,7 +78,7 @@ running `person brief generate` again bypasses that delay.
 
 ## Read and manage briefs
 
-In the Web UI, open **People**, select the person's **Details** tab, and find
+In the Web UI, open **People**, select the person's **Dossier** tab, and find
 **Last time we talked**. From that card, you can enroll the person or generate a
 brief, expand a sentence to see its sources, and open the history to inspect
 version dates and status. Event details show the saved event sentence. To read earlier paragraphs and sources, run

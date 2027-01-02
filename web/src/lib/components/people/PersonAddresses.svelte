@@ -251,7 +251,7 @@
 {/if}
 
 <style>
-  .addresses { display: grid; gap: var(--field-gap); }
+  .addresses { display: grid; gap: var(--field-gap); container-type: inline-size; }
   p { margin: 0; }
   .identities, .identifiers, .identity { min-width: 0; }
   .identifiers { display: grid; }
@@ -263,8 +263,8 @@
   .identifiers :global(.detail-row:has(> .value > .identity > .visible-address) > .actions) { margin-top: calc((var(--type-body-line) + 6px - var(--control-h)) / 2); }
   .chip-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--control-gap); margin-top: var(--space-box); }
   .unlink-error { color: var(--text-danger); }
-  /* On a phone the label goes above, so a long address gets the label column's width. */
-  @media (max-width: 640px) {
+  /* In a narrow column the label goes above, so a long address gets the label column's width. */
+  @container (max-width: 640px) {
     .identifiers :global(.detail-row:has(> .label)) { flex-wrap: wrap; }
     /* The chevron icon draws its glyph 4 inside its box; start the label at the glyph. */
     .identifiers :global(.detail-row > .label) { width: 100%; padding-left: var(--space-2); }

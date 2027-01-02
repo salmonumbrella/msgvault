@@ -5,10 +5,9 @@ import { createAPIClient } from '../../api/client';
 import { DirectoryController } from '../../directory/controller.svelte';
 import { DirectoryReviewController } from '../../directory/review-controller.svelte';
 import { ExploreState } from '../../explore/state.svelte';
-import { meetingFixtureResponse } from '../../meetings/fixtures.test-support';
 import { RelationshipsController } from '../../relationships/controller.svelte';
 import PeopleWorkspace from './PeopleWorkspace.svelte';
-import { emptyCalendar } from './fixtures.test-support';
+import { emptyCalendar, personFixtureResponse } from './fixtures.test-support';
 
 it('Back opens the survivor after Details absorbs the open saved profile', async () => {
   const when = '2026-07-19T10:00:00Z';
@@ -47,7 +46,7 @@ it('Back opens the survivor after Details absorbs the open saved profile', async
     if (path === '/api/v1/participants/1') return Response.json(participant(1));
     if (path === '/api/v1/participants/search') return Response.json({ rows: [participant(2)], total_count: 1, cache_revision: 'cache-1', search_provenance: {} });
     if (path === '/api/v1/relationships/1/calendar') return Response.json(emptyCalendar((await request.json()).year));
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   window.history.replaceState(null, '', '/');
   const state = new ExploreState();

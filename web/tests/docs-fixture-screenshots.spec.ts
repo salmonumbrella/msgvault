@@ -95,6 +95,7 @@ test.describe('documentation fixture capture', () => {
         await selectedRow.click();
         const person = page.getByRole('group', { name: 'Person page' });
         await expect(person.getByRole('heading').first()).toContainText(/\S/);
+        await person.getByRole('radio', { name: 'Messages', exact: true }).click();
         // The calendar opens on the person's latest active year.
         const calendar = person.getByRole('region', { name: 'Relationship activity calendar' });
         await expect(calendar.locator('.calendar-graphs')).toBeVisible();

@@ -5561,6 +5561,10 @@ first one that applies to the recipient:
 1. A saved email address, selected by `<person-uid> --endpoint <email>`.
 2. A person, selected by `<person-uid>`. Approving all routes requires
    `--person-all-routes`, and addresses added later need fresh approval.
+   Changing a saved email's label or choosing **Make primary** on its person page
+   in the Web UI saves the address as a new record, so its address or all-routes
+   approval must be renewed. **Make primary** does the same to any other email of
+   that person with preference 1.
 3. An exact lowercase ASCII email domain, selected by `--domain`. For
    international names, use the IDNA ASCII spelling (`xn--`), which accepts only
    `draft_only`. List subdomains separately, including `www`.

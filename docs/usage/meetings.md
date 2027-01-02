@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-24"
+last_edited: "2027-01-01"
 title: Meeting Transcripts
 description: Archive call recordings, AI meeting notes, and transcripts from Chatwoot, Omi, Twilio, Bland, Granola, Plaud, Pocket, Circleback, Notion, Hex, Muesli, and Twenty into your searchable local archive.
 ---
@@ -170,8 +170,8 @@ below the body. Choose **Open archived meeting** to view the source evidence;
 
 **People** offers the same meeting summary and **Action items** for a selected
 person or domain, including a selected calendar day. Participant and domain
-reading panes keep the full meeting activity panel. A saved person's **Details**
-view shows that panel across all of their resolved identities; people without
+reading panes keep the full meeting activity panel. A saved person's **Dossier**
+tab shows that panel across all of their resolved identities; people without
 identities have no meeting panel.
 
 Action status reflects the last archived source status rather than a local task

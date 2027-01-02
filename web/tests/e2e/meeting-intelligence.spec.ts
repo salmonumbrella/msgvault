@@ -275,6 +275,7 @@ test("participant, domain and Relationships keep scoped meeting evidence and sou
       .getByRole("region", { name: "Meeting activity", exact: true })
       .last();
     if (scope.name === "relationships") {
+      await page.getByRole("radio", { name: "Messages", exact: true }).click();
       await page.getByRole("region", { name: "Meeting summary", exact: true }).getByRole("button", { name: /Action items/ }).click();
       panel = page.getByRole("dialog", { name: "Action items", exact: true });
       await panel.getByText("Meeting metrics", { exact: true }).click();

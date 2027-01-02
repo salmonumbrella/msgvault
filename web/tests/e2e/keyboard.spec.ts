@@ -121,6 +121,10 @@ test('pointer-free archive journey leaves an overflowing Display menu and preser
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Beta Person' })).toBeVisible();
 
+  // A person opens on Timeline; the next tab is Messages.
+  await tabTo(page, 'Timeline');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('radio', { name: 'Messages', exact: true })).toHaveAttribute('aria-checked', 'true');
   await tabTo(page, 'Messages results');
   const relationshipTimeline = page.getByRole('grid', { name: 'Messages results' });
   await expect(relationshipTimeline).toBeFocused();

@@ -1,5 +1,7 @@
 import { directoryPerson, person, mergeResult } from '../../directory/entity-fixtures.test-support';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
+import { personFixtureResponse } from '../people/fixtures.test-support';
+import { entries as timelineEntries } from '../../timeline/fixtures.test-support';
 import { lanes, visualStatus } from '../../../test/operations';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { appShortcuts, MEDIA } from '@kenn-io/kit-ui';
@@ -617,6 +619,33 @@ describe('AppShell', () => {
     }
   });
 
+  it('opens an Around message in the reader its link names', async () => {
+    window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({
+      workspace: 'timeline', timelineTab: 'around', timelineAround: 'msg:14'
+    }))}`);
+    const client = createAPIClient(async input => {
+      const { pathname, searchParams } = new URL(input instanceof Request ? input.url : String(input));
+      if (pathname === '/api/v1/timeline' && searchParams.get('mode') === 'anchor' && searchParams.get('around') === 'msg:14') return Response.json({
+        mode: 'anchor', timezone: 'UTC', now: '2026-10-23T10:00:00Z', window: { from: '2026-10-22', to: '2026-10-22' },
+        anchor: { ref: 'msg:14', kind: 'message', time: timelineEntries[2]!.time },
+        history: [{ ...timelineEntries[2]!, anchor: true }]
+      });
+      return Response.json(exploreResponse());
+    });
+    const state = new ExploreState(window);
+    const rendered = render(AppShell, { client, state });
+    try {
+      const title = await screen.findByRole('link', { name: '<img src=x onerror=alert(1)>' });
+      expect(title.getAttribute('href')).toBe('/messages/14');
+      await fireEvent.click(title);
+      // The same selection a /messages/14 link opens: a Messages row key would name no row.
+      expect(state.current).toMatchObject({ workspace: 'everything', selectedRow: 'recording:14' });
+    } finally {
+      rendered.unmount();
+      state.destroy();
+    }
+  });
+
   it('keeps the account picker in Filter on a person\'s messages in a host app tab', async () => {
     vi.stubGlobal('__KIT_UI_HOST_THEME_CHOICE__', { subscribe: () => () => undefined });
     window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({
@@ -625,7 +654,7 @@ describe('AppShell', () => {
     const when = '2026-07-19T10:00:00Z';
     const client = createAPIClient(async input => {
       const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
-      const meetingResponse = meetingFixtureResponse(path);
+      const meetingResponse = personFixtureResponse(path);
       if (meetingResponse) return meetingResponse;
       if (path === '/api/v1/relationships') return Response.json({ rows: [] });
       if (path === '/api/v1/cli/accounts') return Response.json({ accounts: [{ id: 7, email: 'inbox@example.net', virtual_accounts: [
@@ -646,7 +675,8 @@ describe('AppShell', () => {
       await screen.findByRole('heading', { name: 'Alice Example' });
       const sidebar = within(screen.getByRole('complementary', { name: 'Sidebar' }));
       expect(sidebar.queryByRole('combobox', { name: /^Account:/ })).toBeNull();
-      expect(screen.getByRole('grid', { name: 'Messages results' })).toBeDefined();
+      await fireEvent.click(screen.getByRole('radio', { name: 'Messages' }));
+      expect(await screen.findByRole('grid', { name: 'Messages results' })).toBeDefined();
       // The last Filter button belongs to the messages list; the first filters the people list.
       await fireEvent.click(screen.getAllByRole('button', { name: 'Filter' }).at(-1)!);
       expect(await within(screen.getByRole('dialog', { name: 'Filter' }))
@@ -2211,14 +2241,14 @@ describe('AppShell', () => {
 
 
 
-  it('starts a newly selected person on Messages and restores the prior Files view on Back', async () => {
+  it('starts a newly selected person on Timeline and restores the prior Files view on Back', async () => {
     window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({
       workspace: 'relationships', relationshipTarget: 'cluster:1'
     }))}`);
     const when = '2026-07-19T10:00:00Z';
     const fetchFn = vi.fn<typeof fetch>(async (input) => {
       const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
-      const meetingResponse = meetingFixtureResponse(path);
+      const meetingResponse = personFixtureResponse(path);
       if (meetingResponse) return meetingResponse;
       if (path === '/api/v1/relationships') return Response.json({
         rows: [1, 2].map((id) => ({
@@ -2256,7 +2286,7 @@ describe('AppShell', () => {
       relationshipTarget: 'cluster:2', relationshipFiles: false
     }));
     expect(await screen.findByRole('heading', { name: 'Bob Example' })).toBeDefined();
-    expect(screen.getByRole('radio', { name: 'Messages' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: 'Timeline' }).getAttribute('aria-checked')).toBe('true');
 
     window.history.back();
     await waitFor(() => expect(state.current).toMatchObject({
@@ -2685,11 +2715,12 @@ describe('AppShell', () => {
           body: `Reader body ${id}`, snippet: `Reader body ${id}`, attachments: [] }],
           anchor_id: id, total: 1, has_before: false, has_after: false });
       }
-      return meetingFixtureResponse(path) ?? Response.json(exploreResponse());
+      return personFixtureResponse(path) ?? Response.json(exploreResponse());
     });
     const state = new ExploreState(window);
     const rendered = render(AppShell, { client, state });
     try {
+      await fireEvent.click(await screen.findByRole('radio', { name: 'Messages' }));
       const grid = await screen.findByRole('grid', { name: 'Messages results' });
       await within(grid).findByText('Synthetic subject 1');
       if (control === 'reader next' || control === 'reading title') {
@@ -2719,7 +2750,7 @@ describe('AppShell', () => {
     const fetchFn = vi.fn<typeof fetch>(async (input) => {
       const request = input instanceof Request ? input : new Request(input);
       const path = new URL(request.url).pathname;
-      const meetingResponse = meetingFixtureResponse(path); if (meetingResponse) return meetingResponse;
+      const meetingResponse = personFixtureResponse(path); if (meetingResponse) return meetingResponse;
       if (path === '/api/v1/participants/1') return Response.json({
         id: 1, display_label: 'Alice Example', partial_label: false, identifiers: [],
         activity_count: 1, file_count: 0, source_counts: [], first_at: '2026-07-19T10:00:00Z',
@@ -2737,6 +2768,7 @@ describe('AppShell', () => {
     const state = new ExploreState(window);
     const rendered = render(AppShell, { client: createAPIClient(fetchFn), state });
 
+    await fireEvent.click(await screen.findByRole('radio', { name: 'Messages' }));
     await waitFor(() => expect(timelineBodies).toHaveLength(1));
     expect((timelineBodies[0] as { filters?: unknown[] }).filters).toEqual([]);
 

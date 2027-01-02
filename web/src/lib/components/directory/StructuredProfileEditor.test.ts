@@ -99,8 +99,9 @@ describe('StructuredProfileEditor', () => {
   it.each([
     { edit: 'the number changes', label: 'Contact value', value: '+15550199', number: '+15550199', uri: undefined },
     { edit: 'only the service changes', label: 'Service', value: 'whatsapp', number: '+15550100', uri: 'tel:+15550100' },
-  ])('sends a contact link for the saved value when $edit', async ({ label, value, number, uri }) => {
+  ])('keeps contact metadata and sends the link for the saved value when $edit', async ({ label, value, number, uri }) => {
     const { controller, requests } = requestHarness();
+    const details = { type_label: 'Clinic', type_tokens: ['WORK', 'VOICE'], vcard: { property: 'TEL', group: 'item1' } };
     const current = {
       person_id: 7,
       address_kind: 'phone',
@@ -110,7 +111,7 @@ describe('StructuredProfileEditor', () => {
       normalization_version: 1,
       service_slug: 'signal',
       uri: 'tel:+15550100',
-      envelope: { id: 12, ordinal: 2, source: 'carddav_import', created_at: when, updated_at: when, vcard: {} },
+      envelope: envelope(12, { ordinal: 2, source: 'carddav_import', ...details }),
     } satisfies PersonContactPoint;
     render(StructuredProfileEditor, { controller, section: 'contact_points', current });
 
@@ -119,7 +120,7 @@ describe('StructuredProfileEditor', () => {
 
     await waitFor(() => expect(requests).toHaveLength(1));
     const body = (await requests[0]!.clone().json()) as { contact_points: { add: Array<Record<string, unknown>> } };
-    expect(body.contact_points.add[0]).toMatchObject({ original_value: number });
+    expect(body.contact_points.add[0]).toMatchObject({ original_value: number, envelope: details });
     expect(body.contact_points.add[0]!.uri).toBe(uri);
   });
 
