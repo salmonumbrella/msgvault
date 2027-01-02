@@ -169,8 +169,11 @@ it('says when a provider lists no pages', async () => {
   expect(await screen.findByText("The provider didn't say which pages it used.")).toBeDefined();
 });
 
-it('omits the paid lookup warning when there are no providers', async () => {
-  mount([page([attempt(1)], [])]);
+it.each([
+  ['there are no providers', []],
+  ['no provider has consent', [{ ...provider, consent: false }]],
+])('omits the paid lookup warning when %s', async (_, providers) => {
+  mount([page([attempt(1)], providers)]);
   expect(await screen.findByRole('button', { name: /^Save as link/ })).toBeDefined();
   expect(screen.queryByText(/can start another paid one/)).toBeNull();
 });

@@ -181,7 +181,7 @@
   {/if}
   {#if item.citations.length}
     <h4>Sources ({item.citations.length})</h4>
-    {#if !off && providers.length && !item.attempt.taken_back_at && item.citations.some(citation => !citation.saved)}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
+    {#if !off && consented.length && !item.attempt.taken_back_at && item.citations.some(citation => !citation.saved)}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
     <div class="rows">
       {#each item.citations as citation, index (citation.id)}
         {@const title = citation.title || citation.canonical_url}
