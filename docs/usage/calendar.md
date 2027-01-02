@@ -254,10 +254,16 @@ calendars and downloads events. Later runs are incremental and use the Calendar
 `syncToken` to fetch only changes. If a full sync is interrupted, the next run
 resumes from a checkpoint; pass `--noresume` to start over.
 
-Each run updates every registered calendar, including read-only ones. New
-calendars are registered only if you own or can write to them, unless you pass
-`--all-calendars`, `--min-access-role`, or `--calendar`. To sync fewer calendars,
-pass `--calendar` or `--min-access-role`.
+Each run updates every registered calendar, including read-only ones. After the
+first run, new calendars, even your own, are registered only by a full sync or
+when you name them. Besides `--full`, the options `--all-calendars`,
+`--min-access-role`, `--limit`, `--after`, and `--before` run a full sync. It
+registers only calendars you own or can write to, unless you pass
+`--all-calendars` or `--min-access-role`.
+
+To sync fewer calendars, pass `--calendar` or `--min-access-role`. To narrow
+scheduled syncs, and manual ones without `--calendar`, list the calendar IDs in
+`calendars` in the `[[gcal]]` entry.
 
 | Flag | Description |
 |---|---|

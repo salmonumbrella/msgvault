@@ -2983,7 +2983,8 @@ against a `[[gcal]]` config entry by name or email, or treats it directly as an
 email address. The first run (or `--full`) runs a full sync that registers
 calendars, while later runs sync incrementally with the Calendar `syncToken`.
 Each run updates every registered calendar, including read-only ones, unless you
-pass `--calendar` or `--min-access-role`.
+narrow it with `--calendar`, `--min-access-role`, or `calendars` in the
+`[[gcal]]` entry.
 Events are stored as searchable records (`message_type = calendar_event`) and
 become eligible for semantic search when the embedding worker runs. Cancelled
 events stay in the archive marked cancelled and are never deleted. Sync is
