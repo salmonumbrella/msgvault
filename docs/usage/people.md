@@ -529,8 +529,10 @@ call `get_person_profile`, where attribute values retain their `source` and
 
 ## Group people
 
-Use the owner-only HTTP API to organize saved people. A person can belong to
-several groups. For example, send `{"name":"Investors","icon":"briefcase"}` to
+Organize saved people into groups. A person can belong to several. In the Web
+UI, you can make a group and add people to it
+[from the map](#add-people-on-the-map-to-a-group). The owner-only HTTP API does
+that and the rest. For example, send `{"name":"Investors","icon":"briefcase"}` to
 `POST /api/v1/person-groups`. The new group goes last. Names must be unique
 after trimming spaces and ignoring case. A blank icon defaults to `users`.
 
@@ -697,8 +699,9 @@ view goes to an outside service.
 
 - **See who someone is:** point at a pin, or reach it with `Tab`. Its card shows
   their organization, their place, and how overdue they are or when you were last
-  in contact. **Open person** opens their profile. A dot marks anyone overdue on
-  their [keep-in-touch schedule](#keep-in-touch-with-contact-lists).
+  in contact. **Open person** opens their profile, and **Add to group** puts them
+  in [a group of people](#add-people-on-the-map-to-a-group). A dot marks anyone
+  overdue on their [keep-in-touch schedule](#keep-in-touch-with-contact-lists).
 - **Open a group:** a number stands for people close together. Choose it to zoom
   in. If they share one spot, you get a list of up to 50 names instead.
 - **Narrow the map:** type in **Filter people** (`/`). It matches every word
@@ -729,7 +732,23 @@ many of its people are selected, as in `3/12`.
 
 A bar over the top of the map says how many people are selected and how many of
 them the filter hides. Choose **Selected people** (`i`) to list them all, **Zoom
-to selection** to see them together, or **Clear selection** to start over.
+to selection** to see them together, **Add to group** to keep them as a group of
+people, or **Clear selection** to start over.
+
+### Add people on the map to a group
+
+1. Choose **Add to group** on the selection bar, or on a pin's card for one person.
+2. Choose one of [your groups of people](#group-people), or type a new name and
+   choose **Create group**.
+
+From the bar, this adds everyone selected, including people the filter hides. A
+message says how many were added and how many were already in the group. For 10
+seconds, its **Undo** takes out only the people just added. A group you made stays,
+even if that leaves it empty.
+
+The selection stays, so you can add the same people to another group. You can add
+up to 500 people at once. Above that, the bar shows "Select up to 500 people to add
+them to a group." in place of the button.
 
 ### How a person gets a pin
 
