@@ -3,6 +3,7 @@ package carddav
 import (
 	"context"
 	"errors"
+	"net/url"
 )
 
 // DiscoverCalendars follows RFC 6764/4791 discovery from the entered URL
@@ -39,16 +40,31 @@ func ReadCalendar(ctx context.Context, client *Client, calendar DiscoveredBook) 
 	if err != nil {
 		return nil, err
 	}
-	// Some CalDAV servers miss escaped hrefs only in multiget. Confirm each
-	// miss under ctx: the requests run one at a time, so many of them can
-	// outlast the calendar's deadline. Each request keeps its own timeout.
-	for _, href := range missing {
-		confirmed, _, err := remote.fetchMembersIndividually(ctx, collection, []string{href}, budget)
+	// Some CalDAV servers miss escaped hrefs only in multiget.
+	return append(members, remote.confirmMissing(ctx, collection, missing, budget)...), nil
+}
+
+// confirmMissing asks for each href directly. Pass the caller's context: the
+// requests run one at a time, so many of them can outlast the calendar's
+// deadline. Each request keeps its own timeout. A server refusal also applies
+// to every href not yet asked for.
+func (r *davRemote) confirmMissing(
+	ctx context.Context, collection *url.URL, hrefs []string, budget *Budget,
+) []Member {
+	members := make([]Member, 0, len(hrefs))
+	for i, href := range hrefs {
+		confirmed, _, err := r.fetchMembersIndividually(ctx, collection, []string{href}, budget)
+		if isServerRefusal(err) {
+			for _, unread := range hrefs[i:] {
+				members = append(members, Member{Href: unread, Err: err})
+			}
+			break
+		}
 		if err != nil {
 			members = append(members, Member{Href: href, Err: err})
 			continue
 		}
 		members = append(members, confirmed...)
 	}
-	return members, nil
+	return members
 }

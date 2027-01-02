@@ -959,6 +959,62 @@ func TestReadCalendarKeepsBatchWhenConfirmationExceedsBudget(t *testing.T) {
 	}, members)
 }
 
+func TestReadCalendarStopsConfirmingAfterRefusal(t *testing.T) {
+	t.Parallel()
+	missed := []string{"/cal/a.ics", "/cal/b.ics", "/cal/c.ics"}
+	var listed, absent strings.Builder
+	listed.WriteString(collectionResponse("/cal/"))
+	for _, href := range missed {
+		listed.WriteString(changedResponse(href, "etag"))
+		absent.WriteString(missingResponse(href))
+	}
+	for _, tc := range []struct {
+		name       string
+		status     int
+		retryAfter string
+		wantGets   int32
+	}{
+		{name: "unauthorized", status: http.StatusUnauthorized, wantGets: 1},
+		{name: "too many requests", status: http.StatusTooManyRequests, wantGets: 1},
+		{name: "unavailable with Retry-After", status: http.StatusServiceUnavailable, retryAfter: "60", wantGets: 1},
+		{name: "unavailable", status: http.StatusServiceUnavailable, wantGets: 3},
+		{name: "forbidden", status: http.StatusForbidden, wantGets: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var gets atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case "PROPFIND":
+					writeDAVXML(t, w, testutil.DAVMultiStatus(listed.String(), calDAVNamespace))
+				case "REPORT":
+					writeDAVXML(t, w, testutil.DAVMultiStatus(absent.String(), calDAVNamespace))
+				case http.MethodGet:
+					gets.Add(1)
+					if tc.retryAfter != "" {
+						w.Header().Set("Retry-After", tc.retryAfter)
+					}
+					w.WriteHeader(tc.status)
+				}
+			}))
+			t.Cleanup(server.Close)
+			client := newFixtureClient(t, server.URL, "alice", "secret")
+			cal := DiscoveredBook{URL: mustParseURL(t, server.URL+"/cal/"), SupportsMultiget: true}
+			members, err := ReadCalendar(t.Context(), client, cal)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantGets, gets.Load())
+			var hrefs []string
+			for _, member := range members {
+				hrefs = append(hrefs, strings.TrimPrefix(member.Href, server.URL))
+				var status *StatusError
+				require.ErrorAs(t, member.Err, &status, member.Href)
+				assert.Equal(t, tc.status, status.StatusCode, member.Href)
+			}
+			assert.ElementsMatch(t, missed, hrefs)
+		})
+	}
+}
+
 func missingResponse(href string) string {
 	return `<D:response><D:href>` + href + `</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`
 }
