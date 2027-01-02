@@ -233,9 +233,9 @@ describe('NoteCaptureReview', () => {
     expect(posts(calls)).toHaveLength(1);
   });
 
-  it('shows the name from the note only once after a mention is decided', async () => {
+  it('names the linked person on a decided mention once the reloaded notes bring the name', async () => {
     const saved = captured([{ ...mention, decision: 'accepted', outcome: 'saved', applied_ref: 'person:10' }], { status: 'reviewed' });
-    open([mention], (call) => call.path === DECIDE ? Response.json(saved) : undefined);
+    const { view } = open([mention], (call) => call.path === DECIDE ? Response.json(saved) : undefined);
     await ready();
     await fireEvent.click(button(/Who is Sam\?/));
     await fireEvent.mouseDown(await screen.findByRole('option', { name: /Sam Rivers/ }));
@@ -245,6 +245,11 @@ describe('NoteCaptureReview', () => {
     expect(await within(dialog()).findByText('Saved')).toBeDefined();
     expect(within(dialog()).getAllByText('Sam')).toHaveLength(1);
     expect(within(dialog()).queryByText('Sam Rivers')).toBeNull();
+
+    await view.rerender({ people: [{ id: 9, display_name: 'Alex Example' }, { id: 10, display_name: 'Sam Rivers' }] });
+
+    expect(within(dialog()).getByText('Sam Rivers')).toBeDefined();
+    expect(within(dialog()).queryByText('Alex Example')).toBeNull();
   });
 
   it('says a row changed since the note was read, and reads again', async () => {

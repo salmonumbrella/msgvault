@@ -88,7 +88,7 @@
   </div>
 </DetailSection>
 {#if reviewing !== undefined}
-  <NoteCaptureReview {client} {personID} entryID={reviewing} {definitions} {onOpenSettings} onClose={() => reviewing = undefined}
+  <NoteCaptureReview {client} {personID} entryID={reviewing} {definitions} {people} {onOpenSettings} onClose={() => reviewing = undefined}
     onSaved={() => { void load(); onProfileChanged?.(); }} />
 {/if}
 

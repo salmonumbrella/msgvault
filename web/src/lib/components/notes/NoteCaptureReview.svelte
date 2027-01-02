@@ -10,7 +10,7 @@
   import { onMount, untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
   import { captureDayEntry as capture, decideNoteCapture, getSettingsPeopleInference, listDirectoryPeople, listPersonNoteCaptures } from '../../api/generated/api/api';
-  import type { AttributeDefinition, NoteCapture, NoteCaptureDecision, NoteCaptureItem, NoteCaptureProposal, Preset } from '../../api/generated/models';
+  import type { AttributeDefinition, NoteCapture, NoteCaptureDecision, NoteCaptureItem, NoteCaptureProposal, NoteTarget, Preset } from '../../api/generated/models';
   import { errorMessage } from '../../api/session.svelte';
   import { attributeTextLength, trimAttributeText } from '../../directory/attribute-text';
   import { formatPartialDate, isTextProfileDate, monthDayText, profileDateError, readablePartialDate } from '../../directory/dates';
@@ -28,12 +28,14 @@
     personID: number;
     entryID: number;
     definitions: AttributeDefinition[];
+    /** People linked to the listed notes, to name who a mention was saved as. */
+    people?: NoteTarget[];
     onClose: () => void;
     /** After a save that may have changed the profile or the note. */
     onSaved: () => void;
     onOpenSettings?: (category?: string) => void;
   }
-  let { client, personID, entryID, definitions, onClose, onSaved, onOpenSettings }: Props = $props();
+  let { client, personID, entryID, definitions, people = [], onClose, onSaved, onOpenSettings }: Props = $props();
 
   interface Failure { message: string; steps?: string; sensitiveHint?: boolean; details?: string; actions?: { label: string; onclick: () => void }[] }
   interface Edit { ticked: boolean; proposal: NoteCaptureProposal; personID?: number }
@@ -379,7 +381,9 @@
           <DetailSection {title}>
             {#each group as item (item.id)}
               {#if item.decision === 'pending'}{@render row(item)}
-              {:else}<DetailRow label={fieldName(item.proposal)} description={outcome(item)}>{valueText(item.proposal)}</DetailRow>{/if}
+              {:else}<DetailRow label={fieldName(item.proposal)} description={outcome(item)}>
+                {people.find((person) => `person:${person.id}` === item.applied_ref)?.display_name ?? valueText(item.proposal)}
+              </DetailRow>{/if}
             {/each}
           </DetailSection>
         {/if}
