@@ -333,7 +333,7 @@ func TestSplitPersonMerge_ChainedFactPinHistory(t *testing.T) {
 	addSplitPinEvent(t, st, third.ID, notes, true, "third")
 	addSplitPinEvent(t, st, f.survivor.ID, notes, true, "first")
 	addSplitPinEvent(t, st, f.survivor.ID, notes, false, "first-unpin")
-	merged := mergeSplitFixtureAgain(t, f, third)
+	merged := mergeSplitFixtureAgain(t, f, third, "merge-again")
 	pins, err := st.ListPersonFactPinsContext(ctx, third.ID)
 	require.NoError(err)
 	require.Len(pins, 2)
@@ -348,6 +348,45 @@ func TestSplitPersonMerge_ChainedFactPinHistory(t *testing.T) {
 	assert.Equal(t, []string{"third", "after-merge"}, splitPinHistory(t, st, third.ID))
 }
 
+func TestSplitPersonMerge_ChainedRecreatedPinEvents(t *testing.T) {
+	for rounds := 1; rounds <= 2; rounds++ {
+		t.Run(fmt.Sprintf("recreate-%d", rounds), func(t *testing.T) {
+			ctx := t.Context()
+			const location = store.AttributeUniversalIDLocation
+			f := newPersonSplitFixtureWithAbsorbedSetup(t, func(st *store.Store, absorbed *store.Person) {
+				addSplitPinEvent(t, st, absorbed.ID, location, true, "bo")
+			})
+			st := f.store
+			third := storetest.MustPromotedPerson(ctx, t, st, "third@example.com", "Third")
+			merged := mergeSplitFixtureAgain(t, f, third, "merge-again")
+			addSplitPinEvent(t, st, third.ID, location, false, "unpin")
+			fourth := storetest.MustPromotedPerson(ctx, t, st, "fourth@example.com", "Fourth")
+
+			// Each undo recreates Third's unpinned history with new event IDs.
+			for i := range rounds {
+				next := f
+				next.survivor = &merged.Person
+				last := mergeSplitFixtureAgain(t, next, fourth, fmt.Sprintf("merge-third-%d", i))
+				undo, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+					SourcePersonID: fourth.ID, MergeID: last.Merge.ID,
+					ParticipantIDs: merged.Person.ParticipantIDs, ExpectedSourceRevision: last.Person.Revision,
+					IdempotencyKey: fmt.Sprintf("undo-third-%d", i), Actor: "test",
+				})
+				require.NoError(t, err)
+				require.True(t, undo.ExactReversal)
+				merged.Person = undo.NewPerson
+				fourth = &undo.SourcePerson
+			}
+
+			first := undoChainedPersonMerges(t, f, merged)
+			assert.Equal(t, []string{"bo"}, splitPinHistory(t, st, first.NewPerson.ID))
+			assert.Empty(t, splitPinHistory(t, st, first.SourcePerson.ID))
+			assert.Equal(t, []string{"unpin"}, splitPinHistory(t, st, merged.Person.ID))
+			assert.Empty(t, splitPinHistory(t, st, fourth.ID))
+		})
+	}
+}
+
 func TestSplitPersonMerge_ReusedPinEventIDs(t *testing.T) {
 	f := newPersonSplitFixtureWithAbsorbedSetup(t, func(st *store.Store, absorbed *store.Person) {
 		addSplitPinEvent(t, st, absorbed.ID, store.AttributeUniversalIDPrimaryChannel, true, "alice-pin")
@@ -358,19 +397,19 @@ func TestSplitPersonMerge_ReusedPinEventIDs(t *testing.T) {
 	addSplitPinEvent(t, st, f.survivor.ID, store.AttributeUniversalIDNotes, true, "bo-pin")
 	addSplitPinEvent(t, st, f.survivor.ID, store.AttributeUniversalIDNotes, false, "bo-unpin")
 	third := storetest.MustPromotedPerson(t.Context(), t, st, "carol@example.com", "Carol")
-	merged := mergeSplitFixtureAgain(t, f, third)
+	merged := mergeSplitFixtureAgain(t, f, third, "merge-again")
 	earlier := undoChainedPersonMerges(t, f, merged)
 	assert.Equal(t, []string{"alice-pin", "alice-unpin"}, splitPinHistory(t, st, earlier.NewPerson.ID))
 	assert.Equal(t, []string{"bo-pin", "bo-unpin"}, splitPinHistory(t, st, earlier.SourcePerson.ID))
 }
 
-func mergeSplitFixtureAgain(t *testing.T, f personSplitFixture, third *store.Person) *store.PersonMergeResult {
+func mergeSplitFixtureAgain(t *testing.T, f personSplitFixture, third *store.Person, key string) *store.PersonMergeResult {
 	t.Helper()
 	merged, err := f.store.MergePersonsContext(t.Context(), store.PersonMergeRequest{
 		SurvivorID: third.ID, AbsorbedID: f.survivor.ID,
 		ExpectedSurvivorRevision: third.Revision,
 		ExpectedAbsorbedRevision: f.survivor.Revision,
-		IdempotencyKey:           "merge-again", Actor: "test",
+		IdempotencyKey:           key, Actor: "test",
 	})
 	require.NoError(t, err)
 	return merged

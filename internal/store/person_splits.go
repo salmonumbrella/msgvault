@@ -1850,13 +1850,22 @@ func rebasePersonMergePostRowReferences(
 			changed = true
 		}
 	}
+	// A copied or recreated pin event can get a new ID even when its owner
+	// stays the same. Older merges must follow that event through later undos.
+	pinEvent := spec.TableName == "person_fact_pin_events"
+	if pinEvent && post.RowKey != current.RowKey {
+		changed = true
+	}
 	if !changed {
 		return encoded, false, nil
 	}
-	postByName := personSplitSnapshotColumnsByName(post.Columns)
+	keyValues := currentByName
+	if !pinEvent {
+		keyValues = personSplitSnapshotColumnsByName(post.Columns)
+	}
 	keyColumns := make([]personmerge.Column, 0, len(spec.KeyNames()))
 	for _, name := range spec.KeyNames() {
-		value, ok := postByName[name]
+		value, ok := keyValues[name]
 		if !ok {
 			return sql.NullString{}, false, fmt.Errorf("%w: rebased %s post-merge key",
 				personmerge.ErrSnapshotCorrupt, spec.TableName)
@@ -2342,12 +2351,16 @@ func priorPersonMergeJournalMatchesSplitOriginal(
 	if !prior.postMergeJSON.Valid || prior.postMergeJSON.String == "" {
 		return false, nil
 	}
-	if prior.originalRowID.Valid && current.originalRowID.Valid &&
-		prior.originalRowID.Int64 == current.originalRowID.Int64 {
-		return true, nil
-	}
-	if prior.originalKey == current.originalKey {
-		return true, nil
+	// Pin events are copied. SQLite can reuse the original ID for a different
+	// event, so only the post-merge key identifies the copy.
+	if spec.TableName != "person_fact_pin_events" {
+		if prior.originalRowID.Valid && current.originalRowID.Valid &&
+			prior.originalRowID.Int64 == current.originalRowID.Int64 {
+			return true, nil
+		}
+		if prior.originalKey == current.originalKey {
+			return true, nil
+		}
 	}
 	var post personmerge.Row
 	if err := json.Unmarshal([]byte(prior.postMergeJSON.String), &post); err != nil {
