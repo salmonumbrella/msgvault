@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	_ "embed"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,16 @@ type Place struct {
 	Longitude float64 `json:"longitude"`
 }
 
+// DistanceKM returns the great-circle distance using the haversine formula.
+func (p Place) DistanceKM(latitude, longitude float64) float64 {
+	const rad = math.Pi / 180
+	const earthRadiusKM = 6371
+	x := math.Sin((latitude - p.Latitude) * rad / 2)
+	y := math.Sin((longitude - p.Longitude) * rad / 2)
+	a := x*x + math.Cos(p.Latitude*rad)*math.Cos(latitude*rad)*y*y
+	return 2 * earthRadiusKM * math.Asin(min(1, math.Sqrt(a)))
+}
+
 type Address struct {
 	Locality, Region, CountryCode, CountryName string
 	FreeText, StreetAddress, OriginalValue     string
@@ -37,6 +48,17 @@ func (a Address) Text() string {
 
 func fold(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(textmatch.Fold(s), ".", "")), " ")
+}
+
+// AddressNamesTown reports whether address contains town as a sequence of whole words.
+func AddressNamesTown(address, town string) bool {
+	words := func(s string) string {
+		return strings.Join(strings.FieldsFunc(textmatch.Fold(s), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+		}), " ")
+	}
+	name := words(town)
+	return name != "" && strings.Contains(" "+words(address)+" ", " "+name+" ")
 }
 
 type placeNames struct {

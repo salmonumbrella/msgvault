@@ -1,18 +1,22 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"math"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/apiprotocol"
+	"go.kenn.io/msgvault/internal/geocode"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -33,6 +37,9 @@ func personRecordCapabilities(hasRoute mcpRouteCheck, caps *apiprotocol.MCPCapab
 	}
 	if slices.Contains(names, "get_person_record") && hasRoute("patchPersonStructuredProfile", http.MethodPatch, "/api/v1/people/{id}/profile") && mcpRequestPropertiesPresent(caps, "patchPersonStructuredProfile", "names", "contact_points", "addresses", "dates", "categories", "media") {
 		names = append(names, "patch_person_record")
+	}
+	if hasRoute("searchMapPlaces", http.MethodGet, "/api/v1/map/places", "q") && hasRoute("listMapPeople", http.MethodGet, "/api/v1/map/people") {
+		names = append(names, "find_people_near_place")
 	}
 	return names
 }
@@ -322,4 +329,66 @@ func superseded(values []jsontext.Value, ids []int64, missing bool) ([]any, bool
 		missing = missing || !found[value]
 	}
 	return selected, missing, nil
+}
+
+func (b *daemonMCPOperations) findPeopleNearPlace(ctx context.Context, args map[string]any) (*mcpserver.OperationResult, error) {
+	input, err := decodeMCPOperationArguments[struct {
+		Place    string  `json:"place"`
+		RadiusKM float64 `json:"radius_km"`
+		Limit    int64   `json:"limit"`
+		Offset   int64   `json:"offset"`
+	}](args)
+	if err != nil {
+		return operationFailure(invalidArguments, false), err
+	}
+	search, err := readMCPOperationJSON[generated.MapPlacesResponse](ctx, b.client, http.MethodGet, "/api/v1/map/places", &generated.SearchMapPlacesRequestOptions{Query: &generated.SearchMapPlacesQuery{Q: input.Place}}, http.StatusOK)
+	if err != nil || search.IsError {
+		return search, err
+	}
+	matches, ok := search.Output.(generated.MapPlacesResponse)
+	if !ok {
+		return invalidOperationResponse(false), nil
+	}
+	if len(matches.Places) == 0 {
+		return operationFailure("place_not_found", false), nil
+	}
+	result, err := readMCPArchivePageJSON[generated.MapPeopleResponse](ctx, b.client, "/api/v1/map/people", nil, nil)
+	if err != nil || result.IsError {
+		return result, err
+	}
+	rows, ok := result.Output.(generated.MapPeopleResponse)
+	if !ok {
+		return invalidOperationResponse(false), nil
+	}
+	out := mcpserver.PeopleNearPlace{Place: matches.Places[0]}
+	for _, person := range rows.People {
+		distance := geocode.Place(out.Place).DistanceKM(person.Latitude, person.Longitude)
+		if distance <= input.RadiusKM {
+			out.People = append(out.People, mcpserver.NearbyPerson{PlacedPerson: person, DistanceKM: distance})
+		}
+	}
+	slices.SortFunc(out.People, func(a, b mcpserver.NearbyPerson) int {
+		return cmp.Or(cmp.Compare(a.DistanceKM, b.DistanceKM), cmp.Compare(a.ID, b.ID))
+	})
+	for i, person := range out.People {
+		out.People[i].DistanceKM = math.Round(person.DistanceKM*10) / 10
+	}
+	town, _, _ := strings.Cut(input.Place, ",")
+	resolved, _, _ := strings.Cut(out.Place.Label, ",")
+	out.Unplaced = slices.DeleteFunc(rows.Unplaced, func(person generated.UnplacedPerson) bool {
+		return !geocode.AddressNamesTown(person.Address, town) && !geocode.AddressNamesTown(person.Address, resolved)
+	})
+	pageNearby(&out, input.Offset, input.Limit)
+	return &mcpserver.OperationResult{Output: out}, nil
+}
+
+// pageNearby cuts both lists to the same page and points at the next one while either has more.
+func pageNearby(out *mcpserver.PeopleNearPlace, offset, limit int64) {
+	end := offset + limit
+	people, unplaced := int64(len(out.People)), int64(len(out.Unplaced))
+	if end < max(people, unplaced) {
+		out.NextOffset = &end
+	}
+	out.People = out.People[min(offset, people):min(end, people)]
+	out.Unplaced = out.Unplaced[min(offset, unplaced):min(end, unplaced)]
 }

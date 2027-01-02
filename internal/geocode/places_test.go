@@ -7,6 +7,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAddressNamesTown(t *testing.T) {
+	assert.False(t, AddressNamesTown("3 Bathurst Street", "Bath"))
+	assert.True(t, AddressNamesTown("3 Main St, Bath, UK", "Bath"))
+	assert.True(t, AddressNamesTown("12 Example Road, St.Louis", "St. Louis"))
+	assert.True(t, AddressNamesTown("St Louis, MO", "St. Louis"))
+	assert.True(t, AddressNamesTown("12 Example Road, LÍSBON", "Lisbon"))
+}
+
 func TestLocate(t *testing.T) {
 	const toronto = "Toronto, Ontario, Canada"
 	tests := []struct {
@@ -134,4 +142,11 @@ func TestSearch(t *testing.T) {
 	for _, p := range places[1:] {
 		assert.NotEqual(t, places[0].Label, p.Label)
 	}
+}
+
+func TestDistanceKM(t *testing.T) {
+	p := Place{Latitude: 60, Longitude: 179}
+	assert.Zero(t, p.DistanceKM(60, 179))
+	assert.InDelta(t, 111.2, p.DistanceKM(60, -179), 0.1)
+	assert.InDelta(t, 20015, p.DistanceKM(-60, -1), 1)
 }

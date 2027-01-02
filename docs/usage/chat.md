@@ -707,6 +707,7 @@ The MCP server exposes these tools to connected AI clients:
 | `get_person_profile` | Read a saved person profile: contact history, current brief and its sources, contact details, non-sensitive attributes, employment, relationships, and categories. Includes the vCard UID and mapped CardDAV bindings when the daemon provides them; older daemons return no CardDAV binding entries. Excludes sensitive attributes, private Notes, and media; makes no provider calls. See [Brief text is data](#brief-text-is-data). | Exactly one of `person_id` (int) or `vcard_uid` (string; current or retired person UID, or mapped CardDAV UID) |
 | `list_organizations` | Find active organizations by canonical name or current saved name (alias, former, legal, or abbreviation) prefix. Returns canonical IDs and names. Preserve ambiguous names as separate candidates. Follow `has_more` with `offset + limit`; pages reflect live data. | `query`, `limit` (1–100, default 20), `offset` |
 | `search_semantic_people` | Rank saved profiles by supported current searchable non-sensitive fields. Sends query text to the configured embedding provider with separate people-embedding consent. Provider, consent and current index coverage are checked at call time. `organization_id` restricts membership to current employment at an active canonical organization. Returns IDs, names, vCard UIDs and scores; `exhaustive=false`. Excludes sensitive fields, Notes and observations. Use `get_person_profile` for values and provenance. | `query` (required), `organization_id`, `limit` (1–100, default 20) |
+| `find_people_near_place` | Find [saved people near a town](#find-people-near-a-town), nearest first. Owner only. | `place` (required, 2–120 characters), `radius_km` (1–500, default 50), `limit` (1–100, default 50), `offset` |
 | `list_directory_people` | List durable Directory people with filtering and last-contact ordering when the daemon supports API schema 2.13.0 or newer. `organization_id` selects current employment at an active canonical organization; unknown, merged or retired IDs return no people. `address` requires API schema 3.29.0 or newer and matches a literal, case-insensitive substring of current bound participant addresses and identifiers or curated contact points on saved people. Sparse or absent address matches can scan all saved people; combine a known `query` to narrow candidates. `last_contact_after` and `last_contact_before` accept inclusive RFC3339 timestamps or `YYYY-MM-DD` dates (midnight UTC). Pages default to 50 rows and are capped at 100. Sort defaults to `last_contact_desc`; allowed values are `last_contact_desc`, `last_contact_asc`, `name`, `most_overdue`, and `next_due`. Cadence filters require API schema 5.18.0 or newer; see [contact lists](people.md#keep-in-touch-with-contact-lists). Rows include identity, revision, contact state, last contact time, primary channel, categories, and organizations; API schema 3.10.0 or newer also provides the vCard UID and CardDAV bindings. Older daemons return empty values for those fields. `next_cursor` is opaque and belongs to the same filter set. `search_people` remains the separate observed-contact and profile search on older compatible daemons. | `query`, `address`, `cursor`, `limit`, `sort`, `last_contact_after`, `last_contact_before`, `contact_state`, `category`, `organization`, `organization_id`, `primary_channel`, `cadence`, `due_within_days` |
 | `list_relationships` | List ranked observed relationships, strongest first, with the saved person ID, contact-list cadence, and last-contact channel when the counterpart is a saved person. Unsaved contacts stay in the ranking without cadence. `cadence` (`overdue`, `due`, `no_list`, `unknown`) keeps only saved people and filters the full ranking before paging; `due_within_days` (0–3660) applies only with `cadence=due`. `show_all` includes inbound-only relationships. Pages default to 50 rows and are capped at 500. See [contact lists](people.md#keep-in-touch-with-contact-lists). | `cadence`, `due_within_days`, `show_all`, `cursor`, `limit` |
 
@@ -1285,6 +1286,30 @@ but does not mean an unlimited budget. Omitted fields are preserved and
 `enabled: false` is explicit. Enabling requires valid provider configuration;
 native validation refuses to disable the last provider while global enrichment
 is enabled. Restart the daemon to apply provider policy changes.
+
+## Find people near a town
+
+Ask “Who do I know near Toronto?” With both map routes available, an owner
+session can call `find_people_near_place` with `{"place":"Toronto"}`. The default
+50 km radius includes King City, Ontario. The tool checks only each person's
+preferred postal address or, if none is preferred, their first current postal
+address. Each placed result shows the saved address and straight-line distance
+in kilometers from the town center. A pin can represent a saved point or the
+center of the person's town.
+
+Answers come in pages: `limit` (default 50, at most 100) applies to `people`
+and `unplaced` separately. While `next_offset` is present, repeat the call with
+that `offset` to get the rest.
+
+The tool finds people near a town. It can't answer for a region or country,
+whose name may match an unrelated town: `Portugal` matches Portugalete in Spain.
+
+Check `place` for the first matching town and its coordinates. If it's the wrong
+town, add a region or country after a comma, as in `Toronto, Ontario, Canada`.
+If you get `place_not_found`, check the spelling, try the town name alone, or
+try a larger town nearby. The `unplaced` list includes addresses that mention
+the requested or resolved town but have no pin, so their distance is unknown.
+Use a person's `id` with `get_person_profile` to open their profile.
 
 ## Open loops
 

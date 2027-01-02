@@ -80,6 +80,7 @@ func mcpOperationDescribed(operationID string, mcpEventsEnabled bool) bool {
 		"createImportJob", "getImportJob",
 		"listCardDAVConnections", "listCardDAVBooks", "listCardDAVRuns", "getCardDAVStatus", "syncCardDAV",
 		"listCardDAVConflicts", "getCardDAVConflict", "updateCardDAVBookRoles", "resolveCardDAVConflict", "unpublishCardDAVPerson", "getCardDAVPublication",
+		"listMapPeople", "searchMapPlaces",
 		"listLoops", "markLoopDone", "snoozeLoop", "reopenLoop",
 		"listPersonAttributes", "setPersonAttribute", "clearPersonAttribute",
 		"listAttributeDefinitions", "getAttributeDefinition", "createAttributeDefinition",
