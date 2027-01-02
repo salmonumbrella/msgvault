@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/callsync"
+	"go.kenn.io/msgvault/internal/rederive"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/sqltrace"
 	"go.kenn.io/msgvault/internal/syncerr"
@@ -177,9 +178,29 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 			return nil, errors.New("chatwoot include_private cannot be turned off after private notes are archived; set include_private = true")
 		}
 	}
+	rederive.Heal(ctx, sqltrace.FromContext(ctx).Logger, imp.store, source)
 	state, err := imp.resumeState(ctx, source.ID)
 	if err != nil {
 		return nil, err
+	}
+	// Delivery can change without conversation activity, even after a manual repair.
+	at := now()
+	checks, err := imp.store.ChatwootDeliveryChecks(ctx, source.ID, at.Add(-24*time.Hour), at.Add(-artifactWindow))
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range checks {
+		cs := state.Conversations[ref.ChatID]
+		if cs == nil {
+			cs = &conversationState{}
+			state.Conversations[ref.ChatID] = cs
+		}
+		if cs.Artifacts == nil {
+			cs.Artifacts = map[string]int64{}
+		}
+		if _, exists := cs.Artifacts[ref.SourceMessageID]; !exists {
+			cs.Artifacts[ref.SourceMessageID] = ref.SentAt.Unix()
+		}
 	}
 	interval := opts.ReconcileInterval
 	if interval <= 0 {

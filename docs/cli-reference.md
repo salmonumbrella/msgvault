@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -7794,9 +7794,11 @@ an error. Sources with stored MIME (including custom email labels such as
 `outlook`) rebuild body text, HTML, body-derived snippets, and search while
 keeping provider snippets. Events from calendar files, CalDAV, and emailed
 invitations rebuild their searchable text, including guest names. Beeper and
-Discord sources also recompute their provider-derived text and metadata, and any
-email stored under those labels repairs from its MIME like other sources. Every
-source also derives pending account attribution for email and calendar rows so
+Discord sources also recompute their provider-derived text and metadata.
+Chatwoot sources exclude private notes, system notices, automatic messages
+and failed sends from reminders and contact dates. Email stored under those
+labels repairs from its MIME like other sources. Every source also derives
+pending account attribution for email and calendar rows so
 `received:` and `account:` find them, and indexes pending `Message-ID`,
 `In-Reply-To`, `References`, and attached-original identifiers read by
 [`family show`](#family-show). Missing or unreadable payloads are marked incomplete and

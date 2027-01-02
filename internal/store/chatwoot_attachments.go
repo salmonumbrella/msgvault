@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 func (s *Store) ReplaceMessageChatwootAttachments(messageID int64, refs []AttachmentRef) error {
@@ -33,6 +34,46 @@ func (s *Store) ChatwootHasPrivateNotes(ctx context.Context, sourceID int64) (bo
 		return false, fmt.Errorf("check archived Chatwoot private notes: %w", err)
 	}
 	return hasPrivate, nil
+}
+
+// MarkChatwootUnsent corrects older imports using the saved delivery metadata.
+func (s *Store) MarkChatwootUnsent(ctx context.Context, sourceID int64) (int64, error) {
+	result, err := s.db.ExecContext(ctx, s.Rebind(`UPDATE messages SET is_sent = FALSE
+		WHERE source_id = ? AND message_type = 'chatwoot' AND COALESCE(is_sent, TRUE)
+		  AND (CAST(metadata ->> 'private' AS TEXT) IN ('1', 'true')
+		    OR CAST(metadata ->> 'message_type' AS TEXT) IN ('2', '3')
+		    OR metadata ->> 'status' = 'failed')`), sourceID)
+	if err != nil {
+		return 0, fmt.Errorf("mark unsent Chatwoot messages: %w", err)
+	}
+	return result.RowsAffected()
+}
+
+// ChatwootDeliveryChecks finds public replies whose status may change without new activity.
+func (s *Store) ChatwootDeliveryChecks(ctx context.Context, sourceID int64, sentAfter, failedAfter time.Time) ([]SourceMessageRef, error) {
+	rows, err := s.db.QueryContext(ctx, s.Rebind(`
+		SELECT m.source_message_id, c.source_conversation_id, m.sent_at
+		FROM messages m JOIN conversations c ON c.id = m.conversation_id
+		WHERE m.source_id = ? AND m.message_type = 'chatwoot'
+		  AND m.deleted_at IS NULL AND m.deleted_from_source_at IS NULL
+		  AND CAST(m.metadata ->> 'private' AS TEXT) IN ('0', 'false')
+		  AND CAST(m.metadata ->> 'message_type' AS TEXT) = '1'
+		  AND ((m.sent_at > ? AND m.metadata ->> 'status' = 'sent')
+		    OR (m.sent_at > ? AND m.metadata ->> 'status' = 'failed'))`),
+		sourceID, sentAfter.UTC(), failedAfter.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("load Chatwoot delivery checks: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var refs []SourceMessageRef
+	for rows.Next() {
+		var ref SourceMessageRef
+		if err := rows.Scan(&ref.SourceMessageID, &ref.ChatID, &ref.SentAt); err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	return refs, rows.Err()
 }
 
 // ChatwootConversationHead returns the highest archived Chatwoot message ID in
