@@ -277,6 +277,20 @@ describe('TimelineWorkspace', () => {
     expect(timeline()).toHaveLength(2);
   });
 
+  it("reads a person's timeline again when the workspace reopens", async () => {
+    let history = [entries[1]!];
+    const { controller, unmount } = setup(() => Response.json(only({
+      mode: 'relationship', person: { person_id: 7, name: 'Alex Example' }, history,
+    })));
+    await controller.applyURLState({ ...controller.urlState(), timelineTab: 'person', timelineWith: 'person:7' });
+    await screen.findByText('A conversation preview');
+    unmount();
+    history = [entries[0]!];
+    render(TimelineWorkspace, { controller });
+    await screen.findByText('Planning meeting');
+    expect(screen.queryByText('A conversation preview')).toBeNull();
+  });
+
   it.each(entries)('uses the exact $kind anchor_ref for Around', async (entry) => {
     const { timeline } = setup(() => Response.json(only({ history: [entry] })));
     await fireEvent.click(await screen.findByRole('button', { name: 'Around' }));

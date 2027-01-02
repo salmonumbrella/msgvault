@@ -130,9 +130,8 @@ export class TimelineController {
     this.abort?.abort();
     this.directory.destroy();
     this.peopleSearched = false;
-    // A cancelled load must run again when the view returns. So must the view
-    // up to today: by then the archive's day may have changed.
-    if (this.loading || (this.tab === 'day' && !this.date)) this.requestKey = null;
+    // Notes and their links to people can change while the workspace is closed.
+    this.requestKey = null;
     this.loading = false;
   }
 
