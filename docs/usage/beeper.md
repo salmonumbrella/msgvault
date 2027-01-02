@@ -119,11 +119,10 @@ deletions, and reaction changes are captured. After a gap between syncs, it
 starts 24 hours before the newest chat activity the account's last complete sync
 saw. If `--limit` leaves a chat unchecked or partly checked, a later sync
 rechecks it from the same starting time, even if the chat has gone quiet.
-During this recheck, only new messages, messages changed in Beeper, and
-messages newly marked deleted count toward `--limit`. Retrying a failed download
-or write for an unchanged message can increase the `updated` count without
-using up the limit. The summary counts a message as `added` only the first
-time msgvault archives it.
+During this recheck, new messages and messages changed, restored, or newly
+deleted in Beeper count toward `--limit`. A message also counts if msgvault
+downloads a missing file. A failed retry doesn't count. The summary counts
+a message as `added` only the first time msgvault archives it.
 
 The recheck stops after 50 pages per chat. Only `--full` runs pick up changes
 to messages older than the recheck window. If linking a reply to its

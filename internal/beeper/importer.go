@@ -1262,15 +1262,21 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *w
 	// resumed keep-history walk, or re-anchored unfinished chat) fetches newer
 	// messages and refreshes archived replies before continuing older history.
 	fetchErrsBefore := sum.FetchErrors
+	// Resume keep-history first. Recent messages that keep changing can use
+	// up every run's limit and hold the walk back.
+	resumesKeepHistory := cs.Done && cs.walkUnfinished()
 	if cs.Newest != "" {
 		reconcileCutoff = cs.saveRecheckFrom(reconcileCutoff)
 		err = imp.incrementalChat(ctx, cc, sum)
-		if err == nil && !sum.Stopped && !cc.limitReached() && (cs.Done || sum.FetchErrors == fetchErrsBefore) {
+		if err == nil && !sum.Stopped && !cc.limitReached() && !resumesKeepHistory && (cs.Done || sum.FetchErrors == fetchErrsBefore) {
 			err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
 		}
 	}
 	if (cs.walkUnfinished() || cs.Newest == "") && err == nil && !sum.Stopped && !cc.limitReached() && sum.FetchErrors == fetchErrsBefore {
 		err = imp.backfillChat(ctx, cc, state, sum)
+		if resumesKeepHistory && err == nil && !sum.Stopped && !cc.limitReached() && sum.FetchErrors == fetchErrsBefore {
+			err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
+		}
 	}
 	if err != nil {
 		return sum.MessagesProcessed - before, tailProbeComplete, err
@@ -2344,16 +2350,16 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			// Targets in this window are re-persisted when they change,
 			// refreshing their embedded reactions[], so REACTION events need
 			// no refetch.
-			before := sum.MessagesProcessed
+			before, downloaded := sum.MessagesProcessed, sum.AttachmentsDownloaded
 			if err := imp.processMessageWithExisting(ctx, cc, m, false, existing, sum); err != nil {
 				if errors.Is(err, errRetryPage) {
 					return nil
 				}
 				return err
 			}
-			// Each recheck starts at the newest page. Retrying an unchanged
-			// message's download or write must not spend the limit again.
-			if !ok || !sameJSON(prior.Raw, m.Raw) {
+			// A failed retry on an unchanged message must not spend the limit again.
+			if !ok || prior.DeletedFromSourceAt.Valid || !sameJSON(prior.Raw, m.Raw) ||
+				sum.AttachmentsDownloaded > downloaded {
 				charged += sum.MessagesProcessed - before
 			}
 			if sum.Stopped {

@@ -1131,44 +1131,15 @@ func TestImportLimitedProgress(t *testing.T) {
 		assert.Equal(t, len(ch.Msgs), countBeeperMessages(t, imp))
 	})
 
-	t.Run("deletions before edit", func(t *testing.T) {
-		f := beepertest.New(t)
-		f.PageSize = 2
-		ch := budgetTestChat(chatID, 7, now.Add(-time.Hour))
-		f.AddChat(ch)
-		imp, st, done := newTestImporter(t, f)
-		defer done()
-		limited := ImportOptions{AccountID: "signal", NoMedia: true}
-		_, err := imp.Import(t.Context(), limited)
-		require.NoError(t, err)
-		ch.Msgs[0].Text = "edited"
-		for i := 1; i < len(ch.Msgs); i++ {
-			ch.Msgs[i].IsDeleted = true
-		}
-		deleted := func() int {
-			t.Helper()
-			var n int
-			require.NoError(t, st.DB().QueryRowContext(t.Context(),
-				"SELECT COUNT(*) FROM messages WHERE deleted_from_source_at IS NOT NULL").Scan(&n))
-			return n
-		}
-		limited.Limit = 2
-		_, err = imp.Import(t.Context(), limited)
-		require.NoError(t, err)
-		require.LessOrEqual(t, deleted(), limited.Limit+f.PageSize)
-		for range 3 {
-			_, err := imp.Import(t.Context(), limited)
-			require.NoError(t, err)
-		}
-		assert.Equal(t, len(ch.Msgs)-1, deleted())
-		requireArchivedSnippet(t, st, ch.Msgs[0].ID, "edited")
-	})
+	t.Run("deletions and restores", testLimitedDeletions)
+	t.Run("deferred downloads", testLimitedDeferredDownloads)
 
-	t.Run("edit behind reactions", func(t *testing.T) {
+	t.Run("edit behind reactions and unarchived deletions", func(t *testing.T) {
 		f := beepertest.New(t)
 		f.PageSize = 20
-		ch := budgetTestChat(chatID, 22, now.Add(-time.Hour))
-		for i := 1; i < len(ch.Msgs); i++ {
+		ch := budgetTestChat(chatID, 43, now.Add(-time.Hour))
+		for i := 1; i < len(ch.Msgs); i += 2 {
+			ch.Msgs[i+1].IsDeleted = true
 			ch.Msgs[i].Type = "REACTION"
 			ch.Msgs[i].LinkedMessageID = ch.Msgs[0].ID
 		}
@@ -1186,6 +1157,77 @@ func TestImportLimitedProgress(t *testing.T) {
 		}
 		requireArchivedSnippet(t, st, ch.Msgs[0].ID, "edited")
 	})
+}
+
+func testLimitedDeletions(t *testing.T) {
+	const chatID = "!progress:example.test"
+	f := beepertest.New(t)
+	f.PageSize = 2
+	ch := budgetTestChat(chatID, 7, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
+	f.AddChat(ch)
+	imp, st, done := newTestImporter(t, f)
+	defer done()
+	limited := ImportOptions{AccountID: "signal", NoMedia: true}
+	_, err := imp.Import(t.Context(), limited)
+	require.NoError(t, err)
+	ch.Msgs[0].Text = "edited"
+	for i := 1; i < len(ch.Msgs); i++ {
+		ch.Msgs[i].IsDeleted = true
+	}
+	deleted := func() int {
+		t.Helper()
+		var n int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(),
+			"SELECT COUNT(*) FROM messages WHERE deleted_from_source_at IS NOT NULL").Scan(&n))
+		return n
+	}
+	limited.Limit = 2
+	_, err = imp.Import(t.Context(), limited)
+	require.NoError(t, err)
+	require.LessOrEqual(t, deleted(), limited.Limit+f.PageSize)
+	for range 3 {
+		_, err := imp.Import(t.Context(), limited)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, len(ch.Msgs)-1, deleted())
+	requireArchivedSnippet(t, st, ch.Msgs[0].ID, "edited")
+
+	for i := range ch.Msgs {
+		ch.Msgs[i].IsDeleted = false
+	}
+	for range 4 {
+		before := deleted()
+		_, err := imp.Import(t.Context(), limited)
+		require.NoError(t, err)
+		require.LessOrEqual(t, before-deleted(), limited.Limit+f.PageSize)
+	}
+	assert.Zero(t, deleted())
+}
+
+func testLimitedDeferredDownloads(t *testing.T) {
+	f := beepertest.New(t)
+	f.PageSize = 2
+	ch := budgetTestChat("!progress:example.test", 6, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
+	for i := range ch.Msgs {
+		id := fmt.Sprintf("mxc://beeper.local/photo%d", i)
+		ch.Msgs[i].Attachments = []map[string]any{{"id": id, "type": "img", "mimeType": "image/png", "fileName": "photo.png"}}
+		f.SetAsset(id, []byte(id))
+	}
+	f.AddChat(ch)
+	imp, _, done := newTestImporter(t, f)
+	defer done()
+	_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
+	require.NoError(t, err)
+	opts := mediaImportOptions(t)
+	opts.Limit = 2
+	var downloaded int64
+	for range 3 {
+		sum, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+		require.LessOrEqual(t, sum.AttachmentsDownloaded, int64(opts.Limit+f.PageSize))
+		downloaded += sum.AttachmentsDownloaded
+	}
+	assert.EqualValues(t, len(ch.Msgs), downloaded)
 }
 
 func TestImportResumesLimitedRecheck(t *testing.T) {
@@ -1640,7 +1682,7 @@ func TestImportReconcileRestoresReturningMessages(t *testing.T) {
 	assert.Equal(original["s1"].ID, rows["s1"].ID)
 	assert.Equal(original["s2"].ID, rows["s2"].ID)
 	assert.EqualValues(2, restored.MessagesUpdated)
-	assert.EqualValues(2, restored.MessagesUnchanged)
+	assert.EqualValues(3, restored.MessagesUnchanged, "s0 and s4 are unchanged and s3 is still deleted")
 }
 
 func TestImportReconcileSkipsUnchangedMessages(t *testing.T) {
