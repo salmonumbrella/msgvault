@@ -208,7 +208,8 @@ func TestDirectoryPeoplePageContextRefreshesOrganizationAndContactState(t *testi
 	ctx := t.Context()
 	_, err := st.DB().ExecContext(ctx, `UPDATE organizations SET name = 'Renamed Org' WHERE name = 'Acme'`)
 	require.NoError(err)
-	_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_contact_state (person_id, last_contact_at, last_contact_channel, interaction_count) VALUES (?, CURRENT_TIMESTAMP, 'chat', 1)`), person.ID)
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_contact_state (person_id, last_contact_at, last_contact_channel, interaction_count) VALUES (?, CURRENT_TIMESTAMP, 'chat', 1)
+		ON CONFLICT (person_id) DO UPDATE SET last_contact_at = excluded.last_contact_at, last_contact_channel = excluded.last_contact_channel, interaction_count = excluded.interaction_count`), person.ID)
 	require.NoError(err)
 
 	page, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Organization: "renamed org", ContactState: "active", PrimaryChannel: "chat"})
@@ -401,7 +402,8 @@ func TestDirectoryContactStateIgnoresDemotedRoomBeforeRecompute(t *testing.T) {
 		require.NoError(err)
 	}
 	_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_contact_state (person_id, last_contact_at, last_contact_channel, interaction_count)
-		VALUES (?, ?, 'chat', 3)`), person.ID, newer)
+		VALUES (?, ?, 'chat', 3)
+		ON CONFLICT (person_id) DO UPDATE SET last_contact_at = excluded.last_contact_at, last_contact_channel = excluded.last_contact_channel, interaction_count = excluded.interaction_count`), person.ID, newer)
 	require.NoError(err)
 	recent, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{LastContactAfter: &newer})
 	require.NoError(err)

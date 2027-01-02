@@ -61,7 +61,7 @@ func TestProjectorCommitsStaleContactsBeforeYield(t *testing.T) {
 	require.NoError(t, err)
 	_, err = initial.RunOnce(ctx)
 	require.NoError(t, err)
-	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind(`INSERT INTO person_contact_state(person_id) VALUES (?)`), second.ID)
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind(`INSERT INTO person_contact_state(person_id) VALUES (?) ON CONFLICT (person_id) DO NOTHING`), second.ID)
 	require.NoError(t, err)
 	require.NoError(t, activityrepo.New(f.Store).MarkAllContactStateDirtyContext(ctx))
 	stale, err := activityrepo.New(f.Store).StaleContactStatePersonsContext(ctx, 10)

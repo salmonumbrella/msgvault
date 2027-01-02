@@ -604,6 +604,7 @@ func activityLinkFixture(
 	_, err = activityfixture.Exec(t.Context(), f.Store, `
 		INSERT INTO person_contact_state (person_id, interaction_count)
 		VALUES (?, 1)
+		ON CONFLICT (person_id) DO UPDATE SET interaction_count = excluded.interaction_count
 	`, person.ID)
 	require.NoError(t, err)
 	return f, person.ID, messageID

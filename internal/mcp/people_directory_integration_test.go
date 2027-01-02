@@ -185,7 +185,8 @@ func createDirectoryIntegrationPerson(
 	if lastContactAt != nil {
 		_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_contact_state (
 			person_id, last_contact_at, interaction_count
-		) VALUES (?, ?, 1)`), person.ID, lastContactAt)
+		) VALUES (?, ?, 1)
+		ON CONFLICT (person_id) DO UPDATE SET last_contact_at = excluded.last_contact_at, interaction_count = excluded.interaction_count`), person.ID, lastContactAt)
 		require.NoError(t, err)
 	}
 	return person
