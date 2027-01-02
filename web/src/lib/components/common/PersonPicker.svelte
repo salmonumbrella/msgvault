@@ -16,7 +16,7 @@
   interface Props {
     client: APIClient;
     value: number | null;
-    onselect: (id: number, label: string) => void;
+    onselect: (id: number) => void;
     excludeIDs?: readonly number[];
     panelAnchor?: HTMLElement;
     title?: string;
@@ -105,6 +105,6 @@
   fallbackLabel={title} placeholder={title}
   emptyLabel={searchError ? '' : searchText ? `No one matches “${searchText}”` : 'No other saved people'}
   loading={searching} loadingLabel="Searching…" onquery={handleQuery} error={searchError ? "Couldn't search people." : ''} errorDetails={searchError} onretry={() => void searchPeople(searchText)}
-  onselect={name => onselect(Number(name), peopleOptions.find(option => option.name === name)?.label ?? name)}>
+  onselect={name => onselect(Number(name))}>
   {#snippet icon(option)}<IdentityAvatar label={option.label} seed={option.name} size={24} />{/snippet}
 </FieldPicker>

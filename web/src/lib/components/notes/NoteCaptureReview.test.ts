@@ -66,24 +66,39 @@ describe('NoteCaptureReview', () => {
     expect(posts(calls)).toEqual([]);
   });
 
+  it.each([
+    { saved: 'a birthday in the proposed month and day', proposal: { kind: 'date', date_kind: 'birthday', month: 5, day: 14 }, current: '1990-05-14', line: undefined },
+    { saved: 'two birthdays', proposal: birthday.proposal, current: '--05-15, --06-01', line: 'Replaces "May 15, Jun 1"' },
+    { saved: 'an interval', proposal: { kind: 'contact_frequency', days: 90 }, current: '30', line: 'Replaces "Every 30 days"' },
+    { saved: 'a value of an unknown field', proposal: { kind: 'attribute', slug: 'health', value: 'Nut allergy' }, current: 'Private words', line: 'Replaces a hidden value' },
+  ])('says what replaces $saved', async ({ proposal, current, line }) => {
+    open([item(1, proposal, { current_value: current })]);
+    await ready();
+
+    expect(within(dialog()).queryByText(/^Replaces/)?.textContent).toBe(line);
+  });
+
   it('sends one request with the rejected category and the edited reminder date', async () => {
+    const known = item(5, { kind: 'contact_frequency', days: 90 });
     const saved = captured([
       { ...category, decision: 'rejected' },
       { ...reminder, decision: 'accepted', outcome: 'saved', proposal: { ...reminder.proposal, due_date: '2026-10-22' } },
+      { ...known, decision: 'accepted', outcome: 'already_present' },
     ], { status: 'reviewed' });
-    const { calls, onSaved, onClose } = open([category, reminder], (call) => call.path === DECIDE ? Response.json(saved) : undefined);
+    const { calls, onSaved, onClose } = open([category, reminder, known], (call) => call.path === DECIDE ? Response.json(saved) : undefined);
     await ready();
 
     await fireEvent.click(box('Category'));
     await fireEvent.click(button(/^Reminder due date/));
     await fireEvent.click(await screen.findByRole('gridcell', { name: 'Thursday, October 22, 2026' }));
-    await fireEvent.click(button('Save selected (1)'));
+    await fireEvent.click(button('Save selected (2)'));
 
-    expect(await screen.findByText('1 saved, 1 dismissed.')).toBeDefined();
+    expect(await screen.findByText('1 saved, 1 already on the profile, 1 dismissed.')).toBeDefined();
     expect(within(dialog()).getByText('Send the photos · Oct 22, 2026')).toBeDefined();
     expect(posts(calls).map((call) => [call.path, call.body])).toEqual([[DECIDE, { decisions: [
       { item_id: 1, accept: false },
       { item_id: 2, accept: true, proposal: { ...reminder.proposal, due_date: '2026-10-22' } },
+      { item_id: 5, accept: true },
     ] }]]);
     expect(onSaved).toHaveBeenCalledOnce();
     await fireEvent.click(button('Done'));
@@ -156,6 +171,7 @@ describe('NoteCaptureReview', () => {
     expect(await screen.findByText("Your provider isn't allowed to read notes yet.")).toBeDefined();
     expect(within(dialog()).getByText(steps)).toBeDefined();
     expect(within(dialog()).getByText('--allow-sensitive')).toBeDefined();
+    expect(dialog().textContent).toContain('Or add a new provider in Settings with Your notes and Allow sensitive content ticked.');
     await fireEvent.click(button('Open Settings'));
     expect(onClose).toHaveBeenCalledOnce();
     expect(onOpenSettings).toHaveBeenCalledWith('people_catalog');
@@ -207,10 +223,12 @@ describe('NoteCaptureReview', () => {
     expect((scroll.mock.contexts.at(-1) as HTMLElement).textContent).toContain("A value doesn't fit its field.");
   });
 
-  it('shows what a save that failed halfway did, and keeps the other edits', async () => {
+  it('finds an undecided capture past the history limit, and shows what a save that failed halfway did', async () => {
     let failed = false;
     const { calls, entryID } = open([category, reminder], (call) => {
       if (call.path === DECIDE) { failed = true; return Promise.reject(new TypeError('connection lost')); }
+      // Only the proposed list still holds it.
+      if (call.path === LIST && call.query.status !== 'proposed') return Response.json({ captures: [] });
       if (!failed || call.path !== LIST) return undefined;
       return Response.json({ captures: [captured([{ ...category, decision: 'accepted', outcome: 'saved' }, reminder], { entry_id: entryID })] });
     });
@@ -225,8 +243,8 @@ describe('NoteCaptureReview', () => {
     expect(posts(calls)).toHaveLength(1);
   });
 
-  it('names the picked person in a mention result', async () => {
-    const saved = captured([{ ...mention, decision: 'accepted', outcome: 'saved' }], { status: 'reviewed' });
+  it('shows the name in the note for a mention another reviewer decided first', async () => {
+    const saved = captured([{ ...mention, decision: 'accepted', outcome: 'saved', applied_ref: 'person:10' }], { status: 'reviewed' });
     open([mention], (call) => call.path === DECIDE ? Response.json(saved) : undefined);
     await ready();
     await fireEvent.click(button(/Who is Sam\?/));
@@ -235,7 +253,9 @@ describe('NoteCaptureReview', () => {
     await fireEvent.click(button('Save selected (1)'));
 
     expect(await within(dialog()).findByText('Saved')).toBeDefined();
-    expect(within(dialog()).getByText('Sam Rivers')).toBeDefined();
+    // The row's label and its value.
+    expect(within(dialog()).getAllByText('Sam')).toHaveLength(2);
+    expect(within(dialog()).queryByText('Sam Rivers')).toBeNull();
   });
 
   it('says a row changed since the note was read, and reads again', async () => {
@@ -282,6 +302,7 @@ describe('NoteCaptureReview', () => {
     const { calls, view, client, entryID } = open([], (call) => call.path === LIST ? Response.json({ captures: [] })
       : call.method === 'POST' ? held : undefined);
     expect(await screen.findByText('Reading your note with glm…')).toBeDefined();
+    expect(within(dialog()).getByText(/You can close this, but keep the page open\. Until it's done, msgvault can't save other changes\./)).toBeDefined();
     view.unmount();
 
     render(NoteCaptureReview, { client, personID: 7, entryID, definitions: [], onClose: vi.fn(), onSaved: vi.fn() });

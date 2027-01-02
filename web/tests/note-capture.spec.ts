@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installDirectoryReviewArchive } from './e2e/fixtures/mixed-archive';
-import { openPersonFacts } from './e2e/fixtures/person-facts';
 
 const note = 'Met at a wedding with Sam, loves natural wine, birthday May 14, catch up every quarter, send the photos next Tuesday';
 

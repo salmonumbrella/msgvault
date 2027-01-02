@@ -36,7 +36,7 @@
   let { client, personID, entryID, definitions, onClose, onSaved, onOpenSettings }: Props = $props();
 
   interface Failure { message: string; steps?: string; sensitiveHint?: boolean; details?: string; actions?: { label: string; onclick: () => void }[] }
-  interface Edit { ticked: boolean; proposal: NoteCaptureProposal; personID?: number; personName?: string }
+  interface Edit { ticked: boolean; proposal: NoteCaptureProposal; personID?: number }
 
   const SECTIONS = [
     ['attribute', 'Profile fields'], ['date', 'Dates'], ['category', 'Categories'],
@@ -63,8 +63,8 @@
   const selected = $derived(pending.filter((item) => edits[item.id]?.ticked).length);
   const invalid = $derived(pending.some((item) => edits[item.id]?.ticked && rowError(edits[item.id]!.proposal)));
   const changed = $derived(done && items.some((item) => item.outcome === 'changed_since_capture'));
-  const summary = $derived([['accepted', 'saved'], ['rejected', 'dismissed'], ['failed', 'not saved']]
-    .map(([decision, word]) => ({ count: items.filter((item) => item.decision === decision).length, word }))
+  const summary = $derived([['accepted', 'saved'], ['already_present', 'already on the profile'], ['rejected', 'dismissed'], ['failed', 'not saved']]
+    .map(([result, word]) => ({ count: items.filter((item) => (item.outcome === 'already_present' ? item.outcome : item.decision) === result).length, word }))
     .filter((part) => part.count).map((part) => `${part.count} ${part.word}`).join(', '));
 
   function show(next: NoteCapture): void {
@@ -84,10 +84,14 @@
     provider = response?.data?.running_name ?? '';
   }
 
-  async function listed(): Promise<NoteCapture[]> {
-    const { data, error } = await listPersonNoteCaptures({ id: personID }, undefined, client);
-    if (!data) throw new Error(errorMessage(error, ''));
-    return data.captures;
+  /** The history is capped, so an undecided capture older than it is found among the proposed ones. */
+  async function listed(match: (capture: NoteCapture) => boolean): Promise<NoteCapture | undefined> {
+    for (const params of [undefined, { status: 'proposed' }]) {
+      const { data, error } = await listPersonNoteCaptures({ id: personID }, params, client);
+      if (!data) throw new Error(errorMessage(error, ''));
+      const found = data.captures.find(match);
+      if (found) return found;
+    }
   }
 
   /** Lists the stored captures. Without `captureID` a note with nothing undecided is read. */
@@ -95,7 +99,7 @@
     step = 'checking';
     failure = undefined;
     try {
-      const found = (await listed()).find((item) => captureID ? item.id === captureID
+      const found = await listed((item) => captureID ? item.id === captureID
         : item.entry_id === entryID && (item.status === 'proposed' || item.status === 'running'));
       if (found) show(found);
       else if (!captureID) return await read();
@@ -180,7 +184,7 @@
     // A 400 or 404 saves nothing. Anything else may have saved some rows.
     if (status !== 400 && status !== 404) {
       if (failure) {
-        const found = (await listed().catch(() => [])).find((item) => item.id === captureID);
+        const found = await listed((item) => item.id === captureID).catch(() => undefined);
         if (found) show(found);
       }
       onSaved();
@@ -190,7 +194,7 @@
 
   function definitionFor(slug: string | undefined): AttributeDefinition {
     return definitions.find((definition) => definition.slug === slug)
-      ?? { slug, label: slug, value_type: 'text', field_type: 'text' } as AttributeDefinition;
+      ?? { slug, label: slug, value_type: 'text', field_type: 'text', is_sensitive: true } as AttributeDefinition;
   }
 
   /** Yes/No fields take the choice list. */
@@ -257,16 +261,14 @@
   function replaces(item: NoteCaptureItem, proposal: NoteCaptureProposal): string {
     const current = item.current_value;
     const next = proposal.kind === 'date' ? dateString(proposal) : proposal.kind === 'contact_frequency' ? String(proposal.days) : proposal.value;
-    if (!current || current === next) return '';
-    if (proposal.kind !== 'attribute') return `Replaces "${monthDayText(current) || readablePartialDate(current)}"`;
+    // A proposed date without a year is compared without one, as the store does.
+    const held = proposal.kind === 'date' && !proposal.year ? current?.replace(/^\d{4}/, '-') : current;
+    if (!current || held === next) return '';
+    if (proposal.kind === 'contact_frequency') return `Replaces "${valueText({ ...proposal, days: Number(current) })}"`;
+    // Two saved birthdays arrive joined.
+    if (proposal.kind === 'date') return `Replaces "${current.split(', ').map((date) => monthDayText(date) || readablePartialDate(date)).join(', ')}"`;
     const definition = definitionFor(proposal.slug);
     return definition.is_sensitive ? 'Replaces a hidden value' : `Replaces "${choiceLabel(definition, current)}"`;
-  }
-
-  /** A saved mention reads as the person picked, not the name in the note. */
-  function resultText(item: NoteCaptureItem): string {
-    const picked = item.decision === 'rejected' ? undefined : edits[item.id]?.personName;
-    return picked ?? valueText(item.proposal);
   }
 
   function outcome(item: NoteCaptureItem): string {
@@ -345,7 +347,7 @@
         </div>
       {:else}
         <PersonPicker {client} value={edit.personID ?? null} excludeIDs={[personID]} title={`Who is ${name}?`} ariaDescribedby={described} disabled={saving}
-          onselect={(picked, pickedName) => { edit.personID = picked; edit.personName = pickedName; edit.ticked = true; }} />
+          onselect={(picked) => { edit.personID = picked; edit.ticked = true; }} />
       {/if}
       {#if error}<p class="error" id={errorID}>{error}</p>{/if}
       {#if previous}<p class="meta">{previous}</p>{/if}
@@ -364,7 +366,7 @@
       <div class="reading">
         <Spinner />
         <p role="status">Reading your note{provider ? ` with ${provider}` : ''}…</p>
-        <p class="meta muted">This can take a few minutes and counts toward your people budget. You can close this, but keep the page open.</p>
+        <p class="meta muted">This can take a few minutes and counts toward your people budget. You can close this, but keep the page open. Until it's done, msgvault can't save other changes.</p>
       </div>
     {:else if shown?.status === 'running'}
       <p role="status">This note is still being read.</p>
@@ -383,7 +385,7 @@
           <DetailSection {title}>
             {#each group as item (item.id)}
               {#if item.decision === 'pending'}{@render row(item)}
-              {:else}<DetailRow label={fieldName(item.proposal)} description={outcome(item)}>{resultText(item)}</DetailRow>{/if}
+              {:else}<DetailRow label={fieldName(item.proposal)} description={outcome(item)}>{valueText(item.proposal)}</DetailRow>{/if}
             {/each}
           </DetailSection>
         {/if}
@@ -397,7 +399,7 @@
         <!-- `actions` keeps the button beside the sentence alone, so steps under it get the full width. -->
         <InlineNotice message={failure.message} details={failure.details || undefined} actions={failure.actions}>
           {#if failure.steps}<p>{failure.steps}</p>{/if}
-          {#if failure.sensitiveHint}<p>Notes also need <code>--allow-sensitive</code>. Or add a new provider in Settings with Your notes ticked.</p>{/if}
+          {#if failure.sensitiveHint}<p>Notes also need <code>--allow-sensitive</code>. Or add a new provider in Settings with Your notes and Allow sensitive content ticked.</p>{/if}
         </InlineNotice>
       </div>
     {/if}
