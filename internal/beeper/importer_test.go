@@ -1064,15 +1064,15 @@ func TestImportLimitedProgress(t *testing.T) {
 	t.Parallel()
 	const chatID = "!progress:example.test"
 	now := time.Now().UTC().Truncate(time.Second)
-	opts := ImportOptions{AccountID: "signal", NoMedia: true, Limit: 20}
+	opts := ImportOptions{AccountID: "signal", NoMedia: true, Limit: 2}
 
 	t.Run("stub", func(t *testing.T) {
 		f := beepertest.New(t)
-		f.PageSize = 20
-		ch := budgetTestChat(chatID, 45, now.Add(-time.Hour))
+		f.PageSize = 2
+		ch := budgetTestChat(chatID, 5, now.Add(-time.Hour))
 		ch.Type = "group"
 		ch.Msgs[0].Mentions = []string{"@me:beeper.local"}
-		mine := &ch.Msgs[43]
+		mine := &ch.Msgs[3]
 		mine.IsSender, mine.SenderID, mine.SenderName = true, "@me:beeper.local", "Test User"
 		imp, st := newStubImporter(t, f, ch)
 
@@ -1096,10 +1096,12 @@ func TestImportLimitedProgress(t *testing.T) {
 		imp, _, done := newTestImporter(t, f)
 		defer done()
 
+		fullOpts := opts
+		fullOpts.Limit = 20
 		for range 15 {
-			sum, err := imp.Import(t.Context(), opts)
+			sum, err := imp.Import(t.Context(), fullOpts)
 			require.NoError(t, err)
-			require.LessOrEqual(t, sum.MessagesAdded+sum.MessagesUpdated, int64(opts.Limit+f.PageSize))
+			require.LessOrEqual(t, sum.MessagesAdded+sum.MessagesUpdated, int64(fullOpts.Limit+f.PageSize))
 		}
 		assert.Equal(t, 68, countBeeperMessages(t, imp))
 		cs := latestBeeperState(t, imp).Chats[chatID]
@@ -1136,8 +1138,8 @@ func TestImportLimitedProgress(t *testing.T) {
 
 	t.Run("edit behind reactions and unarchived deletions", func(t *testing.T) {
 		f := beepertest.New(t)
-		f.PageSize = 20
-		ch := budgetTestChat(chatID, 43, now.Add(-time.Hour))
+		f.PageSize = 2
+		ch := budgetTestChat(chatID, 7, now.Add(-time.Hour))
 		for i := 1; i < len(ch.Msgs); i += 2 {
 			ch.Msgs[i+1].IsDeleted = true
 			ch.Msgs[i].Type = "REACTION"
