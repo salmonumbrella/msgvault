@@ -1283,14 +1283,14 @@ attributes, and media are always excluded (`excluded: ["sensitive_attributes", "
 On unreleased `main`, looks up a map location for each saved person with a
 current postal address. Each person appears once, at their preferred address
 or the first one on their profile if none is preferred. The lookup uses a
-built-in town list and makes no outside requests. The route is owner-only, so
-restricted agent tokens cannot use it.
+built-in town list and makes no outside requests. The Web UI's **Map** page uses
+this route. It is owner-only, so restricted agent tokens cannot use it.
 
 ```json
 {
   "people": [
-    {"id": 1, "display_name": "Town Example", "address": "King City, ON", "latitude": 43.92856, "longitude": -79.52694, "pin_source": "town_center", "matched_place": "King City, Ontario, Canada"},
-    {"id": 2, "display_name": "Saved Example", "address": "Toronto, CA", "latitude": 1.25, "longitude": -2.5, "pin_source": "saved_point"}
+    {"id": 1, "display_name": "Town Example", "address": "King City, ON", "organizations": ["Example Labs"], "last_contact_at": "2026-11-02T15:04:05Z", "days_overdue": 12, "latitude": 43.92856, "longitude": -79.52694, "pin_source": "town_center", "matched_place": "King City, Ontario, Canada"},
+    {"id": 2, "display_name": "Saved Example", "address": "Toronto, CA", "organizations": [], "latitude": 1.25, "longitude": -2.5, "pin_source": "saved_point"}
   ],
   "unplaced": [
     {"id": 3, "display_name": "Unknown Example", "address": "Remote", "reason": "town_not_found"}
@@ -1300,6 +1300,9 @@ restricted agent tokens cannot use it.
 
 | Field | Value | Meaning |
 | --- | --- | --- |
+| `organizations` | list of names | The person's organizations; empty if there are none. |
+| `last_contact_at` | time | When you were last in contact. Left out if there is no contact yet. |
+| `days_overdue` | whole number | Days past their keep-in-touch date; `0` means less than a day. Left out unless they are overdue, and while due dates are being updated. |
 | `pin_source` | `saved_point` | The coordinates come from the address's `geo_uri`. |
 | `pin_source` | `town_center` | The coordinates are the center of the town in `matched_place`. |
 | `reason` | `no_town` | The address has no town or address text to read, such as one with only a region. |

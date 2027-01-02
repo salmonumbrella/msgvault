@@ -5,12 +5,16 @@ import type { PlacedPersonPinSource } from "./placedPersonPinSource";
 
 export interface PlacedPerson {
   address: string;
+  /** Whole days overdue, including zero for less than a day. Only present when overdue. */
+  days_overdue?: number;
   display_name: string;
   id: number;
+  last_contact_at?: string;
   latitude: number;
   longitude: number;
   /** Matched town, region, and country; present only when pin_source is town_center */
   matched_place?: string;
+  organizations: string[];
   /** saved_point uses coordinates saved with the address; town_center uses the center of the matched town */
   pin_source: PlacedPersonPinSource;
   [key: string]: unknown;

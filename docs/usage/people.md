@@ -21,7 +21,7 @@ searchable.
 | See which conversations still need an answer | [Open loops](open-loops.md) |
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
-| See where saved people live | [People map](#see-where-saved-people-live) |
+| See who you know in a place | [Map](#see-where-saved-people-live) |
 | Find files you exchanged | [Person files](#find-files-related-to-a-person) |
 | Keep profile facts current from messages | [Profile automation](/docs/usage/people-automation/) |
 | Look up public profile information | [External enrichment](/docs/usage/people-enrichment/) |
@@ -666,21 +666,45 @@ provides the same result. See the [CLI options](/docs/cli-reference/#person-who-
 
 ## See where saved people live
 
-On unreleased `main`, the [map API](../api-server.md#get-apiv1mappeople) looks up
-a map location for each saved person with a current postal address. msgvault uses
-coordinates saved with the address when it can read them. Otherwise it uses the
-center of the town in the address, found in a town list built into msgvault. The
-lookup runs on your msgvault server and sends no address to an outside service.
+On unreleased `main`, open **Map** in the Web UI sidebar to see who you know in a
+place. The map and its town list are built into msgvault, so no address or map
+view goes to an outside service.
+
+- **See who someone is:** point at a pin, or reach it with `Tab`. Its card shows
+  their organization, their place, and how overdue they are or when you were last
+  in contact. **Open person** opens their profile. A dot marks anyone overdue on
+  their [keep-in-touch schedule](#keep-in-touch-with-contact-lists).
+- **Open a group:** a number stands for people close together. Choose it to zoom
+  in. If they share one spot, you get a list of up to 50 names instead.
+- **Narrow the map:** type in **Filter people** (`/`). It matches every word
+  against names, organizations, places, and addresses.
+- **See everyone shown:** choose **Fit all** (`f`). If people are spread too widely
+  to fit, it shows the area with the most of them.
+- **List who is in view:** choose **People in view** (`i`). Overdue people come
+  first. Choose a name to move the map to that person. Opening the list makes the
+  map smaller, so people near its edges can drop out until you choose **Fit all**.
+
+The map opens where you last left it in that browser. If the browser can't draw
+it, you get the list of people instead.
+
+### How a person gets a pin
+
+msgvault uses coordinates saved with the address when it can read them. Otherwise
+it uses the center of the town in the address, and the card says **town center**.
+That pin shows the town, not the person's street, so people in one town share
+one spot.
 
 Each person appears once, at their preferred current postal address, or the first
 one on their profile if none is preferred. An address typed on one line needs its
 region (such as a state or province) or country at the end or in its own field.
 Separate the town with commas, as in `Austin, TX` or
 `1016 GV, Amsterdam, Netherlands`. A town's own name wins over a larger town's
-other name, so write `Newcastle, England` to get Newcastle upon Tyne. Check
-`matched_place` in the response to spot a wrong guess.
+other name, so write `Newcastle, England` to get Newcastle upon Tyne. Check the
+place on the person's card to spot a wrong guess.
 
-The response also lists the people it couldn't place. The usual causes are:
+The page doesn't list people it couldn't place; the
+[map API](../api-server.md#get-apiv1mappeople) does, under `unplaced`. The usual
+causes are:
 
 - **No region or country** (`12 Example Road, Lisbon`): add one, as in
   `12 Example Road, Lisbon, Portugal`.
@@ -698,7 +722,8 @@ in the profile's **Details** tab in the Web UI.
 
 Town names and coordinates come from [GeoNames](https://www.geonames.org/),
 licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-msgvault selects and reformats the GeoNames data.
+msgvault selects and reformats the GeoNames data. Coasts and borders come from
+[Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.
 
 ## Find files related to a person
 

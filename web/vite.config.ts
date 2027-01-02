@@ -32,11 +32,15 @@ export default defineConfig({
     svelte(),
     themeFirstPaint(themeOptions),
     {
-      name: 'pdfjs-resources',
+      name: 'web-resources',
       generateBundle(_, bundle) {
         // PDF.js constructs these URLs at runtime, so Vite can't infer them for the release manifest.
         const entry = Object.values(bundle).find((chunk) => chunk.type === 'chunk' && chunk.isEntry);
         if (!entry || entry.type !== 'chunk' || !entry.viteMetadata) throw new Error('Missing web entry');
+        // Vite emits ?worker&url separately from the importing chunk's assets.
+        for (const fileName of Object.keys(bundle)) {
+          if (basename(fileName).startsWith('maplibre-gl-worker-')) entry.viteMetadata.importedAssets.add(fileName);
+        }
         for (const folder of ['cmaps', 'standard_fonts', 'wasm']) {
           const directory = join('node_modules/pdfjs-dist', folder);
           for (const name of readdirSync(directory)) {

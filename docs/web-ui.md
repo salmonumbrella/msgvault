@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -20,6 +20,7 @@ deletions, or people edits you make in one place show up in the others.
 | Where is that message, conversation, or meeting? | Messages |
 | What happened on a day, or lately with one person? | Timeline |
 | Who have I been in contact with? | People |
+| Who do I know in a place? | Map (on unreleased `main`) |
 | Where is an attachment, image, or video? | Files |
 | What do I know about this person? | People → Details |
 | Which identity matches or profile facts need my decision? | People: Possible duplicates or Facts |
@@ -29,9 +30,9 @@ deletions, or people edits you make in one place show up in the others.
 | How do I change the daemon's configuration? | Settings |
 
 The sidebar gives you **Messages**, **Timeline**, **People**, **Files**, and **Sources**,
-with saved views nested under **Messages** or **Files**. At the bottom of the
-sidebar, you have **Settings**, **Help**, and a status dot. **Staged
-deletions** appears in the sidebar whenever a listed batch is pending, running,
+with saved views nested under **Messages** or **Files**. On unreleased `main`,
+**Map** follows **People**. At the bottom of the sidebar, you have **Settings**,
+**Help**, and a status dot. **Staged deletions** appears in the sidebar whenever a listed batch is pending, running,
 or failed. When that entry is hidden, you can still reach its history with **Go
 to Staged deletions** in the command palette. To shrink the sidebar to an icon
 rail, select **Collapse sidebar**, and your browser remembers that choice. The
@@ -49,8 +50,9 @@ unavailable when it starts. To keep the same port, set a fixed `server.api_port`
 
 Global search works from every workspace. Press `/` outside a text field to
 focus the search box. In Messages and Files, results update as you type, and
-pressing `Enter` moves focus into the results. In any other workspace, `Enter`
-opens Messages with your query and search mode.
+pressing `Enter` moves focus into the results. In People and Map, the box filters
+that page as you type. In any other workspace, `Enter` opens Messages with your
+query and search mode.
 
 ## Start and discover the URL
 
@@ -624,6 +626,17 @@ Messages opens its inspector with the item count, date range, activity, and the
 people who appear with it most. Person and domain inspectors also show related
 files and meeting activity when meetings exist.
 
+## Map
+
+On unreleased `main`, **Map** shows your saved people on a world map. Point at a
+pin for a short card, choose a group to zoom in, or list the **People in view**.
+See [where saved people live](usage/people.md#see-where-saved-people-live) for
+how to use the page and how a person gets a pin.
+
+A link can limit the map to certain people: add their saved person IDs, as in
+`?workspace=map&mapPeople=1,2,3`. To show everyone again, select the **×** beside
+"3 chosen people".
+
 ## Saved views
 
 Saved views store analytical contexts in the daemon, so every authenticated
@@ -888,7 +901,8 @@ Tab keeps its normal browser meaning. Outside inputs and content viewers:
 | `A` | Select all visible rows; in Timeline, show the entries around the focused row |
 | `x` | Clear the selection |
 | `D` / `⇧ D` | Review the selected or all matching items for deletion |
-| `f` | Open Filters |
+| `f` | Open Filters; on Map, fit everyone shown |
+| `i` | On Map, show or hide **People in view** |
 | `g` | Open Group by |
 | `s` | Open Sort |
 | `r` | In Messages, flip between newest and oldest first; in Files, point to the Sort menu |

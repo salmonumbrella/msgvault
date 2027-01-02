@@ -8,10 +8,14 @@ import ListX from '@lucide/svelte/icons/list-x';
 import Trash2 from '@lucide/svelte/icons/trash-2';
 import Search from '@lucide/svelte/icons/search';
 import Keyboard from '@lucide/svelte/icons/keyboard';
+import Maximize from '@lucide/svelte/icons/maximize';
+import Users from '@lucide/svelte/icons/users';
 import type { CommandID } from './registry';
 
 export const PALETTE_ACTIONS: { id: CommandID; icon: Component; label?: string }[] = [
   { id: 'open-filters', icon: Filter },
+  { id: 'map-fit-all', icon: Maximize },
+  { id: 'map-people-in-view', icon: Users },
   { id: 'open-grouping', icon: Group, label: 'Group by…' },
   { id: 'change-sort', icon: ArrowDownUp },
   { id: 'reverse-sort', icon: ArrowUpDown },

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -333,8 +334,8 @@ func personAddressOriginalValue(input PersonAddressInput) string {
 const personAddressOrder = `CASE WHEN pref IS NULL THEN 1 ELSE 0 END, pref, ordinal, id`
 
 type MapPersonRow struct {
-	DisplayName string
-	Address     PersonAddress
+	Person  DirectoryPersonSummary
+	Address PersonAddress
 }
 
 // MapPeopleContext returns the first current postal address of each saved person.
@@ -346,24 +347,33 @@ func (s *Store) MapPeopleContext(ctx context.Context) ([]MapPersonRow, error) {
 		FROM person_addresses
 		WHERE address_kind = ? AND active_until IS NULL AND superseded_at IS NULL
 	)
-	SELECT a.*, COALESCE(p.display_name, '')
+	SELECT a.*
 	FROM (` + personAddressSelect + `) a
 	JOIN ranked r ON r.id = a.id AND r.position = 1
-	JOIN persons p ON p.id = a.person_id
 	ORDER BY a.person_id`
 	var people []MapPersonRow
-	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
-		var err error
-		people, err = queryProfileRowsTx(ctx, tx, query, func(row scanner) (*MapPersonRow, error) {
-			var person MapPersonRow
-			address, err := scanPersonAddressWithName(row, &person.DisplayName)
-			if err != nil {
-				return nil, err
+	err := s.withFreshDirectorySnapshotContext(ctx, func(tx *loggedTx) error {
+		addresses, err := queryProfileRowsTx(ctx, tx, query, scanPersonAddress, PersonAddressPostal)
+		if err != nil {
+			return err
+		}
+		candidates := make([]directoryPersonCandidate, len(addresses))
+		for i, address := range addresses {
+			candidates[i].summary.ID = address.PersonID
+		}
+		for batch := range slices.Chunk(candidates, directoryParticipantLookupBatchSize) {
+			if err := s.hydrateDirectoryPeopleTx(ctx, tx, batch); err != nil {
+				return err
 			}
-			person.Address = *address
-			return &person, nil
-		}, PersonAddressPostal)
-		return err
+		}
+		if err := s.hydrateDirectoryCadenceTx(ctx, tx, candidates, time.Now().UTC()); err != nil {
+			return err
+		}
+		people = make([]MapPersonRow, len(addresses))
+		for i, address := range addresses {
+			people[i] = MapPersonRow{Person: candidates[i].summary, Address: address}
+		}
+		return nil
 	})
 	return people, err
 }
@@ -431,10 +441,6 @@ func getPersonAddressTx(
 }
 
 func scanPersonAddress(row scanner) (*PersonAddress, error) {
-	return scanPersonAddressWithName(row, nil)
-}
-
-func scanPersonAddressWithName(row scanner, name *string) (*PersonAddress, error) {
 	var address PersonAddress
 	var postOfficeBox, extendedAddress, streetAddress, locality sql.NullString
 	var region, postalCode, countryName, extendedComponents sql.NullString
@@ -447,9 +453,6 @@ func scanPersonAddressWithName(row scanner, name *string) (*PersonAddress, error
 		&geoURI, &timezone, &countryCode, &placeURI, &address.OriginalValue,
 	}
 	dest = append(dest, env.destinations()...)
-	if name != nil {
-		dest = append(dest, name)
-	}
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
 	}

@@ -16368,14 +16368,19 @@ func (p Place) Validate() error {
 }
 
 type PlacedPerson struct {
-	Address     string  `json:"address" validate:"required"`
-	DisplayName string  `json:"display_name" validate:"required"`
-	ID          int64   `json:"id"`
-	Latitude    float64 `json:"latitude"`
-	Longitude   float64 `json:"longitude"`
+	Address string `json:"address" validate:"required"`
+
+	// DaysOverdue Whole days overdue, including zero for less than a day. Only present when overdue.
+	DaysOverdue   *int64     `json:"days_overdue,omitempty"`
+	DisplayName   string     `json:"display_name" validate:"required"`
+	ID            int64      `json:"id"`
+	LastContactAt *time.Time `json:"last_contact_at,omitempty"`
+	Latitude      float64    `json:"latitude"`
+	Longitude     float64    `json:"longitude"`
 
 	// MatchedPlace Matched town, region, and country; present only when pin_source is town_center
-	MatchedPlace *string `json:"matched_place,omitzero"`
+	MatchedPlace  *string  `json:"matched_place,omitzero"`
+	Organizations []string `json:"organizations" validate:"required"`
 
 	// PinSource saved_point uses coordinates saved with the address; town_center uses the center of the matched town
 	PinSource PlacedPersonPinSource `json:"pin_source" validate:"required"`
@@ -16388,6 +16393,9 @@ func (p PlacedPerson) Validate() error {
 	}
 	if err := typesValidator.Var(p.DisplayName, "required"); err != nil {
 		errors = errors.Append("DisplayName", err)
+	}
+	if err := typesValidator.Var(p.Organizations, "required"); err != nil {
+		errors = errors.Append("Organizations", err)
 	}
 	if v, ok := any(p.PinSource).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {

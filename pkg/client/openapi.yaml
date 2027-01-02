@@ -16306,11 +16306,18 @@ components:
       properties:
         address:
           type: string
+        days_overdue:
+          description: Whole days overdue, including zero for less than a day. Only present when overdue.
+          format: int64
+          type: integer
         display_name:
           type: string
         id:
           format: int64
           type: integer
+        last_contact_at:
+          format: date-time
+          type: string
         latitude:
           format: double
           type: number
@@ -16320,6 +16327,10 @@ components:
         matched_place:
           description: Matched town, region, and country; present only when pin_source is town_center
           type: string
+        organizations:
+          items:
+            type: string
+          type: array
         pin_source:
           description: saved_point uses coordinates saved with the address; town_center uses the center of the matched town
           enum:
@@ -16327,6 +16338,7 @@ components:
             - town_center
           type: string
       required:
+        - organizations
         - latitude
         - longitude
         - pin_source

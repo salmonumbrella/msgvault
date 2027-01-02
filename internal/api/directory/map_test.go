@@ -5,12 +5,14 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil/activityfixture"
 )
 
 func TestMapRoutes(t *testing.T) {
@@ -19,7 +21,7 @@ func TestMapRoutes(t *testing.T) {
 	ctx := t.Context()
 	create := func(name, text string, address *store.PersonAddressInput) int64 {
 		t.Helper()
-		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name, Address: text})
+		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name, Address: text, Org: "Example Co"})
 		require.NoError(t, err)
 		if address != nil {
 			address.AddressKind = store.PersonAddressPostal
@@ -38,6 +40,16 @@ func TestMapRoutes(t *testing.T) {
 	edited := create("Edited Example", "", &store.PersonAddressInput{OriginalValue: "Lisbon, Portugal", CountryCode: new("PT")})
 	missing := create("Missing Example", "", &store.PersonAddressInput{Region: new("Ontario")})
 	unknown := create("Unknown Example", "Remote", nil)
+	now := time.Now().UTC().Truncate(time.Second)
+	last := now.Add(-24*time.Hour - 12*time.Hour)
+	activityfixture.CleanContactStates(t, st, saved)
+	_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE person_contact_state SET last_contact_at = ?, interaction_count = 1 WHERE person_id = ?`), last, saved)
+	require.NoError(t, err)
+	_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+		PersonID: saved, DefinitionSlug: store.AttributeSlugContactFrequency,
+		Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: new(int64(1))}, Source: store.ProvenanceUser,
+	})
+	require.NoError(t, err)
 	get := func(path string, body any) {
 		t.Helper()
 		response := organizationRequest(t, srv, http.MethodGet, "/api/v1/map/"+path, nil, "")
@@ -47,10 +59,10 @@ func TestMapRoutes(t *testing.T) {
 	var result directory.MapPeopleResponse
 	get("people", &result)
 	assert.ElementsMatch(t, []directory.PlacedPerson{
-		{ID: saved, DisplayName: "Saved Example", Address: "Paris", Latitude: 1, Longitude: 2, PinSource: "saved_point"},
-		{ID: typed, DisplayName: "Typed Example", Address: "King City, ON", Latitude: 43.92856, Longitude: -79.52694, PinSource: "town_center", MatchedPlace: "King City, Ontario, Canada"},
-		{ID: town, DisplayName: "Town Example", Address: "Lisbon, PT", Latitude: 38.72509, Longitude: -9.1498, PinSource: "town_center", MatchedPlace: "Lisbon, Lisbon, Portugal"},
-		{ID: freeText, DisplayName: "Free Text Example", Address: "12 Example Road, Lisbon, PT", Latitude: 38.72509, Longitude: -9.1498, PinSource: "town_center", MatchedPlace: "Lisbon, Lisbon, Portugal"},
+		{ID: saved, Organizations: []string{"Example Co"}, LastContactAt: &last, DaysOverdue: new(0), DisplayName: "Saved Example", Address: "Paris", Latitude: 1, Longitude: 2, PinSource: "saved_point"},
+		{ID: typed, Organizations: []string{"Example Co"}, DisplayName: "Typed Example", Address: "King City, ON", Latitude: 43.92856, Longitude: -79.52694, PinSource: "town_center", MatchedPlace: "King City, Ontario, Canada"},
+		{ID: town, Organizations: []string{"Example Co"}, DisplayName: "Town Example", Address: "Lisbon, PT", Latitude: 38.72509, Longitude: -9.1498, PinSource: "town_center", MatchedPlace: "Lisbon, Lisbon, Portugal"},
+		{ID: freeText, Organizations: []string{"Example Co"}, DisplayName: "Free Text Example", Address: "12 Example Road, Lisbon, PT", Latitude: 38.72509, Longitude: -9.1498, PinSource: "town_center", MatchedPlace: "Lisbon, Lisbon, Portugal"},
 	}, result.People)
 	assert.ElementsMatch(t, []directory.UnplacedPerson{
 		{ID: label, DisplayName: "Label Example", Address: "United States", Reason: "no_town"},

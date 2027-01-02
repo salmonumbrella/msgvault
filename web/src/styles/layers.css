@@ -1,3 +1,2 @@
-/* Keep third-party pdfjs-dist styles below kit-ui's base tokens so the app's
- * chosen color-scheme and theme layers win once the PDF viewer chunk loads. */
-@layer pdfjs, kit.tokens, kit.app, kit.host;
+/* Keep lazy third-party styles below kit-ui's tokens and theme layers. */
+@layer pdfjs, maplibre, kit.tokens, kit.app, kit.host;

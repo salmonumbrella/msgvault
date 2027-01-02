@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -28,10 +29,13 @@ type MapPerson struct {
 type PlacedPerson struct {
 	MapPerson
 
-	Latitude     float64 `json:"latitude"`
-	Longitude    float64 `json:"longitude"`
-	PinSource    string  `json:"pin_source" enum:"saved_point,town_center" doc:"saved_point uses coordinates saved with the address; town_center uses the center of the matched town"`
-	MatchedPlace string  `json:"matched_place,omitzero" doc:"Matched town, region, and country; present only when pin_source is town_center"`
+	Organizations []string   `json:"organizations" nullable:"false"`
+	LastContactAt *time.Time `json:"last_contact_at,omitzero" nullable:"false"`
+	DaysOverdue   *int       `json:"days_overdue,omitzero" nullable:"false" doc:"Whole days overdue, including zero for less than a day. Only present when overdue."`
+	Latitude      float64    `json:"latitude"`
+	Longitude     float64    `json:"longitude"`
+	PinSource     string     `json:"pin_source" enum:"saved_point,town_center" doc:"saved_point uses coordinates saved with the address; town_center uses the center of the matched town"`
+	MatchedPlace  string     `json:"matched_place,omitzero" doc:"Matched town, region, and country; present only when pin_source is town_center"`
 }
 
 type UnplacedPerson struct {
@@ -89,19 +93,29 @@ func (s *Handler) handleMapPeople(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := MapPeopleResponse{People: []PlacedPerson{}, Unplaced: []UnplacedPerson{}}
-	var pending []MapPerson
+	var pending []PlacedPerson
 	var addresses []geocode.Address
 	for _, row := range rows {
 		a, text := mapAddress(row.Address)
-		person := MapPerson{ID: row.Address.PersonID, DisplayName: row.DisplayName, Address: text}
+		person := PlacedPerson{
+			ID:            row.Person.ID,
+			Address:       text,
+			Organizations: row.Person.Organizations,
+			LastContactAt: row.Person.LastContactAt,
+			DaysOverdue:   row.Person.Cadence.DaysOverdue,
+		}
+		if row.Person.DisplayName != nil {
+			person.DisplayName = *row.Person.DisplayName
+		}
 		if uri := row.Address.GeoURI; uri != nil {
 			if lat, lon, valid := vcard.ParseGeoURI(*uri); valid {
-				result.People = append(result.People, PlacedPerson{MapPerson: person, Latitude: lat, Longitude: lon, PinSource: "saved_point"})
+				person.Latitude, person.Longitude, person.PinSource = lat, lon, "saved_point"
+				result.People = append(result.People, person)
 				continue
 			}
 		}
 		if a.Locality == "" && a.Text() == "" {
-			result.Unplaced = append(result.Unplaced, UnplacedPerson{person, "no_town"})
+			result.Unplaced = append(result.Unplaced, UnplacedPerson{person.MapPerson, "no_town"})
 			continue
 		}
 		pending = append(pending, person)
@@ -114,10 +128,13 @@ func (s *Handler) handleMapPeople(w http.ResponseWriter, r *http.Request) {
 	}
 	for i, p := range places {
 		if p.Label == "" {
-			result.Unplaced = append(result.Unplaced, UnplacedPerson{pending[i], "town_not_found"})
+			result.Unplaced = append(result.Unplaced, UnplacedPerson{pending[i].MapPerson, "town_not_found"})
 			continue
 		}
-		result.People = append(result.People, PlacedPerson{pending[i], p.Latitude, p.Longitude, "town_center", p.Label})
+		person := pending[i]
+		person.Latitude, person.Longitude = p.Latitude, p.Longitude
+		person.PinSource, person.MatchedPlace = "town_center", p.Label
+		result.People = append(result.People, person)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	apiwire.WriteJSON(w, http.StatusOK, result)

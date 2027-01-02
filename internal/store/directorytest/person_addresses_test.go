@@ -240,7 +240,7 @@ func TestMapPeopleCurrentPostalAddress(t *testing.T) {
 	rows, err := st.MapPeopleContext(ctx)
 	require.NoError(err)
 	require.Len(rows, 1)
-	assert.Equal(t, "Preferred Example", rows[0].DisplayName)
+	assert.Equal(t, new("Preferred Example"), rows[0].Person.DisplayName)
 	assert.Equal(t, id, rows[0].Address.PersonID)
 	assert.Equal(t, want, rows[0].Address.Envelope.ID)
 }
