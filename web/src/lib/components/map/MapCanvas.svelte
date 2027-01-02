@@ -277,8 +277,9 @@
   }
 
   // The farthest zoom, where the world is as tall as the map, so no one is cut off north or south.
+  // MapLibre goes no farther than -2, a world 128px tall.
   function farthestZoom(): number {
-    return Math.log2(Math.max(host.clientHeight, 1) / 512);
+    return Math.log2(Math.max(host.clientHeight, 128) / 512);
   }
 
   /** A theme token's computed color, which MapLibre parses as the shipped themes write them. */
@@ -490,6 +491,7 @@
   .host {
     min-height: 0;
     flex: 1;
+    container-type: inline-size;
   }
 
   /* MapLibre's stylesheet sets its own type on the container. */
@@ -618,7 +620,9 @@
     display: flex;
     box-sizing: border-box;
     min-width: 180px;
-    max-width: 280px;
+    /* MapLibre keeps a popup inside only while one and a half of it fits, with its 16px offset. It first
+       measures the popup with its 20px tip beside the card. */
+    max-width: min(280px, (100cqw - 36px) / 1.5);
     padding: var(--space-box);
     flex-direction: column;
     gap: var(--space-2);
