@@ -3699,7 +3699,7 @@ func (s *Server) handleCLIMessage(w http.ResponseWriter, r *http.Request) {
 
 	msg, err := s.resolveCLIMessage(r, idStr)
 	if errors.Is(err, query.ErrAmbiguousReference) {
-		apiwire.WriteError(w, http.StatusConflict, "message_ambiguous", "Provider message ID is ambiguous. Use the numeric message ID from search results.")
+		apiwire.WriteError(w, http.StatusConflict, "message_ambiguous", "Provider message ID is ambiguous. Use the numeric message ID from search results. Add --mode fts --deletion-scope any to find messages deleted at the source.")
 		return
 	}
 	if err != nil {

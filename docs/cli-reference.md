@@ -4573,7 +4573,8 @@ msgvault export-attachments <message-id> [flags]
 
 You can pass an internal numeric ID or a provider message ID. If the provider
 ID matches several messages, the export stops before writing files. Retry with
-the numeric `id` from `search --json`. See
+the numeric `id` from `search --json`, adding `--mode fts --deletion-scope any`
+to include messages deleted at the source. See
 [Exporting Data](/docs/usage/exporting/) for usage examples.
 
 ---
@@ -7220,7 +7221,8 @@ bytes without a retention cap, but you cannot view them yet. A bulk format
 conversion that changes decoded bytes saves one copy per converted message.
 
 A numeric ID selects the matching internal message first. If a provider ID
-matches several messages, use the numeric `id` from `search --json`.
+matches several messages, use the numeric `id` from `search --json`. Add
+`--mode fts --deletion-scope any` to include messages deleted at the source.
 
 Default output prints the full message. `--strip-quoted` is a display-only
 heuristic that never alters the archive: it strips `>` lines, complete
