@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -271,23 +272,26 @@ func TestTKeyResetsSelectionOnJump(t *testing.T) {
 	assert.Equal(t, 0, m.scrollOffset, "after 't' jump")
 }
 
-func TestTKeyDoesNotResetSelectionOnCycle(t *testing.T) {
-	assert := assert.New(t)
-	model := NewBuilder().
-		WithRows(query.AggregateRow{Key: "2024", Count: 10}, query.AggregateRow{Key: "2023", Count: 5}).
-		WithPageSize(10).WithSize(100, 20).
-		WithViewType(query.ViewTime).Build()
-	model.timeGranularity = query.TimeYear
-	model.selection.aggregateKeys["2024"] = true
-	model.cursor = 1
-	model.scrollOffset = 0
-
-	// When already in Time view, 't' cycles granularity but preserves selection/cursor
-	m := applyAggregateKey(t, model, key('t'))
-	assert.Equal(query.ViewTime, m.viewType)
-	assert.Equal(query.TimeMonth, m.timeGranularity)
-	assert.True(m.selection.aggregateKeys["2024"], "expected selection preserved after 't' granularity cycle")
-	assert.Equal(1, m.cursor, "expected cursor preserved")
+func TestTKeyClearsMarksOnCycle(t *testing.T) {
+	engine := newMockEngine(MockConfig{})
+	engine.GetDeletionTargetsByFilterFunc = func(_ context.Context, f query.MessageFilter) ([]query.DeletionTarget, error) {
+		return deletionScopeTargets([]query.MessageSummary{{ID: 1, SourceMessageID: f.TimeRange.Period}}), nil
+	}
+	m := NewBuilder().WithRows(makeRow("2026-03", 2)).WithViewType(query.ViewTime).Build()
+	m.actions = actions.NewController(engine, t.TempDir(), nil)
+	m.resetViewState()
+	m.timeGranularity = query.TimeMonth
+	m, _ = sendKey(t, m, key(' '))
+	require.True(t, m.selection.aggregateKeys["2026-03"])
+	for _, row := range []query.AggregateRow{makeRow("2026-03-01", 1), makeRow("2026", 4)} {
+		m, _ = sendKey(t, m, key('t'))
+		m = sendMsg(t, m, dataLoadedMsg{rows: []query.AggregateRow{row}, requestID: m.aggregateRequestID})
+	}
+	require.Equal(t, query.TimeYear, m.timeGranularity)
+	assert.Empty(t, m.selection.aggregateKeys)
+	m, _ = sendKey(t, m, key('d'))
+	require.NotNil(t, m.pendingManifest, m.modalResult)
+	assert.Equal(t, []string{"2026"}, m.pendingManifest.GmailIDs)
 }
 
 // TestTKeyInMessageListJumpsToTimeSubGroup verifies that pressing 't' in a

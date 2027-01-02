@@ -512,8 +512,8 @@ func (m Model) handleAggregateKeys(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		} else {
 			m.viewType = query.ViewTime
-			m.resetViewState()
 		}
+		m.resetViewState()
 		m.loading = true
 		m.aggregateRequestID++
 		return m, m.loadData()
