@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/gcal"
+	"go.kenn.io/msgvault/internal/gcal/gcalmodel"
 )
 
 type controlFake struct {
@@ -389,6 +390,31 @@ func TestDelegatedWriteReceiptsRequireEventContentGrantForDetails(t *testing.T) 
 	}
 }
 
+func TestAddAttendeesRejectsIncompleteGuestList(t *testing.T) {
+	event, err := gcalmodel.DecodeEvent([]byte(`{
+		"id":"event", "etag":"\"v1\"", "attendeesOmitted":true,
+		"attendees":[{"email":"guest@example.com"}]
+	}`))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		dryRun bool
+	}{{"write", false}, {"dry run", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, r := fixture(t)
+			r.Action, r.EventID, r.DryRun = "update", event.ID, tc.dryRun
+			r.Event = gcal.EventInput{}
+			r.AddAttendees = []string{"new@example.com"}
+			f.EventsByID["team@example.com"] = map[string]gcal.Event{event.ID: event}
+
+			_, err := s.Execute(t.Context(), r, nil)
+			assert.Empty(t, f.calls)
+			require.ErrorIs(t, err, ErrInvalid)
+			assert.Contains(t, err.Error(), "incomplete guest list")
+		})
+	}
+}
+
 func TestAddAttendeesPreservesExistingAndUsesETag(t *testing.T) {
 	requirements := require.New(t)
 	assertions := assert.New(t)
@@ -454,7 +480,7 @@ func TestRespondOnlySelf(t *testing.T) {
 	r.EventID = "event"
 	r.Event = gcal.EventInput{}
 	r.Response = "accepted"
-	f.EventsByID["team@example.com"] = map[string]gcal.Event{"event": {ID: "event", ETag: `"v1"`, Attendees: []gcal.Attendee{{Email: "person@example.com", Self: true, ResponseStatus: "declined"}, {Email: "guest@example.com"}}}}
+	f.EventsByID["team@example.com"] = map[string]gcal.Event{"event": {ID: "event", ETag: `"v1"`, AttendeesOmitted: true, Attendees: []gcal.Attendee{{Email: "person@example.com", Self: true, ResponseStatus: "declined"}, {Email: "guest@example.com"}}}}
 	_, err := s.Execute(t.Context(), r, nil)
 	requirements.NoError(err)
 	requirements.NotNil(f.input.Attendees)

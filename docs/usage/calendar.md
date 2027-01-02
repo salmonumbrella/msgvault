@@ -328,6 +328,9 @@ Set either rule on the Gmail source to block guest notifications from every
 calendar on that Google account, even before the first calendar sync.
 Set it on a calendar source to block notifications from just that calendar.
 
+If Google returns an incomplete guest list, msgvault refuses `--add-attendee`
+even on a dry run because adding a guest could remove guests Google left out.
+
 Guest changes, RSVPs, and edits, deletes, or moves of events with guests require
 `invite_calendars` as well as `write_calendars`. For `--scope all`, guests that
 only single occurrences have count as well. Moving an event also checks
