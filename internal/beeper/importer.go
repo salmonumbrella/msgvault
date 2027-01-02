@@ -52,8 +52,8 @@ const (
 	reconcileWindow = 24 * time.Hour
 	// maxReconcilePages caps the reconciliation walk for pathologically busy chats.
 	maxReconcilePages = 50
-	// maxTailProbePages bounds scans through runs of non-content events. Hitting
-	// the bound conservatively reopens the chat so backfill can keep progressing.
+	// maxTailProbePages bounds each scan through archived messages or events.
+	// Event-only scans fall back to backfill when they reach the limit.
 	maxTailProbePages = 20
 )
 
@@ -917,7 +917,6 @@ func (imp *Importer) enumerateChats(ctx context.Context, syncID, sourceID int64,
 				return nil, err
 			}
 			cs.Done = true
-			cs.OldestUncertain = false
 			imp.recordItem(ctx, syncID, chatID, "fetch", store.SyncRunItemStatusSkipped, "beeper_chat_gone", gerr)
 			continue
 		}
@@ -1699,10 +1698,9 @@ func (imp *Importer) recordReanchorRequired(ctx context.Context, opts ImportOpti
 // when it finds messages the archive has never seen, so the backfill resumes
 // into history Beeper added after the chat was first walked.
 //
-// The archive is consulted rather than just trusting a non-empty page: near the
-// beginning of history the API re-serves the tail it already returned (the same
-// misbehaviour backfillChat's recentIDWindow defends against), so a page of
-// familiar messages must leave the chat done or every scan would re-walk it.
+// Reconciliation can save entire pages before Oldest. Walk past those pages,
+// but stop if Beeper repeats the oldest messages under a synthetic cursor.
+// A genuine "before" page excludes the message at the requested sort key.
 //
 // A failed probe leaves the scan due for immediate retry. Context cancellation
 // aborts the run; provider page failures are counted as fetch errors so callers
@@ -1718,7 +1716,6 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 	}
 	if cursor == "" {
 		clearProbeCursor()
-		cc.cs.OldestUncertain = false
 		return false, true, nil
 	}
 	recent := newRecentIDWindow(recentIDWindowPages)
@@ -1738,15 +1735,16 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		}
 		if len(page.Items) == 0 {
 			clearProbeCursor()
-			cc.cs.OldestUncertain = false
 			return false, true, nil
 		}
 		ids := make([]string, 0, len(page.Items))
 		pageIDs := make([]string, 0, len(page.Items))
 		candidates := make([]*wire.Message, 0, len(page.Items))
+		includesCursor := false
 		newItems := 0
 		for i := range page.Items {
 			m := &page.Items[i]
+			includesCursor = includesCursor || m.SortKey == cursor
 			pageIDs = append(pageIDs, m.ID)
 			if recent.contains(m.ID) {
 				continue
@@ -1759,7 +1757,6 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		}
 		if newItems == 0 {
 			clearProbeCursor()
-			cc.cs.OldestUncertain = false
 			return false, true, nil
 		}
 		recent.add(pageIDs)
@@ -1797,7 +1794,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 			}
 		}
 		if familiar {
-			if !cc.cs.OldestUncertain {
+			if includesCursor {
 				clearProbeCursor()
 				return false, true, nil
 			}
@@ -1805,7 +1802,6 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 				if page.OldestCursor != "" {
 					cc.cs.Oldest = page.OldestCursor
 				}
-				cc.cs.OldestUncertain = false
 				clearProbeCursor()
 				return false, true, nil
 			}
@@ -1822,7 +1818,6 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 
 		if !page.HasMore || page.OldestCursor == "" || page.OldestCursor == cursor {
 			clearProbeCursor()
-			cc.cs.OldestUncertain = false
 			return false, true, nil
 		}
 		advancedArchived = advancedArchived || len(ids) > 0
@@ -2014,7 +2009,6 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 			}
 			cs.Done = true
 			cs.ReanchorBackfill = false
-			cs.OldestUncertain = false
 			cs.UnverifiedBackfillCursor = ""
 			return nil
 		}
@@ -2122,7 +2116,6 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 		if newItems == 0 {
 			cs.Done = true
 			cs.ReanchorBackfill = false
-			cs.OldestUncertain = false
 			cs.UnverifiedBackfillCursor = ""
 			return nil
 		}
@@ -2145,7 +2138,6 @@ func (imp *Importer) backfillChat(ctx context.Context, cc *chatScope, state *Syn
 		if !page.HasMore {
 			cs.Done = true
 			cs.ReanchorBackfill = false
-			cs.OldestUncertain = false
 			cs.UnverifiedBackfillCursor = ""
 			return nil
 		}

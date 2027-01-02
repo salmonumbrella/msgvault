@@ -60,11 +60,6 @@ type ChatState struct {
 	// <chatID>=backfill during re-anchor recovery so uncertain retired matches
 	// import separately instead of being skipped while backfill runs.
 	ReanchorBackfill bool `json:"reanchor_backfill,omitzero"`
-	// OldestUncertain marks that Oldest came from a bounded re-anchor window
-	// rather than walking to the true oldest archived message. While set,
-	// probeChatTail advances Oldest across pages of already-archived messages
-	// until it reaches unarchived history or exhausts history.
-	OldestUncertain bool `json:"oldest_uncertain,omitzero"`
 	// UnverifiedBackfillCursor resumes a history walk that must not save
 	// Oldest: one that has so far seen only non-persisted events before any
 	// anchor probe could be armed, or a keep-history walk, which stays Done and
@@ -213,7 +208,6 @@ func (s *SyncState) Merge(other *SyncState) {
 		cs.Unfinished = ocs.Unfinished
 		cs.ReconcileAfter = ocs.ReconcileAfter
 		cs.ReanchorBackfill = ocs.ReanchorBackfill
-		cs.OldestUncertain = ocs.OldestUncertain
 		cs.UnverifiedBackfillCursor = ocs.UnverifiedBackfillCursor
 		if ocs.TailProbed > cs.TailProbed {
 			cs.TailProbed = ocs.TailProbed

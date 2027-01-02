@@ -2033,6 +2033,108 @@ func TestImportPicksUpHistoryBackfilledAfterChatCompleted(t *testing.T) {
 	assert.Equal("ancient one", text)
 }
 
+func TestImportTailProbePastArchivedPage(t *testing.T) {
+	t.Parallel()
+	for _, recent := range []int{19, 20} {
+		t.Run(strconv.Itoa(recent), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := beepertest.New(t)
+				chat := budgetTestChat("!tail:example.test", 45, time.Now().Add(-time.Hour))
+				chat.TailCountdown = true
+				for i := range chat.Msgs {
+					chat.Msgs[i].SortKey = i + 1
+					chat.Msgs[i].ID = strconv.Itoa(i + 1)
+					if i < 40-recent {
+						chat.Msgs[i].Timestamp = chat.Msgs[i].Timestamp.Add(-48 * time.Hour)
+					}
+				}
+				older := chat.Msgs[:40]
+				chat.Msgs = chat.Msgs[40:]
+				f.AddChat(chat)
+				imp, st := newHandlerTestImporter(t, f)
+				opts := ImportOptions{AccountID: "signal"}
+				_, err := imp.Import(t.Context(), opts)
+				require.NoError(t, err)
+
+				// Reconciliation saves the recent messages without moving Oldest.
+				f.PrependMsgs(chat.ID, older...)
+				sum, err := imp.Import(t.Context(), opts)
+				require.NoError(t, err)
+				require.EqualValues(t, recent, sum.MessagesAdded)
+				require.Equal(t, "41", latestBeeperState(t, imp).Chats[chat.ID].Oldest)
+
+				time.Sleep(25 * time.Hour)
+				sum, err = imp.Import(t.Context(), opts)
+				require.NoError(t, err)
+				ids, err := st.MessageExistsBatchContext(t.Context(), sum.SourceID, []string{"1"})
+				require.NoError(t, err)
+				require.Contains(t, ids, "1")
+				assert.Equal(t, 45, countBeeperMessages(t, imp))
+				state := latestBeeperState(t, imp)
+				cs := state.Chats[chat.ID]
+				assert.True(t, cs.Done)
+				assert.Equal(t, "1", cs.Oldest)
+
+				// Advance discovery beyond this chat so only the tail check runs.
+				state.ListWatermark = formatWatermark(time.Now())
+				saveBeeperState(t, imp, state)
+				time.Sleep(25 * time.Hour)
+				f.ResetRequests()
+				sum, err = imp.Import(t.Context(), opts)
+				require.NoError(t, err)
+				assert.Zero(t, sum.ChatsReopened)
+				assert.Zero(t, sum.MessagesAdded)
+				assert.Equal(t, cs.Oldest, latestBeeperState(t, imp).Chats[chat.ID].Oldest)
+				before := 0
+				for _, req := range f.Requests() {
+					if strings.Contains(req, "direction=before") {
+						before++
+					}
+				}
+				assert.Equal(t, 1, before)
+			})
+		})
+	}
+}
+
+func TestImportTailProbeResumesArchivedPages(t *testing.T) {
+	t.Parallel()
+	f := beepertest.New(t)
+	f.PageSize = 1
+	chat := budgetTestChat("!long:example.test", maxTailProbePages+2, time.Now().Add(-48*time.Hour))
+	f.AddChat(chat)
+	imp, _ := newHandlerTestImporter(t, f)
+	opts := ImportOptions{AccountID: "signal"}
+	_, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+
+	// All messages are archived, but the saved boundary is still at the newest.
+	state := latestBeeperState(t, imp)
+	state.Chats[chat.ID].Oldest = state.Chats[chat.ID].Newest
+	state.ListWatermark = formatWatermark(time.Now())
+	state.LastTailScan = ""
+	saveBeeperState(t, imp, state)
+	sum, err := imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Zero(t, sum.ChatsReopened)
+	require.Equal(t, "1", latestBeeperState(t, imp).Chats[chat.ID].Oldest)
+
+	f.ResetRequests()
+	sum, err = imp.Import(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Zero(t, sum.ChatsReopened)
+	assert.Equal(t, "0", latestBeeperState(t, imp).Chats[chat.ID].Oldest)
+	var before []string
+	for _, req := range f.Requests() {
+		if strings.Contains(req, "direction=before") {
+			before = append(before, req)
+		}
+	}
+	require.Len(t, before, 2)
+	assert.Contains(t, before[0], "cursor=1&")
+	assert.Contains(t, before[1], "cursor=0&")
+}
+
 func TestTailScanVisitsChatsCompletedInInterruptedDiscoveryCycle(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
