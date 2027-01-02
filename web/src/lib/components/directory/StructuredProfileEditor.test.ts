@@ -110,7 +110,7 @@ describe('StructuredProfileEditor', () => {
       normalization_version: 1,
       service_slug: 'signal',
       uri: 'tel:+15550100',
-      envelope: envelope(12, { ordinal: 2, source: 'carddav_import', ...labels }),
+      envelope: envelope(12, { ordinal: 2, source: 'carddav_import', vcard: { group: 'item1' }, ...labels }),
     } satisfies PersonContactPoint;
     render(StructuredProfileEditor, { controller, section: 'contact_points', current });
 
@@ -119,7 +119,10 @@ describe('StructuredProfileEditor', () => {
 
     await waitFor(() => expect(requests).toHaveLength(1));
     const body = (await requests[0]!.clone().json()) as { contact_points: { add: Array<Record<string, unknown>> } };
-    expect(body.contact_points.add[0]).toMatchObject({ original_value: number, envelope: { source: 'user', ordinal: 2, ...labels } });
+    expect(body.contact_points.add[0]).toMatchObject({
+      original_value: number,
+      envelope: { source: 'user', ordinal: 2, vcard: { group: 'item1' }, ...labels },
+    });
     expect(body.contact_points.add[0]!.uri).toBe(uri);
   });
 
@@ -329,10 +332,13 @@ describe('StructuredProfileEditor', () => {
     });
   });
 
-  it('asks for an address component when the only street is cleared', async () => {
+  it.each([
+    { field: 'Street address', current: postalAddress() },
+    { field: 'Locality', current: postalAddress(';;;Exampleville;;;', { street_address: undefined, locality: 'Exampleville' }) },
+  ])('asks for an address component when the last field ($field) is cleared', async ({ field, current }) => {
     const { controller, requests } = requestHarness();
-    render(StructuredProfileEditor, { controller, section: 'addresses', current: postalAddress() });
-    await fireEvent.input(screen.getByLabelText('Street address'), { target: { value: '' } });
+    render(StructuredProfileEditor, { controller, section: 'addresses', current });
+    await fireEvent.input(screen.getByLabelText(field), { target: { value: '' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
     expect(requests).toHaveLength(0);
     expect((await screen.findByRole('alert')).textContent).toContain('Enter at least one address component.');
@@ -353,9 +359,9 @@ describe('StructuredProfileEditor', () => {
     });
   });
 
-  it('keeps an unsplit address when adding a city', async () => {
+  it.each([undefined, 'Oldtown'])('keeps an unsplit address when editing the city from %s', async (locality) => {
     const { controller, requests } = requestHarness();
-    const current = postalAddress('12 Maple Street', { street_address: undefined, envelope: envelope(11, labels) });
+    const current = postalAddress('12 Maple Street', { street_address: undefined, locality, envelope: envelope(11, labels) });
     render(StructuredProfileEditor, { controller, section: 'addresses', current });
     await fireEvent.input(screen.getByLabelText('Locality'), { target: { value: 'Exampleville' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
@@ -439,7 +445,7 @@ describe('StructuredProfileEditor', () => {
         phonetic_script: 'Latn',
         sort_as: 'Example, Alice',
         is_derived: false,
-        envelope: { id: 21, ordinal: 3, source: 'vcard_import', created_at: when, updated_at: when, vcard: {} },
+        envelope: envelope(21, { ordinal: 3, source: 'vcard_import', ...labels }),
       },
       expected: {
         names: {
@@ -461,7 +467,7 @@ describe('StructuredProfileEditor', () => {
               phonetic_script: 'Latn',
               sort_as: 'Example, Alice',
               is_derived: false,
-              envelope: { source: 'user', ordinal: 3 },
+              envelope: { source: 'user', ordinal: 3, ...labels },
             },
           ],
           supersede: [21],
@@ -660,7 +666,7 @@ describe('StructuredProfileEditor', () => {
         normalized_value: 'alice@example.test',
         normalization: 'email',
         normalization_version: 1,
-        envelope: { id: 32, ordinal: 2, source: 'user', created_at: when, updated_at: when, vcard: {} },
+        envelope: envelope(32, { ordinal: 2, vcard: { group: 'item1' }, ...labels }),
       },
     },
     {

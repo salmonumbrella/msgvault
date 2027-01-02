@@ -1472,30 +1472,46 @@ func singleContactCard(version, field string) []byte {
 
 func TestImportedContactEditKeepsPhoneType(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	body := singleContactCard("4.0", "TEL;TYPE=cell:+12025551111")
-	_, service, st, id := syncedImportFixture(t, body)
-	profile, err := st.GetPersonProfileContext(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, profile.ContactPoints, 1)
-	env := profile.ContactPoints[0].Envelope
-	_, err = st.ApplyPersonProfilePatchContext(ctx, id, profile.Person.Revision, store.PersonProfilePatch{
-		ContactPoints: &store.PersonContactPointPatch{
-			Supersede: []int64{env.ID},
-			Add: []store.PersonContactPointInput{{
-				AddressKind: store.ContactAddressPhone, OriginalValue: "+12025559999",
-				Envelope: store.ValueEnvelopeInput{
-					Source: store.ProvenanceUser, Ordinal: &env.Ordinal,
-					TypeTokens: env.TypeTokens, TypeLabel: env.TypeLabel, Pref: env.Pref,
+	const other = "item2.TEL:+12025552222"
+	for _, tc := range []struct {
+		field, published string
+		tokens           []string
+	}{
+		{"TEL;TYPE=cell", "TEL;TYPE=cell", []string{"cell"}},
+		{`TEL;TYPE="voice,work"`, "TEL;TYPE=voice;TYPE=work", []string{"voice", "work"}},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			ctx := t.Context()
+			body := singleContactCard("4.0", "item1."+tc.field+":+12025551111\r\nitem1.X-ABLabel:Cabin\r\n"+other)
+			fixture, service, st, id := syncedImportFixture(t, body)
+			profile, err := st.GetPersonProfileContext(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, profile.ContactPoints, 2)
+			env := profile.ContactPoints[0].Envelope
+			require.Equal(t, new("item1"), env.VCard.Group)
+			assert.Equal(t, tc.tokens, env.TypeTokens)
+			_, err = st.ApplyPersonProfilePatchContext(ctx, id, profile.Person.Revision, store.PersonProfilePatch{
+				ContactPoints: &store.PersonContactPointPatch{
+					Supersede: []int64{env.ID},
+					Add: []store.PersonContactPointInput{{
+						AddressKind: store.ContactAddressPhone, OriginalValue: "+12025559999",
+						Envelope: store.ValueEnvelopeInput{
+							Source: store.ProvenanceUser, Ordinal: &env.Ordinal,
+							TypeTokens: env.TypeTokens, TypeLabel: env.TypeLabel, Pref: env.Pref,
+							VCard: store.VCardIdentity{Group: env.VCard.Group},
+						},
+					}},
 				},
-			}},
-		},
-	})
-	require.NoError(t, err)
-	preview, err := service.PreviewPublication(ctx, id)
-	require.NoError(t, err)
-	assert.Contains(t, preview.VCard, "TEL;TYPE=cell:+12025559999\r\n")
-	assert.NotContains(t, preview.VCard, "+12025551111")
+			})
+			require.NoError(t, err)
+			require.NoError(t, service.PublishPerson(ctx, id))
+			card := string(fixture.body)
+			assert.Contains(t, card, "item1."+tc.published+":+12025559999\r\n")
+			assert.NotContains(t, card, "+12025551111")
+			assert.Equal(t, 1, strings.Count(card, "item1.X-ABLabel:Cabin\r\n"))
+			assert.Contains(t, card, other+"\r\n")
+		})
+	}
 }
 
 func TestImportedContactParameters(t *testing.T) {

@@ -288,13 +288,15 @@ func ContactPointParameters(property Property) (tokens []string, pref *int) {
 	rank := Preference(property)
 	for _, parameter := range property.ParametersNamed("TYPE") {
 		for _, value := range parameter.Values {
-			token := strings.TrimSpace(value.Decoded)
-			if strings.EqualFold(token, "pref") {
-				if rank == 0 {
-					rank = 1
+			for part := range strings.SplitSeq(value.Decoded, ",") {
+				token := strings.TrimSpace(part)
+				if strings.EqualFold(token, "pref") {
+					if rank == 0 {
+						rank = 1
+					}
+				} else if validToken(token) {
+					tokens = append(tokens, token)
 				}
-			} else if validToken(token) {
-				tokens = append(tokens, token)
 			}
 		}
 	}

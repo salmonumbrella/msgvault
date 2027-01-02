@@ -141,9 +141,8 @@
     return {
       source: 'user',
       ordinal: saved.ordinal,
-      ...(initialSection === 'contact_points' || initialSection === 'addresses'
-        ? keep(saved, ['type_tokens', 'type_label', 'pref'])
-        : {}),
+      ...keep(saved, ['type_tokens', 'type_label', 'pref']),
+      ...(saved.vcard.group ? { vcard: { group: saved.vcard.group } } : {}),
     };
   }
 
@@ -294,7 +293,7 @@
                 address_kind: addressKind,
                 ...(street
                   ? { original_value: street, street_address: street }
-                  : !currentAddress?.street_address?.trim() && currentAddress?.original_value.trim()
+                  : !currentAddress?.street_address?.trim() && currentAddress?.original_value.trim() && !isGeneratedPostalOriginal(currentAddress)
                     ? { original_value: currentAddress.original_value }
                     : {}),
                 ...(locality.trim() ? { locality: locality.trim() } : {}),
