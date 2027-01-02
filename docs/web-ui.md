@@ -491,8 +491,8 @@ them yet. Their page has these sections:
 - **Timeline** shows your history together: conversations, meetings, daily
   notes, and open loops. People filters don't narrow it. Beside a past
   conversation or meeting, **Messages on Oct 13** shows that day in
-  **Messages**. **Timeline** lists the newest 40 conversations, 20 meetings,
-  and 15 notes; **Messages** has the older conversations.
+  **Messages**. **Timeline** lists the newest 40 daily conversation
+  entries, 20 meetings, and 15 notes; **Messages** has the older conversations.
 - **Messages** has the Activity calendar above the same table and reader as the
   Messages workspace. A person's events and meetings appear when an account
   owner attended, while email and chat keep their participant scope.
