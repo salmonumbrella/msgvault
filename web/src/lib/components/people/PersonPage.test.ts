@@ -198,12 +198,15 @@ it('refreshes the ranked list and keeps the loaded People pages after captured d
   const item = { id: 1, decision: 'pending', proposal: { kind: 'category', value: 'Wine', quote: 'wine', quote_start: 0, quote_end: 4 } };
   const capture = { id: 5, person_id: 7, entry_id: 2, status: 'proposed', dropped_count: 0, created_at: when, items: [item] };
   const note = { id: 2, local_date: '2026-07-19', ordinal: 0, kind: 'note', body: 'wine', author: 'user', source: 'user', person_ids: [7], created_at: when, updated_at: when };
-  let profileReads = 0;
+  let profileReads = 0, directoryReads = 0;
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input); const url = new URL(request.url), path = url.pathname;
-    if (path === '/api/v1/people/directory') return url.searchParams.get('cursor')
-      ? Response.json({ people: [{ id: 8, display_name: 'Second Page', organizations: [] }] })
-      : Response.json({ people: [{ id: 7, display_name: 'Saved Person', organizations: [] }], next_cursor: 'two' });
+    if (path === '/api/v1/people/directory') {
+      directoryReads++;
+      return url.searchParams.get('cursor')
+        ? Response.json({ people: [{ id: 8, display_name: 'Second Page', organizations: [] }] })
+        : Response.json({ people: [{ id: 7, display_name: 'Saved Person', organizations: [] }], next_cursor: 'two' });
+    }
     if (path === '/api/v1/people/7') return Response.json(person, { headers: { ETag: '"person-7-r1"' } });
     if (path.endsWith('/profile')) { profileReads++; return Response.json(emptyProfile(person), { headers: { ETag: '"person-7-r1"' } }); }
     if (path.endsWith('/entries')) return Response.json({ entries: [note], total_count: 1, people: [] });
@@ -226,10 +229,12 @@ it('refreshes the ranked list and keeps the loaded People pages after captured d
     await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
     await fireEvent.click(await screen.findByRole('button', { name: /^Actions for note from/ }));
     await fireEvent.click(await screen.findByRole('menuitem', { name: 'Capture details' }));
-    const before = profileReads;
-    await fireEvent.click(await screen.findByRole('button', { name: 'Save selected (1)' }));
+    const save = await screen.findByRole('button', { name: 'Save selected (1)' });
+    const before = profileReads, beforeDirectory = directoryReads;
+    await fireEvent.click(save);
 
     await waitFor(() => expect(profileReads).toBe(before + 1));
+    expect(directoryReads).toBe(beforeDirectory);
     expect(directory.rows.map(row => row.id)).toEqual([7, 8]);
     expect(refreshList).toHaveBeenCalledOnce();
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }

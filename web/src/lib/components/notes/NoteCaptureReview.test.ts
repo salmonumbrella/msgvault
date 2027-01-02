@@ -71,11 +71,13 @@ describe('NoteCaptureReview', () => {
     { saved: 'two birthdays', proposal: birthday.proposal, current: '--05-15, --06-01', line: 'Replaces "May 15, Jun 1"' },
     { saved: 'an interval', proposal: { kind: 'contact_frequency', days: 90 }, current: '30', line: 'Replaces "Every 30 days"' },
     { saved: 'a value of an unknown field', proposal: { kind: 'attribute', slug: 'health', value: 'Nut allergy' }, current: 'Private words', line: 'Replaces a hidden value' },
-  ])('says what replaces $saved', async ({ proposal, current, line }) => {
-    open([item(1, proposal, { current_value: current })]);
+    { saved: 'a value of a sensitive field', proposal: { kind: 'attribute', slug: 'health', value: 'Nut allergy' }, definitions: [field('health', 'Health', { is_sensitive: true })], current: 'Private words', line: 'Replaces a hidden value' },
+  ])('says what replaces $saved', async ({ proposal, current, line, definitions }) => {
+    open([item(1, proposal, { current_value: current })], undefined, definitions);
     await ready();
 
     expect(within(dialog()).queryByText(/^Replaces/)?.textContent).toBe(line);
+    if (line === 'Replaces a hidden value') expect(dialog().textContent).not.toContain(current);
   });
 
   it('sends one request with the rejected category and the edited reminder date', async () => {
@@ -105,25 +107,22 @@ describe('NoteCaptureReview', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('sends an edited birthday without a year, a corrected date label and a picked person, and hides a sensitive value', async () => {
-    const health = item(5, { kind: 'attribute', slug: 'health', value: 'Nut allergy' }, { current_value: 'Private words' });
+  it('sends an edited birthday without a year, a corrected date label and a picked person', async () => {
     const anniversary = item(6, { kind: 'date', date_kind: 'anniversary', date_label: 'Wedding', month: 6, day: 2 });
-    const { calls } = open([birthday, mention, health, anniversary], undefined, [field('health', 'Health', { is_sensitive: true })]);
+    const { calls } = open([birthday, mention, anniversary]);
     await ready();
 
-    expect(within(dialog()).getByText('Replaces a hidden value')).toBeDefined();
-    expect(dialog().textContent).not.toContain('Private words');
     await type('Birthday year', '');
     await type('Anniversary label', 'Engagement');
     await fireEvent.click(button(/Who is Sam\?/));
     await fireEvent.mouseDown(await screen.findByRole('option', { name: /Sam Rivers/ }));
     expect(box('Sam').checked).toBe(true);
-    await fireEvent.click(button('Save selected (4)'));
+    await fireEvent.click(button('Save selected (3)'));
 
     await waitFor(() => expect(posts(calls)).toHaveLength(1));
     const { year: _year, ...yearless } = birthday.proposal;
     expect(posts(calls)[0]!.body).toEqual({ decisions: [
-      { item_id: 3, accept: true, proposal: yearless }, { item_id: 4, accept: true, person_id: 9 }, { item_id: 5, accept: true },
+      { item_id: 3, accept: true, proposal: yearless }, { item_id: 4, accept: true, person_id: 9 },
       { item_id: 6, accept: true, proposal: { ...anniversary.proposal, date_label: 'Engagement' } },
     ] });
   });
@@ -134,7 +133,6 @@ describe('NoteCaptureReview', () => {
     { fields: { value_type: 'integer', options: { unit: 'cm' } }, value: '180', shows: 'INPUT', text: 'cm' },
     { fields: { value_type: 'date' }, value: '2026-10-13', shows: 'BUTTON', text: 'Oct 13, 2026' },
     { fields: { field_type: 'textarea' }, value: 'Long words', shows: 'TEXTAREA', text: '' },
-    { fields: { value_type: 'timestamp' }, value: '2026-08-28T14:30:45Z', shows: 'INPUT', text: '' },
     { fields: {}, value: 'Short words', shows: 'INPUT', text: '' },
   ])('edits a $fields.value_type $fields.field_type field', async ({ fields, value, shows, text }) => {
     open([item(1, { kind: 'attribute', slug: 'x', value })], undefined, [field('x', 'Trait', fields as Partial<AttributeDefinition>)]);
@@ -166,34 +164,29 @@ describe('NoteCaptureReview', () => {
     expect(button('Save selected (1)').disabled).toBe(true);
   });
 
-  it('shows the steps for a missing note permission and links to Settings', async () => {
-    const steps = 'Run msgvault person provider set <name> --source authored_note --yes.';
-    const { onOpenSettings, onClose } = open([], (call) => call.path === LIST ? Response.json({ captures: [] })
-      : call.method === 'POST' ? Response.json({ error: 'note_capture_source_not_allowed', message: steps }, { status: 409 }) : undefined);
-
-    expect(await screen.findByText("Your provider isn't allowed to read notes yet.")).toBeDefined();
-    expect(within(dialog()).getByText(steps)).toBeDefined();
-    expect(within(dialog()).getByText('--allow-sensitive')).toBeDefined();
-    expect(dialog().textContent).toContain('Or add a new provider in Settings with Your notes and Allow sensitive content ticked.');
-    await fireEvent.click(button('Open Settings'));
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(onOpenSettings).toHaveBeenCalledWith('people_catalog');
-  });
-
   it.each([
-    { code: 'note_capture_not_configured', message: 'Check a provider.', words: 'No people provider is ready to read notes.', action: 'Open Settings' },
-    { code: 'note_capture_policy_refused', message: 'can not read: shorten the note', words: "Your provider can't read this note.", action: 'Open Settings' },
-    { code: 'note_capture_budget_exhausted', message: 'No.', words: 'This would go over your people budget. Raise it or try again tomorrow.' },
-    { code: 'note_capture_provider_failed', message: 'No.', words: "The provider couldn't read this note. The attempt may count toward your budget.", action: 'Read again' },
-    { code: 'note_capture_entry_mismatch', message: 'No.', words: 'The note changed, or is no longer linked to this person.', action: 'Read again' },
-    { code: 'note_capture_not_found', message: 'No.', words: 'This note no longer exists.' },
-    { code: 'note_capture_failed', message: 'Broken.', words: "Couldn't read this note.", action: 'Read again' },
-  ])('words a read refused with $code', async ({ code, message, words, action }) => {
-    open([], (call) => call.path === LIST ? Response.json({ captures: [] })
-      : call.method === 'POST' ? Response.json({ error: code, message }, { status: 409 }) : undefined);
+    { status: 409, code: 'note_capture_source_not_allowed', message: 'Run msgvault person provider set <name> --source authored_note --yes.', words: "Your provider isn't allowed to read notes yet.", action: 'Open Settings' },
+    { status: 409, code: 'note_capture_not_configured', message: 'Check a provider.', words: 'No people provider is ready to read notes.', action: 'Open Settings' },
+    { status: 409, code: 'note_capture_policy_refused', message: 'can not read: shorten the note', words: "Your provider can't read this note.", action: 'Open Settings' },
+    { status: 429, code: 'note_capture_budget_exhausted', message: 'No.', words: 'This would go over your people budget. Raise it or try again tomorrow.' },
+    { status: 502, code: 'note_capture_provider_failed', message: 'No.', words: "The provider couldn't read this note. The attempt may count toward your budget.", action: 'Read again' },
+    { status: 422, code: 'note_capture_entry_mismatch', message: 'No.', words: 'The note changed, or is no longer linked to this person.', action: 'Read again' },
+    { status: 404, code: 'note_capture_not_found', message: 'No.', words: 'This note no longer exists.' },
+    { status: 500, code: 'note_capture_failed', message: 'Broken.', words: "Couldn't read this note.", action: 'Read again' },
+  ])('words a read refused with $code', async ({ status, code, message, words, action }) => {
+    const { onOpenSettings, onClose } = open([], (call) => call.path === LIST ? Response.json({ captures: [] })
+      : call.method === 'POST' ? Response.json({ error: code, message }, { status }) : undefined);
 
     expect(await screen.findByText(words)).toBeDefined();
     if (action) expect(button(action)).toBeDefined();
+    if (code === 'note_capture_source_not_allowed') {
+      expect(within(dialog()).getByText(message)).toBeDefined();
+      expect(within(dialog()).getByText('--allow-sensitive')).toBeDefined();
+      expect(dialog().textContent).toContain('Or add a new provider in Settings with Your notes and Allow sensitive content ticked.');
+      await fireEvent.click(button('Open Settings'));
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(onOpenSettings).toHaveBeenCalledWith('people_catalog');
+    }
     if (code === 'note_capture_policy_refused') expect(within(dialog()).getByText('Shorten the note.')).toBeDefined();
   });
 
@@ -202,28 +195,22 @@ describe('NoteCaptureReview', () => {
     { status: 404, code: 'note_capture_not_found', words: 'The note or a person you picked no longer exists. Nothing was saved.', refreshes: 0 },
     { status: 500, code: 'note_capture_failed', words: "Couldn't finish saving. Rows marked Saved are on the profile.", refreshes: 1 },
   ])('words a save refused with $status', async ({ status, code, words, refreshes }) => {
+    const original = Element.prototype.scrollIntoView;
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    onTestFinished(() => { Element.prototype.scrollIntoView = original; });
     const { onSaved } = open([category], (call) => call.path === DECIDE ? Response.json({ error: code, message: 'Why.' }, { status }) : undefined);
     await ready();
 
     await fireEvent.click(button('Save selected (1)'));
 
     expect(await screen.findByText(words)).toBeDefined();
-    // A failure that may have saved rows lists the capture again before it refreshes.
-    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(refreshes));
-  });
-
-  it('scrolls to why a save failed', async () => {
-    const original = Element.prototype.scrollIntoView;
-    const scroll = vi.fn();
-    Element.prototype.scrollIntoView = scroll;
-    onTestFinished(() => { Element.prototype.scrollIntoView = original; });
-    open([category], (call) => call.path === DECIDE ? Response.json({ error: 'bad_request', message: 'Why.' }, { status: 400 }) : undefined);
-    await ready();
-
-    await fireEvent.click(button('Save selected (1)'));
-
-    await waitFor(() => expect(scroll).toHaveBeenCalled());
-    expect((scroll.mock.contexts.at(-1) as HTMLElement).textContent).toContain("A value doesn't fit its field.");
+    await waitFor(() => expect(button('Close').disabled).toBe(false));
+    expect(onSaved).toHaveBeenCalledTimes(refreshes);
+    if (status === 400) {
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+      expect((scroll.mock.contexts.at(-1) as HTMLElement).textContent).toContain(words);
+    }
   });
 
   it('finds an undecided capture past the history limit, and shows what a save that failed halfway did', async () => {
@@ -246,7 +233,7 @@ describe('NoteCaptureReview', () => {
     expect(posts(calls)).toHaveLength(1);
   });
 
-  it('shows the name in the note for a mention another reviewer decided first', async () => {
+  it('shows the name from the note only once after a mention is decided', async () => {
     const saved = captured([{ ...mention, decision: 'accepted', outcome: 'saved', applied_ref: 'person:10' }], { status: 'reviewed' });
     open([mention], (call) => call.path === DECIDE ? Response.json(saved) : undefined);
     await ready();

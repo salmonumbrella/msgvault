@@ -234,36 +234,27 @@ describe('NoteComposer', () => {
     await waitFor(() => expect(writes(calls)[0]?.path).toBe(`/api/v1/days/${todayStr()}/entries`));
   });
 
-  it('offers Capture details for the note it just saved, until typing starts', async () => {
-    const onCapture = vi.fn();
-    const { client } = answers();
-    render(NoteComposer, { client, personID: 7, onCapture });
-
-    await type(note(), 'Talked about the deck');
-    await save();
-    await fireEvent.click(await screen.findByRole('button', { name: 'Capture details' }));
-    expect(screen.getByText('Note saved')).toBeDefined();
-    expect(onCapture).toHaveBeenCalledWith(41);
-
-    await type(note(), 'Next');
-    expect(screen.queryByRole('button', { name: 'Capture details' })).toBeNull();
-  });
-
   it.each([
-    { words: 'Talked about the deck', offered: [[42]] },
-    { words: '', offered: [] },
-  ])('offers a follow-up\'s note, and none for a follow-up alone', async ({ words, offered }) => {
+    { scenario: 'note alone', words: 'Talked about the deck', follow: false, entryID: 41 },
+    { scenario: 'note with follow-up', words: 'Talked about the deck', follow: true, entryID: 42 },
+    { scenario: 'follow-up alone', words: '', follow: true, entryID: undefined },
+  ])('offers Capture details only for a saved note ($scenario)', async ({ words, follow, entryID }) => {
     const onCapture = vi.fn();
     const { client } = answers((call) => call.path === REMINDERS && !call.query.dry_run
       ? Response.json({ id: 3, person_id: 7, title: 'Send the deck', due_date: '2026-10-20', source_entry_id: words ? 42 : undefined }, { status: 201 }) : undefined);
     render(NoteComposer, { client, personID: 7, onCapture });
 
     if (words) await type(note(), words);
-    await type(followUp(), 'Send the deck next Tuesday');
+    if (follow) await type(followUp(), 'Send the deck next Tuesday');
     await save();
-    await screen.findByText(/^Follow-up set for /);
+    await screen.findByText(follow ? /^Follow-up set for / : 'Note saved');
 
-    for (const button of screen.queryAllByRole('button', { name: 'Capture details' })) await fireEvent.click(button);
-    expect(onCapture.mock.calls).toEqual(offered);
+    const offer = { name: 'Capture details' };
+    if (entryID !== undefined) {
+      await fireEvent.click(screen.getByRole('button', offer));
+      expect(onCapture.mock.calls).toEqual([[entryID]]);
+      await type(note(), 'Next');
+    }
+    expect(screen.queryByRole('button', offer)).toBeNull();
   });
 });

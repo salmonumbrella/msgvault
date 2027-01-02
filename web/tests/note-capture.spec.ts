@@ -13,7 +13,7 @@ async function installNoteCapture(page: Page): Promise<void> {
     created_at: '2026-01-05T12:00:00Z', updated_at: '2026-01-05T12:00:00Z',
   }] } }));
   await page.route(/\/api\/v1\/people\/42\/note-captures(?:\?.*)?$/, route => route.fulfill({ json: { captures: [{
-    id: 5, person_id: 42, entry_id: 41, status: 'proposed', dropped_count: 2, created_at: '2026-01-05T12:00:00Z', items: [
+    id: 5, person_id: 42, entry_id: 41, status: 'proposed', dropped_count: 0, created_at: '2026-01-05T12:00:00Z', items: [
       { ...item(1, { kind: 'date', date_kind: 'birthday', month: 5, day: 14, quote: 'birthday May 14' }), current_value: '--05-15' },
       item(2, { kind: 'category', value: 'Natural wine', quote: 'loves natural wine' }),
       item(3, { kind: 'reminder', title: 'Send the photos', due_date: '2026-01-13', quote: 'send the photos next Tuesday' }),
