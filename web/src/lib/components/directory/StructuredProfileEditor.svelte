@@ -15,7 +15,7 @@
   } from '../../api/generated/models';
   import { isTextProfileDate, profileDateError } from '../../directory/dates';
   import type { PersonProfilePatchRequest } from '../../directory/models';
-  import { findSavedPostalDuplicate, isGeneratedPostalOriginal, postalAddressText } from '../../directory/postal-address';
+  import { findSavedPostalDuplicate, isGeneratedPostalOriginal, postalAddressText, postalComponents } from '../../directory/postal-address';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { sourceWho } from './history-format';
 
@@ -77,7 +77,13 @@
   let scopeKind = $state(currentContact?.scope_kind ?? '');
   let scopeValue = $state(currentContact?.scope_value ?? '');
   let addressKind = $state(currentAddress?.address_kind ?? 'postal');
-  let streetAddress = $state(currentAddress?.street_address ?? '');
+  const initialStreet = currentAddress?.address_kind === 'postal' &&
+    !currentAddress.original_value.includes(';') && !hasPostalComponents(currentAddress) &&
+    ![currentAddress.free_text, currentAddress.geo_uri, currentAddress.country_code, currentAddress.label, currentAddress.place_uri]
+      .includes(currentAddress.original_value)
+    ? currentAddress.original_value
+    : currentAddress?.street_address ?? '';
+  let streetAddress = $state(initialStreet);
   let locality = $state(currentAddress?.locality ?? '');
   let region = $state(currentAddress?.region ?? '');
   let postalCode = $state(currentAddress?.postal_code ?? '');
@@ -117,7 +123,7 @@
     // payload is unchanged.
     const draft =
       currentAddress &&
-      streetAddress.trim() === (currentAddress.street_address ?? '').trim() &&
+      streetAddress.trim() === initialStreet.trim() &&
       currentAddress.original_value.trim() &&
       !isGeneratedPostalOriginal(currentAddress)
         ? { ...built, original_value: currentAddress.original_value }
@@ -134,12 +140,17 @@
     void tick().then(() => formElement?.querySelector<HTMLElement>('input, select')?.focus());
   });
 
-  const ordinal = initialCurrent?.envelope.ordinal ?? 0;
   const supersede = initialCurrent ? [initialCurrent.envelope.id] : [];
-  const envelope = (): GeneratedValueEnvelopeInput => ({
-    source: 'user',
-    ...(initialCurrent && sameDiscriminator() ? { ordinal } : {}),
-  });
+  function envelope(): GeneratedValueEnvelopeInput {
+    if (!initialCurrent || !sameDiscriminator()) return { source: 'user' };
+    const saved = initialCurrent.envelope;
+    return {
+      source: 'user',
+      ordinal: saved.ordinal,
+      ...keep(saved, ['type_tokens', 'type_label', 'pref']),
+      ...(saved.vcard.group ? { vcard: { group: saved.vcard.group } } : {}),
+    };
+  }
 
   function dateParts(value: string): GeneratedPartialDate | undefined {
     const yearBearing = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(value);
@@ -198,23 +209,13 @@
     }
   }
 
+  function hasPostalComponents(input: PersonAddressInputRequest): boolean {
+    return [...postalComponents(input), input.extended_components].some((value) => value?.trim());
+  }
+
   function addressHasValue(input: PersonAddressInputRequest): boolean {
-    return [
-      input.original_value,
-      input.post_office_box,
-      input.extended_address,
-      input.street_address,
-      input.locality,
-      input.region,
-      input.postal_code,
-      input.country_name,
-      input.extended_components,
-      input.free_text,
-      input.place_uri,
-      input.geo_uri,
-      input.label,
-      input.country_code,
-    ].some((value) => typeof value === 'string' && value.trim() !== '');
+    return hasPostalComponents(input) ||
+      [input.original_value, input.place_uri, input.geo_uri, input.country_code].some((value) => value?.trim());
   }
 
   function patch(): PersonProfilePatchRequest {
@@ -288,8 +289,8 @@
                 address_kind: addressKind,
                 ...(street
                   ? { original_value: street, street_address: street }
-                  : initialCurrent?.original_value.trim()
-                    ? { original_value: initialCurrent.original_value }
+                  : !initialStreet.trim() && currentAddress?.original_value.trim() && !isGeneratedPostalOriginal(currentAddress)
+                    ? { original_value: currentAddress.original_value }
                     : {}),
                 ...(locality.trim() ? { locality: locality.trim() } : {}),
                 ...(region.trim() ? { region: region.trim() } : {}),

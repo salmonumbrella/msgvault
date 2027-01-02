@@ -1537,6 +1537,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 			}
 			continue
 		}
+		envelope.TypeTokens, envelope.Pref = vcard.ContactPointParameters(property)
 		point := PersonContactPointInput{AddressKind: ContactAddressEmail, OriginalValue: value, Envelope: envelope}
 		if name == "TEL" {
 			point.AddressKind = ContactAddressPhone

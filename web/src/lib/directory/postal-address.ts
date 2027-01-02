@@ -5,7 +5,7 @@ export function postalAddressText(address: PersonAddress): string {
     || address.free_text || address.original_value;
 }
 
-function postalComponents(address: PersonAddressInputRequest) {
+export function postalComponents(address: PersonAddressInputRequest) {
   return [
     address.post_office_box, address.extended_address, address.street_address, address.locality,
     address.region, address.postal_code, address.country_name,

@@ -1466,6 +1466,104 @@ func TestPublishedParticipantContactComparedWithSavedEmail(t *testing.T) {
 	}
 }
 
+func singleContactCard(version, field string) []byte {
+	return []byte("BEGIN:VCARD\r\nVERSION:" + version + "\r\nUID:person\r\nFN:Dana Example\r\nN:Example;Dana;;;\r\n" + field + "\r\nEND:VCARD\r\n")
+}
+
+func TestImportedContactEditKeepsPhoneType(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		version, field, published string
+		tokens                    []string
+	}{
+		{"4.0", "TEL;TYPE=cell", "TEL;TYPE=cell", []string{"cell"}},
+		{"4.0", `TEL;TYPE="voice,work"`, "TEL;TYPE=voice;TYPE=work", []string{"voice", "work"}},
+		{"2.1", "TEL;CELL;QUOTED-PRINTABLE", "TEL;TYPE=CELL", []string{"CELL"}},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			ctx := t.Context()
+			body := singleContactCard(tc.version, "item1."+tc.field+":+12025551111\r\nitem1.X-ABLabel:Cabin")
+			fixture, service, st, id := syncedImportFixture(t, body)
+			profile, err := st.GetPersonProfileContext(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, profile.ContactPoints, 1)
+			env := profile.ContactPoints[0].Envelope
+			require.Equal(t, new("item1"), env.VCard.Group)
+			assert.Equal(t, tc.tokens, env.TypeTokens)
+			_, err = st.ApplyPersonProfilePatchContext(ctx, id, profile.Person.Revision, store.PersonProfilePatch{
+				ContactPoints: &store.PersonContactPointPatch{
+					Supersede: []int64{env.ID},
+					Add: []store.PersonContactPointInput{{
+						AddressKind: store.ContactAddressPhone, OriginalValue: "+12025559999",
+						Envelope: store.ValueEnvelopeInput{
+							Source: store.ProvenanceUser, Ordinal: &env.Ordinal,
+							TypeTokens: env.TypeTokens, TypeLabel: env.TypeLabel, Pref: env.Pref,
+							VCard: store.VCardIdentity{Group: env.VCard.Group},
+						},
+					}},
+				},
+			})
+			require.NoError(t, err)
+			require.NoError(t, service.PublishPerson(ctx, id))
+			card := string(fixture.body)
+			assert.Contains(t, card, "item1."+tc.published+":+12025559999\r\n")
+			assert.NotContains(t, card, "+12025551111")
+			assert.Equal(t, 1, strings.Count(card, "item1.X-ABLabel:Cabin\r\n"))
+		})
+	}
+}
+
+func TestImportedContactParameters(t *testing.T) {
+	t.Parallel()
+	const malformed = "TYPE=home,bad^nvalue;PREF=101"
+	for _, tc := range []struct {
+		version, params string
+		tokens          []string
+		pref            *int
+	}{
+		{"4.0", "TYPE=voice,work;PREF=02", []string{"voice", "work"}, new(2)},
+		{"4.0", "TYPE=voice;TYPE=work", []string{"voice", "work"}, nil},
+		{"4.0", malformed, []string{"home"}, nil},
+		{"3.0", "TYPE=pref", []string{}, new(1)},
+	} {
+		t.Run(tc.params, func(t *testing.T) {
+			body := singleContactCard(tc.version, "TEL;"+tc.params+":+12025551111")
+			fixture, service, st, id := syncedImportFixture(t, body)
+			points, err := st.ListPersonContactPointsContext(t.Context(), id, true)
+			require.NoError(t, err)
+			require.Len(t, points, 1)
+			assert.Equal(t, tc.tokens, points[0].Envelope.TypeTokens)
+			assert.Equal(t, tc.pref, points[0].Envelope.Pref)
+			if tc.params == malformed {
+				return // Import tolerates invalid PREF, but publication requires a valid card.
+			}
+			preview, err := service.PreviewPublication(t.Context(), id)
+			require.NoError(t, err)
+			want, err := SemanticHash(body)
+			require.NoError(t, err)
+			got, err := SemanticHash([]byte(preview.VCard))
+			require.NoError(t, err)
+			assert.Equal(t, want, got, preview.VCard)
+			require.NoError(t, service.PublishPerson(t.Context(), id))
+			assert.Zero(t, fixture.puts)
+		})
+	}
+}
+
+func TestImportedContactRemoteLabelChange(t *testing.T) {
+	t.Parallel()
+	body := singleContactCard("4.0", "EMAIL;TYPE=home:dana@example.test")
+	fixture, service, st, id := publishedImportFixture(t, body)
+	fixture.setRemote(bytes.Replace(body, []byte("TYPE=home"), []byte("TYPE=work;PREF=1"), 1), `"remote-2"`)
+	_, err := service.Sync(t.Context(), SyncOptions{Full: true})
+	require.NoError(t, err)
+	points, err := st.ListPersonContactPointsContext(t.Context(), id, true)
+	require.NoError(t, err)
+	require.Len(t, points, 1)
+	assert.Equal(t, []string{"work"}, points[0].Envelope.TypeTokens)
+	assert.Equal(t, new(1), points[0].Envelope.Pref)
+}
+
 func TestPublishUneditedImportKeepsPhoneLines(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

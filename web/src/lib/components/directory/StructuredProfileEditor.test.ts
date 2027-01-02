@@ -59,6 +59,7 @@ const savedAddress = postalAddress('12 Maple Ave, Apt 4', {
   envelope: envelope(23, { source: 'carddav_import' }),
 });
 const matchingStreet = '12 Maple Avenue, Unit 4';
+const labels = { type_tokens: ['work', 'X-office'], type_label: 'Office', pref: 2 };
 
 describe('StructuredProfileEditor', () => {
   it('supersedes a contact point with generated user provenance and no fabricated actor', async () => {
@@ -70,7 +71,7 @@ describe('StructuredProfileEditor', () => {
       identity_key: 'old-email-key', normalized_value: 'old@example.test',
       normalization: 'email',
       normalization_version: 1,
-      envelope: { id: 11, ordinal: 2, source: 'archive_observation', created_at: when, updated_at: when, vcard: {} },
+      envelope: envelope(11, { ordinal: 2, source: 'archive_observation' }),
     } satisfies PersonContactPoint;
     render(StructuredProfileEditor, { controller, section: 'contact_points', current });
 
@@ -109,7 +110,7 @@ describe('StructuredProfileEditor', () => {
       normalization_version: 1,
       service_slug: 'signal',
       uri: 'tel:+15550100',
-      envelope: { id: 12, ordinal: 2, source: 'carddav_import', created_at: when, updated_at: when, vcard: {} },
+      envelope: envelope(12, { ordinal: 2, source: 'carddav_import' }),
     } satisfies PersonContactPoint;
     render(StructuredProfileEditor, { controller, section: 'contact_points', current });
 
@@ -328,6 +329,59 @@ describe('StructuredProfileEditor', () => {
     });
   });
 
+  it.each([
+    { field: 'Street address', current: postalAddress() },
+    { field: 'Street address', current: postalAddress('12 Maple Street', { label: '12 Maple Street', free_text: '12 Maple Street' }) },
+    { field: 'Street address', current: postalAddress('12 Maple Street', { street_address: undefined }) },
+    { field: 'Locality', current: postalAddress(';;;Exampleville;;;', { street_address: undefined, locality: 'Exampleville' }) },
+  ])('asks for an address component when the last field ($field) is cleared', async ({ field, current }) => {
+    const { controller, requests } = requestHarness();
+    render(StructuredProfileEditor, { controller, section: 'addresses', current });
+    await fireEvent.input(screen.getByLabelText(field), { target: { value: '' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    expect(requests).toHaveLength(0);
+    expect((await screen.findByRole('alert')).textContent).toContain('Enter at least one address component.');
+  });
+
+  it('keeps the city without resending the cleared street as original text', async () => {
+    const { controller, requests } = requestHarness();
+    const current = postalAddress('12 Maple Street', { locality: 'Exampleville' });
+    render(StructuredProfileEditor, { controller, section: 'addresses', current });
+    await fireEvent.input(screen.getByLabelText('Street address'), { target: { value: '' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await expect(requests[0]!.clone().json()).resolves.toEqual({
+      addresses: {
+        add: [{ address_kind: 'postal', locality: 'Exampleville', envelope: { source: 'user', ordinal: 0 } }],
+        supersede: [11],
+      },
+    });
+  });
+
+  it.each([
+    { locality: undefined, geo_uri: 'geo:1,2' },
+    { locality: 'Oldtown', geo_uri: undefined },
+  ])('keeps the original address when editing the city with %o', async ({ locality, geo_uri }) => {
+    const { controller, requests } = requestHarness();
+    const current = postalAddress('12 Maple Street', { street_address: undefined, locality, geo_uri });
+    render(StructuredProfileEditor, { controller, section: 'addresses', current });
+    expect(screen.getByLabelText('Street address')).toHaveProperty('value', locality ? '' : '12 Maple Street');
+    await fireEvent.input(screen.getByLabelText('Locality'), { target: { value: 'Exampleville' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await expect(requests[0]!.clone().json()).resolves.toEqual({
+      addresses: {
+        add: [{
+          address_kind: 'postal', original_value: '12 Maple Street', locality: 'Exampleville',
+          ...(locality ? {} : { street_address: '12 Maple Street' }),
+          geo_uri,
+          envelope: { source: 'user', ordinal: 0 },
+        }],
+        supersede: [11],
+      },
+    });
+  });
+
   it('edits an address represented by free text and geo without inventing a street', async () => {
     const { controller, requests } = requestHarness();
     const current = {
@@ -396,7 +450,7 @@ describe('StructuredProfileEditor', () => {
         phonetic_script: 'Latn',
         sort_as: 'Example, Alice',
         is_derived: false,
-        envelope: { id: 21, ordinal: 3, source: 'vcard_import', created_at: when, updated_at: when, vcard: {} },
+        envelope: envelope(21, { ordinal: 3, source: 'vcard_import' }),
       },
       expected: {
         names: {
@@ -441,7 +495,7 @@ describe('StructuredProfileEditor', () => {
         scope_kind: 'workspace',
         scope_value: 'T-SYNTHETIC',
         uri: 'https://example.test/alice',
-        envelope: { id: 22, ordinal: 4, source: 'user', created_at: when, updated_at: when, vcard: {} },
+        envelope: envelope(22, { ordinal: 4, vcard: { group: 'item1' }, ...labels }),
       },
       expected: {
         contact_points: {
@@ -452,7 +506,7 @@ describe('StructuredProfileEditor', () => {
               service_slug: 'slack',
               scope_kind: 'workspace',
               scope_value: 'T-SYNTHETIC',
-              envelope: { source: 'user', ordinal: 4 },
+              envelope: { source: 'user', ordinal: 4, vcard: { group: 'item1' }, ...labels },
             },
           ],
           supersede: [22],
@@ -482,7 +536,7 @@ describe('StructuredProfileEditor', () => {
         timezone: 'Etc/UTC',
         country_code: 'TS',
         place_uri: 'https://example.test/place',
-        envelope: { id: 23, ordinal: 5, source: 'vcard_import', created_at: when, updated_at: when, vcard: {} },
+        envelope: envelope(23, { ordinal: 5, source: 'vcard_import', ...labels }),
       },
       expected: {
         addresses: {
@@ -504,7 +558,7 @@ describe('StructuredProfileEditor', () => {
               timezone: 'Etc/UTC',
               country_code: 'TS',
               place_uri: 'https://example.test/place',
-              envelope: { source: 'user', ordinal: 5 },
+              envelope: { source: 'user', ordinal: 5, ...labels },
             },
           ],
           supersede: [23],
@@ -617,7 +671,7 @@ describe('StructuredProfileEditor', () => {
         normalized_value: 'alice@example.test',
         normalization: 'email',
         normalization_version: 1,
-        envelope: { id: 32, ordinal: 2, source: 'user', created_at: when, updated_at: when, vcard: {} },
+        envelope: envelope(32, { ordinal: 2, vcard: { group: 'item1' }, ...labels }),
       },
     },
     {
