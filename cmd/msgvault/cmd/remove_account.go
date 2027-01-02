@@ -350,6 +350,12 @@ func (op removeAccountOperation) remove(cmd *cobra.Command, args []string, crede
 		)
 	}
 
+	// Finish before the daemon releases the mutation gate. SQLite can reuse
+	// deleted IDs on the very next sync, and cleanup cannot tell them apart.
+	if err := cleanupConversationPolicyRuntime(context.WithoutCancel(cmd.Context()), s); err != nil {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: account removed, but search cleanup failed: %v. Run msgvault embeddings prune before syncing or importing.\n", err)
+	}
+
 	var deletedFiles, preservedFiles int
 	switch {
 	case hadActiveSync:

@@ -11,8 +11,28 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/vector/hybrid"
 )
+
+func TestRemoveAccountForgetsReusedMessageID(t *testing.T) {
+	f := newLocalActivationFixture(t, "nomic-embed-text")
+	f.start(t)
+	query := hybrid.SearchRequest{Mode: hybrid.ModeVector, FreeText: "orchard", Limit: 10}
+	search := f.handle.vf.HybridEngine.Search
+	before, _, err := search(f.ctx, query)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	f.cfg.Vector.Enabled = false
+	require.NoError(t, executeRemoveAccount(f.ctx, t, "archive@example.test"))
+	// A direct store write, like a scheduled Gmail or IMAP sync, runs no cleanup first.
+	_, id, err := testutil.CreateIndexedSourceMessage(f.ctx, f.store, "new@example.test", "later", "Train", "Train timetable")
+	require.NoError(t, err)
+	require.Equal(t, before[0].MessageID, id)
+	after, _, err := search(f.ctx, query)
+	require.NoError(t, err)
+	assert.Empty(t, after)
+}
 
 func TestLocalEmbeddingsActivationResolvesRelativeBuilderStorage(t *testing.T) {
 	require := require.New(t)

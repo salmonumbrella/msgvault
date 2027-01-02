@@ -7523,6 +7523,10 @@ Attachment files are removed only when no other account references the same
 content hash. The daemon rebuilds the shared Parquet analytics cache
 automatically.
 
+Removing an account clears its vectors at once, even when search is off.
+If the command warns that search cleanup failed, run `msgvault embeddings prune`
+before syncing or importing.
+
 A sign-in stays stored while anything else in msgvault still uses it, and the
 command says what does. For example, Gmail, Google Calendar, Google Contacts and
 SMS backups from Google Drive can share one Google sign-in. Microsoft mail,
