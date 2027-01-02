@@ -164,7 +164,7 @@ export class DirectoryReviewController {
     if (this.identityState === identityState && this.initialized) return;
     const generation = this.reviewContextGeneration;
     const result = this.pending ? await this.settleDecision() : undefined;
-    if (generation !== this.reviewContextGeneration) return;
+    if (generation !== this.reviewContextGeneration || (result?.ok === false && result.kind === 'stale')) return;
     this.commit({ identityState });
     this.resetIdentityContext(identityState);
     if (result && !result.ok) this.decisionError = result.message;
@@ -202,11 +202,11 @@ export class DirectoryReviewController {
       if (!this.ownsPage(abort, generation)) return false;
       if (response.data) {
         if (targetOffset > 0 && !response.data.candidates?.length) return await this.loadIdentityPage(0, state, land);
+        const previous = this.shown;
         this.moreRows = (response.data.candidates?.length ?? 0) > IDENTITY_REVIEW_PAGE_LIMIT;
         this.rows = (response.data.candidates ?? []).slice(0, IDENTITY_REVIEW_PAGE_LIMIT);
         this.offset = response.data.offset;
-        const wanted = land ?? this.selected?.id;
-        const row = this.rows.find(r => r.id === wanted) ?? (land || this.wide ? this.shown[0] : undefined);
+        const row = this.pairAfterReload(previous, land);
         if (row?.id !== this.selected?.id || row?.review_token !== this.selected?.review_token) void this.openPair(row);
         else this.selected = row;
         return true;
@@ -220,6 +220,17 @@ export class DirectoryReviewController {
     } finally {
       if (generation === this.pageGeneration) this.loading = false;
     }
+  }
+  private pairAfterReload(previous: IdentityMatchCandidate[], land?: 'first' | number) {
+    const wanted = land ?? this.selected?.id;
+    const current = this.rows.find(row => row.id === wanted);
+    if (current || (!land && !this.wide)) return current;
+    const shown = this.shown;
+    const at = previous.findIndex(row => row.id === wanted);
+    if (at < 0) return shown[0];
+    const survivors = new Map(shown.map(row => [row.id, row]));
+    const neighbors = [...previous.slice(at + 1), ...previous.slice(0, at).reverse()];
+    return neighbors.map(row => survivors.get(row.id)).find(Boolean) ?? shown[0];
   }
   async loadNextPage(): Promise<void> {
     if (this.loading || !this.hasNextPage) return;
@@ -236,7 +247,7 @@ export class DirectoryReviewController {
   private async loadPageAfterSettlement(targetOffset: number): Promise<void> {
     const context = this.reviewContextSnapshot(), before = this.rows;
     const result = await this.settleDecision();
-    if (!this.isReviewContextCurrent(context)) return;
+    if (!this.isReviewContextCurrent(context) || (result?.ok === false && result.kind === 'stale')) return;
     if (result?.ok && targetOffset > this.offset) {
       // A failed reload drops related pairs locally, but the server may still list them.
       targetOffset -= this.pageError || this.error ? 1 : before.filter(old => !this.rows.some(row => row.id === old.id)).length;

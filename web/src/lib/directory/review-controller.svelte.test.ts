@@ -51,6 +51,50 @@ it.each([
 });
 
 describe('DirectoryReviewController', () => {
+  it.each(['next', 'previous'])('opens the %s surviving neighbor when a merge removes the open pair', async direction => {
+    const first = savedPair(10, 41, 42, 'very_likely');
+    const ab = savedPair(11, 1, 2), ac = savedPair(12, 1, 3), bc = savedPair(13, 2, 3);
+    const next = savedPair(14, 51, 52);
+    const rows = direction === 'next' ? [first, ab, bc, next, ac] : [first, ac, ab, bc];
+    const { controller, archive } = duplicateArchive({ rows });
+    try {
+      controller.setWide(true);
+      await controller.loadIdentityPage();
+      await controller.openPair(ab);
+      await controller.queueDecision(ab, 'accept');
+      expect(controller.selected?.id).toBe(bc.id);
+      // Keeping A collapses B–C into the existing A–C pair.
+      archive.rows = rows.filter(row => row.id !== bc.id);
+      await controller.settleDecision();
+      expect(controller.selected?.id).toBe(direction === 'next' ? next.id : ac.id);
+    } finally { controller.destroy(); }
+  });
+
+  it.each(['next', 'history'])('keeps the refreshed pair open when %s navigation encounters a stale decision', async action => {
+    const rows = Array.from({ length: 12 }, (_, i) => savedPair(i + 1, i * 2 + 1, i * 2 + 2));
+    const controller = new DirectoryReviewController(createAPIClient(async input => {
+      const request = requestOf(input), url = new URL(request.url);
+      if (request.method === 'POST') {
+        rows[0] = { ...rows[0]!, review_token: 'updated' };
+        return Response.json({ error: 'identity_match_review_stale' }, { status: 409 });
+      }
+      const offset = Number(url.searchParams.get('offset'));
+      return profileResponse(url.pathname) ?? page(rows.slice(offset), offset);
+    }));
+    try {
+      controller.setWide(true);
+      await controller.loadIdentityPage();
+      await controller.queueDecision(rows[0]!, 'reject');
+      expect(controller.selected?.id).toBe(2);
+      if (action === 'next') await controller.loadNextPage();
+      else await controller.setIdentityState('accepted');
+      expect(controller.selected?.review_token).toBe('updated');
+      expect(controller.identityState).toBe('candidate');
+      expect(controller.offset).toBe(0);
+      expect(controller.decisionError).toBe('That pair changed, so your decision was not saved.');
+    } finally { controller.destroy(); }
+  });
+
   it.each(['rejection', 'split'])('refuses a saved merge after a %s in another tab', async change => {
     const split = change === 'split';
     const row = split ? { ...candidate(17), blocker: 'person_merge_required', actionable: false,
