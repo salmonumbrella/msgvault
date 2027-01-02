@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/msgvault/internal/clioutput"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/identityops"
 	"go.kenn.io/msgvault/internal/remoteimage"
@@ -113,4 +114,19 @@ func (a Archive) confirmSource(ctx context.Context, sourceID int64, noDefaultIde
 	}
 	identityops.ConfirmDefaultIdentity(ctx, a.Out, a.Store, source.ID, source.Identifier, source.Identifier, "account-identifier", a.Logger)
 	return nil
+}
+
+// chatImportResult starts the summary. Callers finish reporting and refresh
+// the cache even when some messages failed.
+func (a Archive) chatImportResult(count int64) error {
+	if count == 0 {
+		a.printf("Import complete!\n")
+		return nil
+	}
+	a.printf("Import complete (with errors).\n")
+	return importCountError(count)
+}
+
+func importCountError(count int64) error {
+	return fmt.Errorf("import completed with %d %s", count, clioutput.Plural(count, "error", "errors"))
 }

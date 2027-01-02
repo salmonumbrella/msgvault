@@ -54,9 +54,15 @@ from the export, msgvault keeps a metadata-only attachment record and reports
 it as missing in the command summary. The summary also names each listed
 conversation without a folder, and the run's entry in Sources counts them.
 Slackdump omits folders for empty channels, so an empty channel appears there
-on every run. If you have a remote configured, run the import on the daemon
-host with `--local`; msgvault does not upload the export from a client
-machine.
+on every run. Missing files, files skipped by the media policy, and missing
+folders still exit 0.
+
+If a message is saved but cannot be added to search, msgvault counts an error,
+imports the rest, and exits 1. If a message cannot be saved or an exported file
+cannot be read, the import stops and exits 1.
+
+If you have a remote configured, run the import on the daemon host with
+`--local`; msgvault does not upload the export from a client machine.
 
 ## Prerequisites
 

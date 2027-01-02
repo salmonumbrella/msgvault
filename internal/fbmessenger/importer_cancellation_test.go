@@ -171,6 +171,8 @@ func TestImportDYI_ResumeRetriesFailedMessage(t *testing.T) {
 		`<html><head><title>Alice</title></head><body><div>Participants: Alice, Bob</div>`+
 			`<div><div>Alice</div><div>lost</div><div>Jan 06, 2025 10:00:15 am</div></div>`+
 			`<div><div>Alice</div><div>hello from 1</div><div>Sep 13, 2020, 12:27:40 PM</div></div></body></html>`), 0o600))
+	// The checkpoint can pass the unread date, but must stop at the failed message.
+	require.NoError(os.Rename(htmlThread, filepath.Join(inbox, "first_HTML")))
 	restore := rejectReaction(t, st, "bad")
 
 	var log strings.Builder
@@ -199,6 +201,8 @@ func TestImportDYI_ResumeRetriesFailedMessage(t *testing.T) {
 	resumed, err := ImportDYI(t.Context(), st, opts)
 	require.NoError(err)
 	assert.True(resumed.WasResumed)
+	assert.Equal(2, resumed.ThreadsProcessed)
+	assert.Equal(1, resumed.Errors)
 	assert.Equal(1, resumed.UnreadDates)
 	assert.Equal(int64(3), resumed.MessagesProcessed)
 	assert.Equal(int64(3), resumed.MessagesAdded)

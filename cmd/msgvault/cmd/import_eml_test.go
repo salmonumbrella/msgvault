@@ -25,6 +25,18 @@ func TestImportEMLCommandRequiresMailboxRoot(t *testing.T) {
 	assert.ErrorContains(t, cmd.Execute(), "requires exactly 1 arg")
 }
 
+func TestImportEMLCommandReportsMessageFailure(t *testing.T) {
+	testutil.SkipIfPostgres(t, "uses a SQLite trigger to reject one message")
+	dir := t.TempDir()
+	testutil.WriteFile(t, dir, "Inbox.mailbox/message.eml", []byte(syntheticEML))
+	f := newDaemonImportFixture(t)
+	_, err := f.store.DB().ExecContext(t.Context(), `CREATE TRIGGER reject_message BEFORE INSERT ON messages
+		WHEN NEW.subject = 'test' BEGIN SELECT RAISE(FAIL, 'disk full'); END`)
+	require.NoError(t, err)
+	_, _, err = f.run(t.Context(), "import-eml", "--identifier=archive@example.com", dir)
+	require.EqualError(t, err, "import completed with 1 error")
+}
+
 func TestImportEMLCommandRefreshesCacheAfterPostMigrationFailure(t *testing.T) {
 	testutil.SkipIfPostgres(t, "uses a SQLite trigger to inject a migration failure")
 	require := require.New(t)

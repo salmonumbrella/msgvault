@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -177,6 +178,7 @@ func TestImportDYI_UnnumberedSiblingSkipped(t *testing.T) {
 	summary := importFixture(t, st, tmp)
 	assert.False(summary.HardErrors, "HardErrors")
 	assert.Equal(int64(1), summary.MessagesAdded, "MessagesAdded")
+	assert.Zero(summary.Errors)
 	assert.GreaterOrEqual(summary.FilesSkipped, int64(1), "FilesSkipped (bad sibling)")
 	assert.Equal(int64(0), summary.MessagesSkipped, "MessagesSkipped (no message was rejected)")
 	assert.Equal(int64(0), summary.ThreadsSkipped, "ThreadsSkipped")
@@ -190,21 +192,92 @@ func TestImportDYI_UnnumberedSiblingSkipped(t *testing.T) {
 	assert.Equal(1, n, "conversation not imported")
 }
 
+func TestImportDYI_UnreadableThread(t *testing.T) {
+	root := writeMultiThreadFixture(t, 2)
+	dir := filepath.Join(root, "your_activity_across_facebook/messages/inbox/thread_00_OK")
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if _, err := os.ReadDir(dir); err == nil {
+		t.Skip("directory permissions do not prevent listing")
+	}
+	summary := importFixture(t, testutil.NewTestStore(t), root)
+	assert.Equal(t, 1, summary.Errors)
+	assert.EqualValues(t, 1, summary.MessagesAdded)
+}
+
+func denyFolder(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix directory permissions and a non-root user")
+	}
+	require.NoError(t, os.Chmod(dir, mode))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+}
+
+func TestDiscover_UnreadableFolders(t *testing.T) {
+	for _, dir := range []string{"your_facebook_activity", "messages", "."} {
+		t.Run(dir, func(t *testing.T) {
+			root := writeMultiThreadFixture(t, 1)
+			testutil.WriteFile(t, root, filepath.Join(dir, "chat.json"), []byte(`{"participants":["A","B"],"messages":[]}`))
+			// Search permission alone permits section lookups but prevents listing flat exports.
+			mode := os.FileMode(0o100)
+			if dir == "your_facebook_activity" {
+				require.NoError(t, os.Mkdir(filepath.Join(root, dir, "messages"), 0o700))
+				mode = 0
+			}
+			denyFolder(t, filepath.Join(root, dir), mode)
+			_, err := Discover(root)
+			require.ErrorIs(t, err, os.ErrPermission)
+		})
+	}
+}
+
+func TestImportDYI_DeniedMediaFolder(t *testing.T) {
+	for _, tc := range []struct {
+		dir            string
+		errors, stored int
+	}{
+		{"media", 1, 0},
+		{"your_activity_across_facebook/media", 0, 1},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.WriteFile(t, root, "messages/inbox/chat_123/message_1.json", []byte(`{"participants":[{"name":"A"},{"name":"B"}],"messages":[
+				{"sender_name":"A","timestamp_ms":1600000000000,"photos":[{"uri":"media/photo.jpg"}]}]}`))
+			testutil.WriteFile(t, root, "media/photo.jpg", []byte("photo"))
+			if tc.dir != "media" {
+				testutil.WriteFile(t, root, tc.dir+"/photo.jpg", []byte("other"))
+			}
+			denyFolder(t, filepath.Join(root, tc.dir), 0)
+			summary := importFixture(t, testutil.NewTestStore(t), root)
+			assert.Equal(t, tc.errors, summary.Errors)
+			assert.EqualValues(t, 1, summary.MessagesAdded)
+			assert.Equal(t, tc.stored, summary.AttachmentsStored)
+		})
+	}
+}
+
+func TestDiscover_UnreadableSection(t *testing.T) {
+	root := writeMultiThreadFixture(t, 1)
+	testutil.WriteFile(t, root, "your_activity_across_facebook/messages/message_requests", nil)
+	_, err := Discover(root)
+	require.ErrorContains(t, err, "message_requests")
+}
+
 func TestImportDYI_CorruptSkipped(t *testing.T) {
-	assert := assert.New(t)
-	st := testutil.NewTestStore(t)
-	summary := importFixture(t, st, "testdata/corrupt")
-	assert.False(summary.HardErrors, "HardErrors")
-	assert.GreaterOrEqual(summary.ThreadsSkipped, int64(1), "ThreadsSkipped (corrupt thread)")
-	assert.Equal(int64(0), summary.MessagesSkipped, "MessagesSkipped (only whole-thread skip)")
-	// Good sibling message must still be imported.
-	var n int
-	err := st.DB().QueryRowContext(
-		t.Context(),
-		"SELECT COUNT(*) FROM conversations WHERE source_conversation_id='inbox/goodsibling_OK'",
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(1, n, "good sibling not imported")
+	e2ee := writeMultiThreadFixture(t, 1)
+	testutil.WriteFile(t, e2ee, "broken.json", []byte(`{"participants":["A","B"]}`))
+	for name, root := range map[string]string{"JSON": "testdata/corrupt", "E2EE": e2ee} {
+		t.Run(name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			summary := importFixture(t, st, root)
+			assert.False(t, summary.HardErrors)
+			assert.Equal(t, 1, summary.Errors)
+			assert.EqualValues(t, 1, summary.ThreadsSkipped)
+			assert.Zero(t, summary.MessagesSkipped)
+			assert.Equal(t, 1, countMessages(t, st, ""), "good sibling not imported")
+		})
+	}
 }
 
 func TestImportDYI_AttachmentStorage(t *testing.T) {
@@ -360,8 +433,9 @@ func TestImportDYI_AttachmentStorageFailureKeepsSyntheticPlaceholder(t *testing.
 		Format:   formatAuto,
 		NoResume: true,
 	}
-	_, err := ImportDYI(t.Context(), st, opts)
+	summary, err := ImportDYI(t.Context(), st, opts)
 	require.NoError(err)
+	assert.Zero(summary.Errors)
 
 	messageID := messageIDAt(t, st, "inbox/bob_XYZ789", 0)
 
@@ -380,8 +454,9 @@ func TestImportDYI_AttachmentStorageFailureKeepsSyntheticPlaceholder(t *testing.
 	badAttachRoot := filepath.Join(t.TempDir(), "attachments-file")
 	require.NoError(os.WriteFile(badAttachRoot, []byte("not a directory"), 0600), "write bad attachment root")
 	opts.AttachmentsDir = badAttachRoot
-	_, err = ImportDYI(t.Context(), st, opts)
+	summary, err = ImportDYI(t.Context(), st, opts)
 	require.NoError(err)
+	assert.Equal(1, summary.Errors)
 
 	var count int
 	err = st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COUNT(*) FROM attachments WHERE message_id = ?"), messageID).Scan(&count)
@@ -405,8 +480,9 @@ func TestImportDYI_AttachmentStorageFailureKeepsSyntheticPlaceholder(t *testing.
 
 	goodAttachRoot := t.TempDir()
 	opts.AttachmentsDir = goodAttachRoot
-	_, err = ImportDYI(t.Context(), st, opts)
+	summary, err = ImportDYI(t.Context(), st, opts)
 	require.NoError(err)
+	assert.Zero(summary.Errors)
 
 	err = st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COUNT(*) FROM attachments WHERE message_id = ?"), messageID).Scan(&count)
 	require.NoError(err, "count attachments after successful storage")
@@ -662,6 +738,7 @@ func TestImportDYI_AttachmentSymlinkRejected(t *testing.T) {
 	})
 	require.NoError(err)
 	assert.False(summary.HardErrors, "HardErrors")
+	assert.Zero(summary.Errors)
 	var sp, ch string
 	err = st.DB().QueryRowContext(t.Context(), "SELECT storage_path, content_hash FROM attachments LIMIT 1").Scan(&sp, &ch)
 	require.NoError(err)
@@ -700,6 +777,7 @@ func TestImportDYI_MissingAttachment(t *testing.T) {
 	})
 	require.NoError(err)
 	assert.False(summary.HardErrors, "HardErrors")
+	assert.Zero(summary.Errors)
 	var sp, ch string
 	err = st.DB().QueryRowContext(t.Context(), "SELECT storage_path, content_hash FROM attachments LIMIT 1").Scan(&sp, &ch)
 	require.NoError(err)
@@ -1186,6 +1264,12 @@ func seedInterruptedImport(t *testing.T, st *store.Store, root string, saved fbm
 		saved.RootDir = root
 		saved.ThreadPrefix = threadPrefixes(threads)[saved.ThreadIndex]
 	}
+	seedMessengerCheckpoint(t, st, saved)
+}
+
+func seedMessengerCheckpoint(t *testing.T, st *store.Store, saved any) {
+	t.Helper()
+	require := require.New(t)
 	src, err := st.GetOrCreateSource("facebook_messenger", "test.user@facebook.messenger")
 	require.NoError(err)
 	syncID, err := st.StartSync(src.ID, "import-messenger")
@@ -1194,6 +1278,23 @@ func seedInterruptedImport(t *testing.T, st *store.Store, root string, saved fbm
 	require.NoError(err)
 	require.NoError(st.UpdateSyncCheckpoint(syncID, &store.Checkpoint{PageToken: string(token)}))
 	require.NoError(st.FailSync(syncID, "context canceled"))
+}
+
+func TestImportDYI_ResumeRechecksLegacyPrefix(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root, err := filepath.Abs("testdata/corrupt")
+	require.NoError(t, err)
+	threads, err := Discover(root)
+	require.NoError(t, err)
+	require.Equal(t, "broken_BAD", threads[0].Name)
+	seedMessengerCheckpoint(t, st, map[string]any{
+		"root_dir": root, "thread_index": 1, "thread_prefix": threadPrefixes(threads)[1],
+	})
+
+	summary := importFixture(t, st, root)
+	assert.False(t, summary.WasResumed)
+	assert.Equal(t, 1, summary.Errors)
+	assert.EqualValues(t, 1, summary.MessagesAdded)
 }
 
 // TestImportDYI_ResumeFromCheckpoint seeds a failed sync with a prior

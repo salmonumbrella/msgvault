@@ -144,7 +144,8 @@ func (a Archive) WhatsApp(ctx context.Context, opts WhatsAppOptions) error {
 		a.printf("  Contacts: %d in file, %d phone numbers matched to participants\n", total, matched)
 	}
 
-	a.printf("\nImport complete!\n")
+	a.printf("\n")
+	resultErr := a.chatImportResult(summary.Errors)
 	a.printf("  Duration:       %s\n", summary.Duration.Round(time.Second))
 	a.printf("  Chats:          %d\n", summary.ChatsProcessed)
 	a.printf("  Messages:       %d processed, %d added, %d updated, %d skipped\n",
@@ -168,7 +169,7 @@ func (a Archive) WhatsApp(ctx context.Context, opts WhatsAppOptions) error {
 	if summary.MessagesAdded > 0 {
 		a.printf("  Rate:           %.0f messages/sec\n", float64(summary.MessagesAdded)/summary.Duration.Seconds())
 	}
-	return a.refreshUnless(ctx, opts.NoBuildCache)
+	return errors.Join(resultErr, a.refreshUnless(ctx, opts.NoBuildCache))
 }
 
 // WhatsAppTextOptions selects one unpacked per-chat TXT export.

@@ -234,6 +234,22 @@ func (f *daemonImportFixture) serve(t *testing.T, daemon api.MessageStore) conte
 	return withStoreResolverConfig(t, f.cfg)
 }
 
+// Check the status delivered by the daemon separately from the printed error.
+func (f *daemonImportFixture) expectOneImportError(t *testing.T, cmd *cobra.Command, args ...string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(f.serve(t, f.adapter))
+	f.checkRefresh()
+	require.ErrorAs(t, err, new(proxiedChildError))
+	assert.Equal(t, 1, ExitCode(err))
+	assert.Contains(t, stderr.String(), "import completed with 1 error")
+	return stdout.String()
+}
+
 // A script reads the error code and exit code from the JSON error object.
 func TestFailedJSONImportReportsErrorCode(t *testing.T) {
 	f := newDaemonImportFixture(t)

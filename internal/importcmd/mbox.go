@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"go.kenn.io/kit/fsname"
-	"go.kenn.io/msgvault/internal/clioutput"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/identityops"
@@ -172,7 +171,7 @@ func (a Archive) Mbox(ctx context.Context, opts MboxOptions) (err error) {
 
 	cacheErr := a.RefreshCache(ctx)
 	if hadHardErrors || totalErrors > 0 && !interrupted {
-		return errors.Join(fmt.Errorf("import completed with %d %s", totalErrors, clioutput.Plural(totalErrors, "error", "errors")), cacheErr)
+		return errors.Join(importCountError(totalErrors), cacheErr)
 	}
 	if cacheErr == nil && interrupted {
 		summarized = true

@@ -3,7 +3,9 @@ package fbmessenger
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -65,18 +67,27 @@ func Discover(root string) ([]ThreadDir, error) {
 	}
 
 	var out []ThreadDir
-	scannedE2EE := make(map[string]bool)
+	var flatRoots []string
 	for _, candidate := range messagesRootCandidates(absRoot) {
 		info, err := os.Stat(candidate)
-		if err != nil || !info.IsDir() {
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("fbmessenger: stat messages root: %w", err)
+		}
+		if !info.IsDir() {
 			continue
 		}
 		// Check for DYI section subdirectories.
 		for _, section := range knownSections {
 			sectionDir := filepath.Join(candidate, section)
 			entries, err := os.ReadDir(sectionDir)
-			if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
 				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("fbmessenger: list section: %w", err)
 			}
 			for _, entry := range entries {
 				if !entry.IsDir() {
@@ -99,18 +110,16 @@ func Discover(root string) ([]ThreadDir, error) {
 				})
 			}
 		}
-		// Check for E2EE flat export: *.json files directly in the
-		// messages root (no section subdirectories).
-		if !scannedE2EE[candidate] {
-			scannedE2EE[candidate] = true
-			out = append(out, discoverE2EEFlat(candidate)...)
-		}
+		flatRoots = append(flatRoots, candidate)
 	}
 
-	// Also check if absRoot itself is an E2EE flat export directory
-	// (user passed the messages dir directly).
-	if !scannedE2EE[absRoot] {
-		out = append(out, discoverE2EEFlat(absRoot)...)
+	// Flat E2EE files can also sit directly in the supplied directory.
+	for _, dir := range append(flatRoots, absRoot) {
+		threads, err := discoverE2EEFlat(dir)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, threads...)
 	}
 
 	sort.Slice(out, func(i, j int) bool {
@@ -126,10 +135,10 @@ func Discover(root string) ([]ThreadDir, error) {
 // files like "Name_N.json" sitting directly in the directory (not inside
 // section subdirectories). Each file becomes one ThreadDir with Format
 // "e2ee_json".
-func discoverE2EEFlat(dir string) []ThreadDir {
+func discoverE2EEFlat(dir string) ([]ThreadDir, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("fbmessenger: list E2EE directory: %w", err)
 	}
 	var out []ThreadDir
 	for _, entry := range entries {
@@ -170,7 +179,7 @@ func discoverE2EEFlat(dir string) []ThreadDir {
 			Format:   "e2ee_json",
 		})
 	}
-	return out
+	return out, nil
 }
 
 type e2eeShape int
@@ -273,7 +282,8 @@ func isKnownMetadataFile(name string) bool {
 func detectFormat(threadPath string) (string, bool) {
 	entries, err := os.ReadDir(threadPath)
 	if err != nil {
-		return "", false
+		// Let the selected parser report the unreadable thread.
+		return "both", true
 	}
 	hasJSON, hasHTML := false, false
 	for _, e := range entries {

@@ -2,7 +2,9 @@ package fbmessenger
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -385,9 +387,7 @@ func resolveAttachments(absRoot string, m rawJSONMessage) []Attachment {
 // resolveAttachmentURI returns the absolute path for a DYI attachment URI
 // relative to one of dirs or to absRoot. DYI URIs are typically rooted at the "messages/"
 // parent, which in the post-2024 layout lives at
-// absRoot/your_activity_across_facebook. We try both candidates and
-// return the first that stays inside absRoot and refers to an existing
-// file. Empty string if the path escapes the root or nothing matches.
+// absRoot/your_activity_across_facebook. Return an empty string for paths outside the export.
 func resolveAttachmentURI(absRoot, uri string, dirs ...string) string {
 	cleaned := filepath.Clean(uri)
 	if filepath.IsAbs(cleaned) {
@@ -406,7 +406,7 @@ func resolveAttachmentURI(absRoot, uri string, dirs ...string) string {
 		filepath.Join(absRoot, "your_facebook_activity", cleaned),
 		filepath.Join(absRoot, cleaned),
 	)
-	var firstInside string
+	var fallback string
 	for _, full := range candidates {
 		absFull, err := filepath.Abs(full)
 		if err != nil {
@@ -415,16 +415,17 @@ func resolveAttachmentURI(absRoot, uri string, dirs ...string) string {
 		if !strings.HasPrefix(absFull, absRoot+string(filepath.Separator)) && absFull != absRoot {
 			continue
 		}
-		if firstInside == "" {
-			firstInside = absFull
-		}
-		if _, err := os.Stat(absFull); err == nil {
+		_, err = os.Stat(absFull)
+		if err == nil {
 			return absFull
 		}
+		// Preserve a lookup failure for the importer if no copy is found.
+		// If all copies are missing, keep the first path for the placeholder.
+		if fallback == "" || !errors.Is(err, fs.ErrNotExist) {
+			fallback = absFull
+		}
 	}
-	// No candidate existed on disk; return the first inside-root candidate
-	// so callers can still record the (missing) row with the intended path.
-	return firstInside
+	return fallback
 }
 
 func guessMime(uri string) string {

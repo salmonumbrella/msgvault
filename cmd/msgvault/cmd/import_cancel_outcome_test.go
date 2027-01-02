@@ -43,7 +43,7 @@ func TestMailImportCancellationOutcomes(t *testing.T) {
 					return strings.Contains(data, "failed to ingest message")
 				}, command, "--checkpoint-interval=1", "--no-attachments", "archive@example.com", file)
 				require.True(t, canceled)
-				require.ErrorContains(t, err, "import completed with")
+				require.EqualError(t, err, "import completed with 1 error")
 				require.NotErrorIs(t, err, context.Canceled)
 			})
 		})

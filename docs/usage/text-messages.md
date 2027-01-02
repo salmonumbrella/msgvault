@@ -245,6 +245,13 @@ it as the source's confirmed "me" identity unless you pass
 `--no-default-identity`. This confirmation also happens after a completed run
 that reports recoverable message errors.
 
+A database import that reports errors keeps what it imported and exits 1.
+Errors include messages that could not be saved, media files that are too large
+or unreadable, reactions from an unknown sender, and Apple messages that share
+an ID. Missing media, messages with no message ID, and skipped message types,
+such as Android polls and system messages, still exit 0. A TXT import also
+exits 0 when it skips media, including files that are too large or unreadable.
+
 ## import-signal
 
 Import direct and group chats from a Signal Android backup. Signal encrypts
@@ -312,7 +319,10 @@ attachments and stores newly available files. For messages still present in
 Signal, each rerun replaces the archived reactions with the ones in the backup
 and clears any text removed by an edit.
 
-Missing, oversized, or failed attachment files leave message text available and count as missing or skipped attachments. File storage failures also count as errors. Reruns store files that become available later.
+Missing, oversized, or failed attachment files leave message text available and count as missing or skipped attachments. Oversized files and file storage failures also count as errors. Reruns store files that become available later.
+
+If the summary reports errors, including messages that could not be saved, msgvault keeps what it imported and exits 1. Missing attachment files and skipped items, such as calls, stories, plain SMS, and chats or messages with no usable identity or sent time, still exit 0.
+
 If the import fails or is interrupted, rerun it to finish.
 The message summary separates new messages from those already archived, including unchanged messages.
 The unresolved reply count covers messages written in that run.
@@ -697,6 +707,13 @@ msgvault import-messenger --me test.user@facebook.messenger --format both ./dyi
 
 !!! note
     Facebook DYI exports do not contain stable participant IDs. msgvault synthesizes participant identifiers from names as `<slug>@facebook.messenger`, and treats identical slugs as the same participant. Message requests and filtered messages are the exception: anybody can write one under any name, so their senders stay separate contacts.
+
+If the summary reports errors, msgvault keeps what it imported and exits 1.
+Errors include conversations it could not read, messages or attachment files it
+could not save, and messages with unreadable dates. Missing attachment files
+and unrecognized files in a conversation folder still exit 0. If a folder that
+holds conversations, such as `inbox`, cannot be read, the import stops and
+exits 1.
 
 ## import-synctech-sms
 

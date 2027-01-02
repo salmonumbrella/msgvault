@@ -46,7 +46,8 @@ type fbmessengerCheckpoint struct {
 	UnreadDateExample string `json:"unread_date_example,omitempty"`
 	RootDir           string `json:"root_dir"`
 	ThreadIndex       int    `json:"thread_index"`
-	ThreadPrefix      string `json:"thread_prefix"`
+	// Older thread_prefix checkpoints could advance past corrupt threads.
+	ThreadPrefix string `json:"thread_prefix_v2"`
 }
 
 // ImportOptions configures ImportDYI.
@@ -219,6 +220,7 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 					startThreadIdx = prior.ThreadIndex
 					summary.WasResumed = true
 					summary.UnreadDates = prior.UnreadDates
+					summary.Errors = prior.UnreadDates
 					summary.UnreadDateExample = prior.UnreadDateExample
 					cp.MessagesUpdated = prev.MessagesUpdated
 					summary.MessagesProcessed = prior.MessagesProcessed
@@ -310,12 +312,13 @@ func ImportDYI(ctx context.Context, st *store.Store, opts ImportOptions) (*Impor
 		}
 
 		summary.ThreadsProcessed++
-		skippedBefore := summary.MessagesSkipped
+		// Unread dates are carried forward in the checkpoint.
+		errorsBefore := summary.Errors - summary.UnreadDates
 		if !retry {
 			summary.resumeFrom = checkpointAt(threadIdx, prefixes, summary)
 		}
 		err := importThread(ctx, st, source.ID, td, effective, format, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, &cp)
-		retry = retry || err != nil || summary.MessagesSkipped > skippedBefore
+		retry = retry || err != nil || summary.Errors-summary.UnreadDates > errorsBefore
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				syncErr = err
@@ -405,6 +408,7 @@ func importThread(
 		if err != nil {
 			if errors.Is(err, ErrCorruptJSON) {
 				summary.ThreadsSkipped++
+				summary.Errors++
 				logger.Warn("fbmessenger: corrupt json, skipping", "thread", td.Name, "err", err)
 				return nil
 			}
@@ -434,6 +438,7 @@ func importThread(
 		if err != nil {
 			if errors.Is(err, ErrCorruptJSON) {
 				summary.ThreadsSkipped++
+				summary.Errors++
 				logger.Warn("fbmessenger: corrupt e2ee json, skipping", "thread", td.Name, "err", err)
 				return nil
 			}
@@ -478,6 +483,7 @@ func importThread(
 				summary.UnreadDateExample = pair.thread.UnreadDateExample
 			}
 			summary.UnreadDates += pair.thread.UnreadDates
+			summary.Errors += pair.thread.UnreadDates
 		}()
 		if err := writeThreadToStore(ctx, st, sourceID, td, pair.thread, pair.prefix, opts, labelIDs, meLocal, logger, summary, syncID, absRoot, cp); err != nil {
 			return err
@@ -782,6 +788,8 @@ func writeThreadToStore(
 		for _, att := range p.attachments {
 			if att.stored() {
 				summary.AttachmentsStored++
+			} else if att.storeFailed {
+				summary.Errors++
 			}
 		}
 		summary.ReactionsAdded += len(p.reactions)

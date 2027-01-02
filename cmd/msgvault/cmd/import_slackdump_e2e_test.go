@@ -130,3 +130,22 @@ func TestImportSlackdumpSettlesConversationPolicy(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, due)
 }
+
+func TestImportSlackdumpReportsIndexFailure(t *testing.T) {
+	testutil.SkipIfPostgres(t, "uses SQLite FTS")
+	f := newDaemonImportFixture(t)
+	// SQLite virtual tables cannot have triggers. Keep the index columns
+	// and reject just the first day's message.
+	_, err := f.store.DB().ExecContext(t.Context(), `
+		CREATE TABLE test_index AS SELECT * FROM messages_fts;
+		DROP TABLE messages_fts;
+		ALTER TABLE test_index RENAME TO messages_fts;
+		CREATE TRIGGER reject BEFORE INSERT ON messages_fts
+		WHEN NEW.body LIKE 'first day%' BEGIN SELECT RAISE(ABORT, 'index failure'); END`)
+	require.NoError(t, err)
+	out := f.expectOneImportError(t, newImportSlackdumpCmd(forwardImport), "--me=UALICE", slackdumpFixture)
+	assert.Contains(t, out, "Errors:        1")
+	assert.Equal(t, 6, f.count(t, "messages"))
+	assert.Equal(t, 5, f.count(t, "messages_fts"))
+	f.assertBuilds(t, 6)
+}

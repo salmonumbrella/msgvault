@@ -234,7 +234,7 @@ func emlxResultError(ctx context.Context, summary importer.EmlxImportSummary) er
 		return context.Canceled
 	}
 	if summary.Errors > 0 {
-		return fmt.Errorf("import completed with %d %s", summary.Errors, clioutput.Plural(summary.Errors, "error", "errors"))
+		return importCountError(summary.Errors)
 	}
 	return nil
 }

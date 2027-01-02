@@ -63,7 +63,8 @@ func (a Archive) Slackdump(ctx context.Context, opts SlackdumpOptions) error {
 		return errors.Join(postImportErr, a.RefreshCache(ctx))
 	}
 
-	a.printf("\nImport complete!\n")
+	a.printf("\n")
+	resultErr := a.chatImportResult(int64(summary.Errors))
 	a.printf("  Duration:      %s\n", summary.Duration.Round(time.Millisecond))
 	a.printf("  Conversations: %d\n", summary.ConversationsProcessed)
 	a.printf("  Messages:      %d processed, %d added, %d updated\n",
@@ -76,7 +77,7 @@ func (a Archive) Slackdump(ctx context.Context, opts SlackdumpOptions) error {
 	if summary.Errors > 0 {
 		a.printf("  Errors:        %d\n", summary.Errors)
 	}
-	return a.RefreshCache(ctx)
+	return errors.Join(resultErr, a.RefreshCache(ctx))
 }
 
 func slackdumpMediaPolicy(teamID string, overrideMB int64, cfg *config.Config) attachmentpolicy.Policy {

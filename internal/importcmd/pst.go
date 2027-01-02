@@ -55,7 +55,7 @@ func (a Archive) Pst(ctx context.Context, opts PstOptions) (err error) {
 	case migrationErr != nil:
 		return migrationErr
 	case summary.HardErrors:
-		return fmt.Errorf("import completed with %d errors", summary.Errors)
+		return importCountError(summary.Errors)
 	case interrupted:
 		summarized = true
 		return context.Canceled
