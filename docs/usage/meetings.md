@@ -74,9 +74,10 @@ Automatic matching depends on the source format:
 To find calendar events that overlap a meeting note, or notes that overlap a
 calendar event, run `msgvault meetings suggest <ref>`. Suggestions rank by shared
 attendees, then timed events before all-day ones, then overlap, then shared
-title words. You can accept a suggestion with
-`msgvault meetings link <ref> <ref>`. The API and the MCP tool
-`suggest_meeting_links` return the same suggestions.
+title words. You are not counted as a shared attendee. msgvault knows you by the
+addresses confirmed for your accounts, which `msgvault identity add` extends. You
+can accept a suggestion with `msgvault meetings link <ref> <ref>`. The API and
+the MCP tool `suggest_meeting_links` return the same suggestions.
 
 When a note has no known duration, the search uses a 30-minute window and
 reports the resulting estimated overlap. At the overlap step, known overlaps rank

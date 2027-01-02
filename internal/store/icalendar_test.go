@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/msgvault/internal/search"
+	"go.kenn.io/msgvault/internal/sourcescope"
 )
 
 func importICalendarForTest(t *testing.T, st *Store, sourceID int64, raw []byte) (ICalendarImportSummary, error) {
@@ -35,6 +37,77 @@ func icsSource(t *testing.T, st *Store) int64 {
 	source, err := st.GetOrCreateSource("ics", "synthetic-calendar")
 	require.NoError(t, err)
 	return source.ID
+}
+
+func calendarSelfByEmail(ctx context.Context, t *testing.T, st *Store) map[string]bool {
+	t.Helper()
+	from := time.Date(2027, 3, 2, 0, 0, 0, 0, time.UTC)
+	page, err := st.ListCalendarOccurrencesContext(ctx, from, from.AddDate(0, 0, 1))
+	require.NoError(t, err)
+	require.Len(t, page.Occurrences, 1)
+	self := make(map[string]bool)
+	for _, guest := range page.Occurrences[0].Attendees {
+		self[guest.Email] = guest.IsCopySelf
+	}
+	return self
+}
+
+func TestICalendarSelfFollowsConfirmedIdentities(t *testing.T) {
+	for _, tc := range []struct{ kind, attendee, identity, email string }{
+		{"caldav", "me@example.com", "Me@Example.com", "me@example.com"},
+		{"gcal", "PERSON@EXAMPLE.COM", "person@example.com", "person@example.com"},
+		{"mbox", "me@example.com", "Me@Example.com", "me@example.com"},
+		{"ics", "me@example.com%C2%A0", "Me@Example.com", "me@example.com\u00a0"},
+		{"ics", "M%C3%89@intranet", "MÉ@intranet", "mé@intranet"},
+	} {
+		t.Run(tc.kind+"/"+tc.attendee, func(t *testing.T) {
+			st := newRFC822IDBackfillBackendStore(t)
+			var sourceID int64
+			want := map[string]bool{tc.email: false}
+			if tc.kind == "gcal" {
+				data, _ := calendarFixture(t, st, "google", calendarRaw)
+				sourceID = data.Message.SourceID
+			} else {
+				source, err := st.GetOrCreateSource(tc.kind, "synthetic")
+				require.NoError(t, err)
+				sourceID = source.ID
+				want["organizer@example.com"] = false
+				raw := emailCalendarDocument("DTSTART:20270302T120000Z\r\nDURATION:PT1H\r\nATTENDEE:mailto:" + tc.attendee)
+				if tc.kind == "mbox" {
+					persistInviteEmailForSource(t, st, sourceID, "invite", inviteEmail(raw))
+				} else {
+					_, err = importICalendarForTest(t, st, sourceID, raw)
+					require.NoError(t, err)
+				}
+			}
+
+			ctx := t.Context()
+			assert.Equal(t, want, calendarSelfByEmail(ctx, t, st))
+			require.NoError(t, st.AddAccountIdentityContext(ctx, sourceID, tc.identity, "manual"))
+			want[tc.email] = true
+			assert.Equal(t, want, calendarSelfByEmail(ctx, t, st))
+			_, err := st.RemoveAccountIdentityContext(ctx, sourceID, tc.identity)
+			require.NoError(t, err)
+			want[tc.email] = false
+			assert.Equal(t, want, calendarSelfByEmail(ctx, t, st))
+		})
+	}
+}
+
+func TestICalendarSelfRespectsSourceScope(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	source := icsSource(t, st)
+	raw := calendarDocument("REQUEST", "DTSTART:20270302T120000Z\r\nDURATION:PT1H\r\nATTENDEE:mailto:me@example.com\r\nATTENDEE:mailto:pat")
+	_, err := importICalendarForTest(t, st, source, raw)
+	require.NoError(t, err)
+	mail, err := st.GetOrCreateSource("mbox", "mail")
+	require.NoError(t, err)
+	require.NoError(t, st.AddAccountIdentityContext(t.Context(), mail.ID, "me@example.com", "manual"))
+	require.NoError(t, st.AddAccountIdentityContext(t.Context(), mail.ID, "PAT", "manual"))
+
+	assert.Equal(t, map[string]bool{"me@example.com": true, "pat": false}, calendarSelfByEmail(t.Context(), t, st))
+	scoped := sourcescope.WithSourceIDs(t.Context(), []int64{source})
+	assert.Equal(t, map[string]bool{"me@example.com": false, "pat": false}, calendarSelfByEmail(scoped, t, st))
 }
 
 func TestICalendarUIDCommas(t *testing.T) {

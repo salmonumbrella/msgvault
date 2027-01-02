@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -34,6 +35,49 @@ func TestMeetingSuggestionsRankingSignals(t *testing.T) {
 	event.End = event.Start.Add(time.Hour)
 	_, ok = rankMeetingSuggestion(member, event)
 	r.False(ok)
+}
+
+func TestMeetingSuggestionsExcludeSelfAcrossCalendars(t *testing.T) {
+	r := require.New(t)
+	st := newRFC822IDBackfillBackendStore(t)
+	data, note := projectionFixture(t, st, "planning-note", "meeting_json", `{}`)
+	data.Message.SentAt = sql.NullTime{Time: time.Date(2027, 3, 14, 10, 0, 0, 0, time.UTC), Valid: true}
+	_, err := st.UpsertMessage(data.Message)
+	r.NoError(err)
+	alice, err := st.EnsureParticipant("alice@example.com", "", "")
+	r.NoError(err)
+	me, err := st.EnsureParticipant("me@example.com", "", "")
+	r.NoError(err)
+	r.NoError(st.ReplaceMessageRecipients(note, "to", []int64{alice, me}, nil))
+
+	caldav, err := st.GetOrCreateSource("caldav", "me@example.com")
+	r.NoError(err)
+	r.NoError(st.AddAccountIdentityContext(t.Context(), caldav.ID, "me@example.com", "manual"))
+	const event = "DTSTART:20270314T100000Z\r\nDURATION:PT1H\r\nATTENDEE:mailto:me@example.com\r\n"
+	_, err = importICalendarForTest(t, st, caldav.ID, calendarDocument("REQUEST", event+"ATTENDEE:mailto:alice@example.com"))
+	r.NoError(err)
+	withAlice := emailEvents(t, st, caldav.ID)
+	r.Len(withAlice, 1)
+
+	// The same identity must still match on the second event in the batch.
+	ics := icsSource(t, st)
+	raw := calendarDocument("REQUEST", event+"ATTENDEE:mailto:carol@example.com")
+	raw = bytes.Replace(raw, []byte("UID:family@"), []byte("UID:carol@"), 1)
+	_, err = importICalendarForTest(t, st, ics, raw)
+	r.NoError(err)
+	withCarol := emailEvents(t, st, ics)
+	r.Len(withCarol, 1)
+
+	page, err := st.SuggestMeetingLinksContext(t.Context(), meetinglink.Ref{Kind: "msg", MessageID: note}, 10, nil)
+	r.NoError(err)
+	shared := make(map[string]int)
+	for _, suggestion := range page.Suggestions {
+		shared[suggestion.Ref] = suggestion.SharedAttendees
+	}
+	r.Equal(map[string]int{
+		fmt.Sprintf("evt:%d", withAlice[0]): 1,
+		fmt.Sprintf("evt:%d", withCarol[0]): 0,
+	}, shared)
 }
 
 func TestMeetingSuggestionsWithheldTitle(t *testing.T) {

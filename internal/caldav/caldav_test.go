@@ -408,8 +408,18 @@ func TestSyncAttributesEventsToAnEmailUsername(t *testing.T) {
 			f.account.Username = username
 			f.sync()
 			var address string
-			require.NoError(t, f.st.DB().QueryRowContext(t.Context(), f.st.Rebind(`SELECT COALESCE(account_address, '') FROM messages WHERE subject = ?`), "Review").Scan(&address))
+			var sourceID int64
+			require.NoError(t, f.st.DB().QueryRowContext(t.Context(), f.st.Rebind(`SELECT source_id, COALESCE(account_address, '') FROM messages WHERE subject = ?`), "Review").Scan(&sourceID, &address))
 			assert.Equal(t, want, address)
+
+			identities, err := f.st.ListAccountIdentitiesContext(t.Context(), sourceID)
+			require.NoError(t, err)
+			if want == "" {
+				assert.Empty(t, identities)
+			} else {
+				require.Len(t, identities, 1)
+				assert.Equal(t, want, identities[0].Address)
+			}
 		})
 	}
 }
