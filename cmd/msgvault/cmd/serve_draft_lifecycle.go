@@ -496,7 +496,15 @@ func (a *storeAPIAdapter) runDraftLifecycle(
 	}
 	var replacement imaplib.ReplyDraft
 	if intent.Operation == api.DraftEdit {
-		replacement, err = imaplib.BuildIMAPDraftReplacement(currentRaw, intent.Body, time.Now(), "")
+		originalRaw := currentRaw
+		if draft.Pending != nil {
+			// The published edit no longer contains the headers it dropped.
+			originalRaw, err = a.store.GetMessageRawContext(ctx, draft.Pending.OriginalMessageID)
+			if err != nil {
+				return draftReplyError("draft_read_failed", err)
+			}
+		}
+		replacement, err = imaplib.BuildIMAPDraftReplacement(originalRaw, intent.Body, time.Now(), "")
 		if err != nil {
 			return draftReplyError("invalid_draft", err)
 		}
@@ -520,7 +528,7 @@ func (a *storeAPIAdapter) runDraftLifecycle(
 		if intent.Operation == api.DraftDelete {
 			status = "deleted"
 		} else {
-			intent.lint = draftlint.Check(draftlint.Input{Kind: draftEditLintKind(replacement.Raw), Channel: keyEmail, Body: intent.Body})
+			intent.lint = draftlint.Check(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement))
 		}
 		output, err := a.draftLifecycleOutput(ctx, finished, status, nil, nil)
 		if err != nil {

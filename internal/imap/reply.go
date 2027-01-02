@@ -31,8 +31,9 @@ var parentAddressParser = mail.AddressParser{
 
 // ReplyDraft is the composed RFC822 message and its parsed representation.
 type ReplyDraft struct {
-	Raw    []byte
-	Parsed *msgmime.Message
+	LostHeaders []string
+	Raw         []byte
+	Parsed      *msgmime.Message
 }
 
 // ReplyOptions selects the recipients for a reply.
@@ -615,7 +616,11 @@ func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	if richType != "" {
 		return renderRichDraft(envelope, body, now, currentRaw, message.Body, richType, richParams)
 	}
-	return renderPlainTextDraft(envelope, body, now)
+	// The plain text writer formats the thread headers.
+	lost := envelope.Routing.copyOtherHeaders("In-Reply-To", "References")
+	draft, err := renderPlainTextDraft(envelope, body, now)
+	draft.LostHeaders = lost
+	return draft, err
 }
 
 func parseDraftHeaderAddresses(header mail.Header, name string, required bool) ([]*mail.Address, error) {
@@ -639,8 +644,11 @@ func parseDraftHeaderAddresses(header mail.Header, name string, required bool) (
 }
 
 type draftRouting struct {
-	raw []byte
+	raw    []byte
+	fields textproto.Header
 }
+
+var unfoldDraftHeader = strings.NewReplacer("\r\n", " ", "\t", " ")
 
 func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, error) {
 	var routing draftRouting
@@ -665,6 +673,7 @@ func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, err
 	if err != nil {
 		return draftRouting{}, fmt.Errorf("read draft headers: %w", err)
 	}
+	routing.fields = fields
 	for _, name := range []string{"Sender", "Reply-To"} {
 		// The parsers can disagree about whitespace before the colon.
 		if fields.FieldsByKey(name).Len() != len(headerValues(header, name)) {
@@ -675,7 +684,7 @@ func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, err
 			return draftRouting{}, fmt.Errorf("read draft %s header: %w", name, err)
 		}
 		// The address parser discards comments without checking their bytes.
-		if !validHeaderValue(strings.NewReplacer("\r\n", " ", "\t", " ").Replace(string(field))) {
+		if !validHeaderValue(unfoldDraftHeader.Replace(string(field))) {
 			return draftRouting{}, fmt.Errorf("invalid draft %s header", name)
 		}
 		routing.raw = append(routing.raw, field...)
@@ -683,7 +692,28 @@ func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, err
 	return routing, nil
 }
 
-func (r draftRouting) writeHeaders(raw *bytes.Buffer) {
+func (r *draftRouting) copyOtherHeaders(skip ...string) []string {
+	var lost []string
+	for it := r.fields.Fields(); it.Next(); {
+		name := it.Key()
+		if dropsDraftHeader(name) || slices.Contains(skip, name) {
+			continue
+		}
+		switch name {
+		case "From", "To", "Cc", "Bcc", "Sender", "Reply-To", "Subject", "Mime-Version", forwardMarkerHeader:
+			continue
+		}
+		if field, err := it.Raw(); err == nil && validHeaderValue(unfoldDraftHeader.Replace(string(field))) {
+			r.raw = append(r.raw, field...)
+		} else {
+			lost = append(lost, name)
+		}
+	}
+	slices.Sort(lost)
+	return slices.Compact(lost)
+}
+
+func (r *draftRouting) writeHeaders(raw *bytes.Buffer) {
 	raw.Write(r.raw)
 }
 

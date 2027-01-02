@@ -16,6 +16,7 @@ type Warning struct {
 type Input struct {
 	Kind, Channel, Body string
 	To, Cc, Bcc         []string
+	LostHeaders         []string
 }
 type Result struct {
 	Warnings []Warning
@@ -31,6 +32,7 @@ func (r Result) Blocking() bool {
 }
 
 const (
+	CodeHeadersNotKept        = "headers_not_kept"
 	CodeEmptyBody             = "empty_body"
 	CodeUnresolvedPlaceholder = "unresolved_placeholder"
 	CodeRecipientProvenance   = "recipient_provenance"

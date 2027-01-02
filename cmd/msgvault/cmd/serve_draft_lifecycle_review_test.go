@@ -1027,9 +1027,14 @@ func TestDraftLifecycleCleanup(t *testing.T) {
 			assertions := assert.New(t)
 			barrier := &reviewCmdStoreBarrier{stored: make(chan struct{}), release: make(chan struct{})}
 			addr, user := startReviewCmdStoreBarrierServer(t, barrier)
+			raw := []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n")
+			if operation == api.DraftEdit {
+				raw = append([]byte("X-Custom: bad\xffvalue\r\n"), raw...)
+			}
 			fixture := newReviewManagedLifecycleFixtureOnServer(t, addr, func() {
-				testutil.AppendIMAPRawMessage(t, user, "Drafts", []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n"))
+				testutil.AppendIMAPRawMessage(t, user, "Drafts", raw)
 			})
+			requirements.NoError(fixture.store.UpsertMessageRaw(fixture.draft.CurrentMessageID, raw))
 			_, err := fixture.store.DB().ExecContext(t.Context(), `
 				CREATE TRIGGER fail_draft_finish
 				AFTER UPDATE OF pending_code ON imap_drafts
@@ -1104,6 +1109,8 @@ func TestDraftLifecycleCleanup(t *testing.T) {
 				assertions.Equal(latest.Revision, finished.Revision)
 				assertions.Contains(events[0].Data, `"status":"edited"`)
 				assertions.Contains(events[0].Data, `"code":"unresolved_placeholder"`)
+				assertions.Contains(events[0].Data, `"code":"headers_not_kept"`)
+				assertions.Contains(events[0].Data, "X-Custom")
 			}
 		})
 	}

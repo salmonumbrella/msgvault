@@ -70,13 +70,60 @@ func TestBuildDraftReplacementRejectsMalformedOrRichDraft(t *testing.T) {
 	requirements.Error(err)
 }
 
-func TestBuildIMAPDraftReplacementRouting(t *testing.T) {
-	for name, raw := range map[string][]byte{
+func replacementDrafts(t *testing.T) map[string][]byte {
+	t.Helper()
+	return map[string][]byte{
 		"plain":   []byte("From: sender@example.test\r\nTo: recipient@example.test\r\n\r\nold"),
 		"forward": buildTestForward(t, "old").Raw,
 		"rich": []byte("From: sender@example.test\r\nTo: recipient@example.test\r\nContent-Type: multipart/alternative; boundary=a\r\n\r\n" +
 			"--a\r\nContent-Type: text/plain\r\n\r\nold\r\n--a\r\nContent-Type: text/html\r\n\r\n<p>old</p>\r\n--a--\r\n"),
-	} {
+	}
+}
+
+func TestBuildIMAPDraftReplacementHeaders(t *testing.T) {
+	const settings = "Importance: high\r\nX-Priority: 1 (Highest)\r\n" +
+		"Disposition-Notification-To: owner@example.test\r\n" +
+		"Arc-Reminder: tomorrow\r\n" +
+		"X-Mozilla-Draft-Info: internal/draft; receipt=1\r\n" +
+		"x-Custom: first\r\n\tcontinued\r\nX-CUSTOM: second\r\n"
+	for name, raw := range replacementDrafts(t) {
+		t.Run(name, func(t *testing.T) {
+			headers := settings
+			if name == "forward" {
+				headers += "In-Reply-To: <parent@example.test>\r\nReferences: <root@example.test>\r\n"
+			}
+			if name != "rich" {
+				headers += "Received: first\r\nDKIM-Signature: stale\r\n"
+			}
+			replacement, err := BuildIMAPDraftReplacement(append([]byte(headers), raw...), "updated", time.Now(), "")
+			require.NoError(t, err)
+			assert.Contains(t, string(replacement.Raw), settings)
+			if name == "rich" {
+				return
+			}
+			assert.Empty(t, replacement.LostHeaders)
+			assert.NotContains(t, string(replacement.Raw), "Received:")
+			assert.NotContains(t, string(replacement.Raw), "DKIM-Signature:")
+			if name == "forward" {
+				message, err := mail.ReadMessage(strings.NewReader(string(replacement.Raw)))
+				require.NoError(t, err)
+				assert.Equal(t, []string{"<parent@example.test>"}, message.Header["In-Reply-To"])
+				assert.Equal(t, []string{"<root@example.test>"}, message.Header["References"])
+			}
+
+			const bad = "bad\xffvalue"
+			input := append([]byte("X-Custom: kept\r\nX-Custom: "+bad+"\r\nX-Another: "+bad+"\r\nx-custom: "+bad+"\r\n"), raw...)
+			edited, err := BuildIMAPDraftReplacement(input, "updated", time.Now(), "")
+			require.NoError(t, err)
+			assert.Equal(t, []string{"X-Another", "X-Custom"}, edited.LostHeaders)
+			assert.Contains(t, string(edited.Raw), "X-Custom: kept")
+			assert.NotContains(t, string(edited.Raw), bad)
+		})
+	}
+}
+
+func TestBuildIMAPDraftReplacementRouting(t *testing.T) {
+	for name, raw := range replacementDrafts(t) {
 		t.Run(name, func(t *testing.T) {
 			headers := "Sender: Assistant <assistant@example.test>\r\nReply-To: bookings@example.test\r\n"
 			replacement, err := BuildIMAPDraftReplacement(append([]byte(headers), raw...), "updated", time.Now(), "")

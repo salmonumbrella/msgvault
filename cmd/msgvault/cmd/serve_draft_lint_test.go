@@ -234,6 +234,58 @@ func TestValidateOnlyReplyAllMatchesCreate(t *testing.T) {
 	}
 }
 
+func TestDraftEditLostHeaders(t *testing.T) {
+	const headers = "X-Custom: bad\xffvalue\r\n"
+	check := func(t *testing.T, a *storeAPIAdapter, id string, writes func() int) {
+		t.Helper()
+		for _, preview := range []bool{true, false} {
+			args := []string{"draft-edit", id, "--revision", "1", "--body", "updated", "--strict", "--json"}
+			if preview {
+				args = append(args, "--validate-only")
+			}
+			events, err := lintRun(t, a, nil, args...)
+			require.NoError(t, err)
+			got := lintObject(t, events)
+			warnings, ok := got["warnings"].([]any)
+			require.True(t, ok)
+			require.Len(t, warnings, 1)
+			warning, ok := warnings[0].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "headers_not_kept", warning["code"])
+			assert.Contains(t, warning["message"], "X-Custom")
+			if preview {
+				assert.Equal(t, "validated", got["status"])
+				assert.Zero(t, writes())
+			} else {
+				assert.Equal(t, "edited", got["status"])
+				assert.Equal(t, 1, writes())
+			}
+		}
+	}
+	t.Run("imap", func(t *testing.T) {
+		barrier := &reviewCmdStoreBarrier{}
+		addr, user := startReviewCmdStoreBarrierServer(t, barrier)
+		raw := []byte(headers + "From: alice@example.test\r\nTo: bob@example.test\r\nSubject: Original\r\n\r\noriginal\r\n")
+		f := newReviewManagedLifecycleFixtureOnServer(t, addr, func() {
+			testutil.AppendIMAPRawMessage(t, user, "Drafts", raw)
+		})
+		require.NoError(t, f.store.UpsertMessageRaw(f.draft.CurrentMessageID, raw))
+		check(t, f.adapter, f.draft.DraftID, func() int { return int(barrier.appendCalls.Load()) })
+	})
+	t.Run("gmail", func(t *testing.T) {
+		f := newGmailDraftTestFixture(t)
+		draft := f.seedDraft(t)
+		raw := append([]byte(headers), f.client.getDraft.Message.Raw...)
+		require.NoError(t, f.store.UpsertMessageRaw(draft.CurrentMessageID, raw))
+		f.client.getDraft.Message.Raw = raw
+		f.client.updateDraft = &gmail.Draft{
+			ID:      draft.CurrentReceipt.GmailDraftID,
+			Message: gmail.RawMessage{ID: "edited-message", ThreadID: draft.CurrentReceipt.ThreadID},
+		}
+		check(t, f.adapter, draft.DraftID, func() int { return f.client.updateCalls })
+	})
+}
+
 func TestValidateOnlyEditWritesNothing(t *testing.T) {
 	t.Run("imap", func(t *testing.T) {
 		assert := assert.New(t)

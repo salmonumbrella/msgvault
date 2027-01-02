@@ -95,6 +95,16 @@ func decodeRichDraftLeaf(part *multipart.Part, defaultType string) (*msgmime.Mes
 	return parsed, nil
 }
 
+func dropsDraftHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "date", "message-id", "content-type", "content-transfer-encoding", "content-length", "content-md5",
+		"dkim-signature", "received", "authentication-results", "x-google-dkim-signature", "domainkey-signature",
+		"return-path", "delivered-to", "arc-seal", "arc-message-signature", "arc-authentication-results":
+		return true
+	}
+	return false
+}
+
 // Keep the client's unrelated headers, including threading and custom headers.
 func writeRichHeaders(out *bytes.Buffer, raw []byte, now time.Time, messageID, contentType string) error {
 	normalized := strings.ReplaceAll(string(raw), "\r\n", "\n")
@@ -121,13 +131,7 @@ func writeRichHeaders(out *bytes.Buffer, raw []byte, now time.Time, messageID, c
 		if strings.EqualFold(name, "MIME-Version") {
 			hasMIMEVersion = true
 		}
-		lowerName := strings.ToLower(name)
-		switch lowerName {
-		case "date", "message-id", "content-type", "content-transfer-encoding", "content-length", "content-md5", "dkim-signature", "received", "authentication-results", "x-google-dkim-signature", "domainkey-signature", "return-path", "delivered-to":
-			skip = true
-		default:
-			skip = strings.HasPrefix(lowerName, "arc-")
-		}
+		skip = dropsDraftHeader(name)
 		if !skip {
 			fmt.Fprintf(out, "%s\r\n", line)
 		}

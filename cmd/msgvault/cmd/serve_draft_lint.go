@@ -22,7 +22,7 @@ func addDraftLintFlags(command *cobra.Command) {
 }
 
 func emailDraftLintInput(kind, body string, draft imaplib.ReplyDraft) draftlint.Input {
-	in := draftlint.Input{Kind: kind, Channel: keyEmail, Body: body}
+	in := draftlint.Input{Kind: kind, Channel: keyEmail, Body: body, LostHeaders: draft.LostHeaders}
 	for _, address := range draft.Parsed.To {
 		in.To = append(in.To, draftMailbox(address.Email))
 	}

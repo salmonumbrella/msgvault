@@ -431,6 +431,7 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 	if !validHeaderValue(subject) {
 		return ReplyDraft{}, errors.New("invalid draft Subject header")
 	}
+	lost := routing.copyOtherHeaders()
 	var raw bytes.Buffer
 	writeForwardHeaders(&raw, from[0], to, cc, bcc, routing, subject, messageID, now, boundary)
 	raw.Write(newBody)
@@ -438,7 +439,7 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 	if err != nil {
 		return ReplyDraft{}, fmt.Errorf("parse forwarded replacement: %w", err)
 	}
-	return ReplyDraft{Raw: raw.Bytes(), Parsed: parsed}, nil
+	return ReplyDraft{Raw: raw.Bytes(), Parsed: parsed, LostHeaders: lost}, nil
 }
 
 // rewriteForwardMultipart replaces the first (note) part and copies every

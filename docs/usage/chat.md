@@ -240,6 +240,7 @@ When you create or edit a draft, msgvault checks the submitted body and the comp
 | `empty_body` | error | All; forwards may have an empty note |
 | `unresolved_placeholder` | error; `<UPPER>`, `{name}`, `XXX`, and `TODO:` are warnings | All |
 | `recipient_provenance` | warn | Email creation |
+| `headers_not_kept` | warn | Email edits. Names the headers for settings the edit can't keep. |
 
 To refuse writes when lint reports an error, set `strict: true` (or pass `--strict` on the CLI). Technical text such as `see <URL>` and `use {id}` stays advisory even with `strict: true`, and quoted email history does not trigger placeholder findings.
 
