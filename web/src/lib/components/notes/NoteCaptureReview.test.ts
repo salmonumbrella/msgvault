@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { AttributeDefinition, NoteCapture, NoteCaptureItem, NoteCaptureProposal } from '../../api/generated/models';
 import NoteCaptureReview from './NoteCaptureReview.svelte';
@@ -175,7 +175,7 @@ describe('NoteCaptureReview', () => {
 
     expect(await screen.findByText(words)).toBeDefined();
     if (action) expect(button(action)).toBeDefined();
-    if (code === 'note_capture_policy_refused') expect(within(dialog()).getByText('shorten the note')).toBeDefined();
+    if (code === 'note_capture_policy_refused') expect(within(dialog()).getByText('Shorten the note.')).toBeDefined();
   });
 
   it.each([
@@ -191,6 +191,20 @@ describe('NoteCaptureReview', () => {
     expect(await screen.findByText(words)).toBeDefined();
     // A failure that may have saved rows lists the capture again before it refreshes.
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(refreshes));
+  });
+
+  it('scrolls to why a save failed', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    onTestFinished(() => { Element.prototype.scrollIntoView = original; });
+    open([category], (call) => call.path === DECIDE ? Response.json({ error: 'bad_request', message: 'Why.' }, { status: 400 }) : undefined);
+    await ready();
+
+    await fireEvent.click(button('Save selected (1)'));
+
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect((scroll.mock.contexts.at(-1) as HTMLElement).textContent).toContain("A value doesn't fit its field.");
   });
 
   it('shows what a save that failed halfway did, and keeps the other edits', async () => {
@@ -209,6 +223,19 @@ describe('NoteCaptureReview', () => {
     expect(within(dialog()).getByLabelText<HTMLInputElement>('Reminder title').value).toBe('Send them all');
     expect(button('Save selected (1)')).toBeDefined();
     expect(posts(calls)).toHaveLength(1);
+  });
+
+  it('names the picked person in a mention result', async () => {
+    const saved = captured([{ ...mention, decision: 'accepted', outcome: 'saved' }], { status: 'reviewed' });
+    open([mention], (call) => call.path === DECIDE ? Response.json(saved) : undefined);
+    await ready();
+    await fireEvent.click(button(/Who is Sam\?/));
+    await fireEvent.mouseDown(await screen.findByRole('option', { name: /Sam Rivers/ }));
+
+    await fireEvent.click(button('Save selected (1)'));
+
+    expect(await within(dialog()).findByText('Saved')).toBeDefined();
+    expect(within(dialog()).getByText('Sam Rivers')).toBeDefined();
   });
 
   it('says a row changed since the note was read, and reads again', async () => {

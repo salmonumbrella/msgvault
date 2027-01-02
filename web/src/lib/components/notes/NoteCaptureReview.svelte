@@ -35,8 +35,8 @@
   }
   let { client, personID, entryID, definitions, onClose, onSaved, onOpenSettings }: Props = $props();
 
-  interface Failure { message: string; steps?: string; sensitiveHint?: boolean; details?: string; actionLabel?: string; action?: () => void }
-  interface Edit { ticked: boolean; proposal: NoteCaptureProposal; personID?: number }
+  interface Failure { message: string; steps?: string; sensitiveHint?: boolean; details?: string; actions?: { label: string; onclick: () => void }[] }
+  interface Edit { ticked: boolean; proposal: NoteCaptureProposal; personID?: number; personName?: string }
 
   const SECTIONS = [
     ['attribute', 'Profile fields'], ['date', 'Dates'], ['category', 'Categories'],
@@ -100,7 +100,7 @@
       if (found) show(found);
       else if (!captureID) return await read();
     } catch (cause) {
-      failure = { message: "Couldn't check for saved suggestions.", details: errorMessage(cause, ''), actionLabel: 'Retry', action: () => void check(captureID) };
+      failure = { message: "Couldn't check for saved suggestions.", details: errorMessage(cause, ''), actions: [{ label: 'Retry', onclick: () => void check(captureID) }] };
     }
     step = 'ready';
   }
@@ -126,15 +126,20 @@
     step = 'ready';
   }
 
+  /** The server's reason follows its own copy of the message, as a fragment after the colon. */
+  function reason(server: string): string {
+    const text = server.replace(/^[^:]*: /, '');
+    return text && `${text[0]!.toUpperCase()}${text.slice(1)}.`;
+  }
+
   function readFailure(error: unknown): Failure {
     const server = errorMessage(error, '');
-    const again = { actionLabel: 'Read again', action: () => void read() };
-    const settings = { actionLabel: 'Open Settings', action: () => { onClose(); onOpenSettings?.('people_catalog'); } };
+    const again = { actions: [{ label: 'Read again', onclick: () => void read() }] };
+    const settings = { actions: [{ label: 'Open Settings', onclick: () => { onClose(); onOpenSettings?.('people_catalog'); } }] };
     switch ((error as { error?: string } | undefined)?.error) {
       case 'note_capture_not_configured': return { message: 'No people provider is ready to read notes.', steps: server, ...settings };
       case 'note_capture_source_not_allowed': return { message: "Your provider isn't allowed to read notes yet.", steps: server, sensitiveHint: true, ...settings };
-      // The server's sentence starts by repeating the message, up to the colon.
-      case 'note_capture_policy_refused': return { message: "Your provider can't read this note.", steps: server.replace(/^[^:]*: /, ''), ...settings };
+      case 'note_capture_policy_refused': return { message: "Your provider can't read this note.", steps: reason(server), ...settings };
       case 'note_capture_budget_exhausted': return { message: 'This would go over your people budget. Raise it or try again tomorrow.' };
       case 'note_capture_provider_failed': return { message: PROVIDER_FAILED, ...again };
       case 'note_capture_entry_mismatch': return { message: 'The note changed, or is no longer linked to this person.', ...again };
@@ -258,6 +263,12 @@
     return definition.is_sensitive ? 'Replaces a hidden value' : `Replaces "${choiceLabel(definition, current)}"`;
   }
 
+  /** A saved mention reads as the person picked, not the name in the note. */
+  function resultText(item: NoteCaptureItem): string {
+    const picked = item.decision === 'rejected' ? undefined : edits[item.id]?.personName;
+    return picked ?? valueText(item.proposal);
+  }
+
   function outcome(item: NoteCaptureItem): string {
     if (item.decision === 'rejected') return 'Dismissed';
     switch (item.outcome) {
@@ -267,6 +278,9 @@
       default: return 'No longer fits this field. Not saved.';
     }
   }
+
+  /** Save is in the footer and the notice ends the scroll pane, so a long review would hide why it failed. */
+  const reveal = (node: HTMLElement) => node.scrollIntoView?.({ block: 'nearest' });
 
   onMount(() => void (reading.has(key) ? read() : check()));
 </script>
@@ -331,7 +345,7 @@
         </div>
       {:else}
         <PersonPicker {client} value={edit.personID ?? null} excludeIDs={[personID]} title={`Who is ${name}?`} ariaDescribedby={described} disabled={saving}
-          onselect={(picked) => { edit.personID = picked; edit.ticked = true; }} />
+          onselect={(picked, pickedName) => { edit.personID = picked; edit.personName = pickedName; edit.ticked = true; }} />
       {/if}
       {#if error}<p class="error" id={errorID}>{error}</p>{/if}
       {#if previous}<p class="meta">{previous}</p>{/if}
@@ -369,7 +383,7 @@
           <DetailSection {title}>
             {#each group as item (item.id)}
               {#if item.decision === 'pending'}{@render row(item)}
-              {:else}<DetailRow label={fieldName(item.proposal)} description={outcome(item)}>{valueText(item.proposal)}</DetailRow>{/if}
+              {:else}<DetailRow label={fieldName(item.proposal)} description={outcome(item)}>{resultText(item)}</DetailRow>{/if}
             {/each}
           </DetailSection>
         {/if}
@@ -379,10 +393,13 @@
       {/if}
     {/if}
     {#if failure}
-      <InlineNotice message={failure.message} details={failure.details || undefined} actionLabel={failure.actionLabel} onaction={failure.action}>
-        {#if failure.steps}<p>{failure.steps}</p>{/if}
-        {#if failure.sensitiveHint}<p>Notes also need <code>--allow-sensitive</code>. Or add a new provider in Settings with Your notes ticked.</p>{/if}
-      </InlineNotice>
+      <div {@attach reveal}>
+        <!-- `actions` keeps the button beside the sentence alone, so steps under it get the full width. -->
+        <InlineNotice message={failure.message} details={failure.details || undefined} actions={failure.actions}>
+          {#if failure.steps}<p>{failure.steps}</p>{/if}
+          {#if failure.sensitiveHint}<p>Notes also need <code>--allow-sensitive</code>. Or add a new provider in Settings with Your notes ticked.</p>{/if}
+        </InlineNotice>
+      </div>
     {/if}
   </div>
 </Dialog>
@@ -392,6 +409,7 @@
   p { margin: 0; }
   .meta { font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .muted { color: var(--text-muted); }
+  code { white-space: nowrap; }
   .error { color: var(--text-danger); font-size: var(--type-small-size); line-height: var(--type-small-line); }
   .reading { display: flex; flex-direction: column; align-items: center; gap: var(--space-group); text-align: center; }
   .row { display: flex; align-items: flex-start; gap: var(--space-group); padding: var(--row-pad-y) var(--row-pad-x); box-shadow: inset 0 -1px 0 var(--border-muted); }
