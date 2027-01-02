@@ -140,8 +140,6 @@
   // The view whose area the map has taken. The view `last` already names is not taken
   // again, so coming back to the page keeps the camera where it was left.
   let opened = untrack(() => (views.last?.id === view ? view : null));
-  // A list kept from an earlier visit may not have what the address names.
-  let viewsRead = $state(false);
 
   function location(): ViewLocation | null {
     beforeRead();
@@ -151,7 +149,6 @@
   }
 
   function chooseView(next: MapView): void {
-    beforeRead();
     views.choose(next);
     opened = next.id;
     const target = canvas?.showArea(area(next));
@@ -170,16 +167,13 @@
     if (next.query !== query.trim()) onViewChange({ mapView: next.id, mapQuery: next.query }, 'replace');
   }
 
-  /** Names a view just saved from the screen, unless the filter has changed since. */
+  /** Names a view just saved from the screen. */
   function keepView(saved: MapView): void {
-    beforeRead();
-    if (saved.query !== query.trim()) return;
     opened = saved.id;
     onViewChange({ mapView: saved.id }, 'replace');
   }
 
   async function deleteView(target: MapView): Promise<void> {
-    beforeRead();
     // Off the address as the list changes, before it can say the view was deleted elsewhere.
     const refusal = await views.remove(target, () => {
       if (view === target.id) onViewChange({ mapView: null }, 'replace');
@@ -195,7 +189,7 @@
       return;
     }
     // A list that couldn't be refreshed can't tell that a view was deleted.
-    if (!viewsRead || views.failed || !views.list) return;
+    if (views.failed || !views.list) return;
     const found = views.list.find((item) => item.id === id);
     if (!found) {
       untrack(() => {
@@ -248,7 +242,7 @@
   onMount(() => {
     void load();
     // Beside the people: views that can't load never hold up the map.
-    void views.load().then(() => (viewsRead = true));
+    void views.load();
   });
   onDestroy(() => {
     request?.abort();
