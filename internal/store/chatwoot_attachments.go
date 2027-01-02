@@ -42,6 +42,8 @@ func (s *Store) MarkChatwootUnsent(ctx context.Context, sourceID int64) (int64, 
 		WHERE source_id = ? AND message_type = 'chatwoot' AND COALESCE(is_sent, TRUE)
 		  AND (CAST(metadata ->> 'private' AS TEXT) IN ('1', 'true')
 		    OR CAST(metadata ->> 'message_type' AS TEXT) IN ('2', '3')
+		    OR (CAST(metadata ->> 'message_type' AS TEXT) = '1'
+		        AND COALESCE(CAST(metadata -> 'sender' ->> 'id' AS BIGINT), 0) <= 0)
 		    OR metadata ->> 'status' = 'failed')`), sourceID)
 	if err != nil {
 		return 0, fmt.Errorf("mark unsent Chatwoot messages: %w", err)
@@ -59,6 +61,7 @@ func (s *Store) ChatwootDeliveryChecks(ctx context.Context, sourceID int64, sent
 		  AND NOT EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)
 		  AND CAST(m.metadata ->> 'private' AS TEXT) IN ('0', 'false')
 		  AND CAST(m.metadata ->> 'message_type' AS TEXT) = '1'
+		  AND CAST(m.metadata -> 'sender' ->> 'id' AS BIGINT) > 0
 		  AND ((m.sent_at > ? AND m.metadata ->> 'status' = 'sent')
 		    OR (m.sent_at > ? AND m.metadata ->> 'status' = 'failed'))`),
 		sourceID, sentAfter.UTC(), failedAfter.UTC())

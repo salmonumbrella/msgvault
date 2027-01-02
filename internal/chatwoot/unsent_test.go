@@ -20,6 +20,18 @@ func agentMessage(id, at int64, content string) map[string]any {
 	return m
 }
 
+func outgoingSurvey(id, at int64) map[string]any {
+	m := chatwootapi.Message(id, at, nil)
+	m["message_type"], m["content_type"], m["content"] = 1, "input_csat", "How was your experience?"
+	return m
+}
+
+func automationMessage(id, at int64) map[string]any {
+	m := chatwootapi.Message(id, at, nil)
+	m["message_type"], m["content_attributes"] = 1, map[string]any{"automation_rule_id": 9}
+	return m
+}
+
 func checkRequest(t *testing.T, st *store.Store, want string) {
 	t.Helper()
 	// Let reminders mature without advancing the sync clock past the delivery window.
@@ -59,6 +71,9 @@ func TestUnsentMessagesDoNotSettleRequests(t *testing.T) {
 		{"system_notice", []map[string]any{question, notice}, loops.AwaitingReply},
 		{"greeting", []map[string]any{customer, greeting}, loops.ReplyOwed},
 		{"survey", []map[string]any{question, survey}, loops.AwaitingReply},
+		{"whatsapp_survey", []map[string]any{question, outgoingSurvey(102, at+1)}, loops.AwaitingReply},
+		{"automation", []map[string]any{question, automationMessage(102, at+1)}, loops.AwaitingReply},
+		{"agent_reply", []map[string]any{customer, agentMessage(102, at+1, "Your refund is approved.")}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -154,7 +169,11 @@ func TestNextSyncCorrectsArchivedMessages(t *testing.T) {
 			retry := agentMessage(106, week+300, "Can you confirm delivery?")
 			retry["status"] = "failed"
 			sent := agentMessage(107, day+300, "Parcel update.")
-			api := newContractAPI(t, 20, []map[string]any{note, notice, failed, reply, retry, sent})
+			question := chatwootapi.Message(108, day+400, nil)
+			question["message_type"], question["sender_id"], question["sender_type"] = 1, 8, "user"
+			question["content"], question["status"] = "Can you confirm delivery?", "delivered"
+			api := newContractAPI(t, 20, []map[string]any{note, notice, failed, reply, retry, sent,
+				question, outgoingSurvey(109, day+500), automationMessage(110, day+600)})
 			imp, source := contractRegister(t, st, api)
 			opts := ImportOptions{InboxID: 7, IncludePrivate: true, SelfAgentIDs: []int64{8}}
 			_, err := imp.Import(ctx, opts)
@@ -176,8 +195,8 @@ func TestNextSyncCorrectsArchivedMessages(t *testing.T) {
 				require.NoError(t, err)
 				summary, err := rederive.Run(ctx, st, SourceType, source.Identifier, source.ID, nil)
 				require.NoError(t, err)
-				assert.Zero(t, summary.MessagesScanned)
-				assert.EqualValues(t, 4, summary.MessageMetadataRewritten)
+				assert.Equal(t, summary.MessageMetadataRewritten, summary.MessagesScanned)
+				assert.EqualValues(t, 6, summary.MessageMetadataRewritten)
 				after, err := st.DerivedDataRevisionContext(ctx)
 				require.NoError(t, err)
 				assert.Greater(t, after, before)
@@ -194,12 +213,12 @@ func TestNextSyncCorrectsArchivedMessages(t *testing.T) {
 				}
 			}
 			assert.Equal(t, []string{"messages 42 106 108"}, reads)
-			rows, err := st.StoredMessagesContext(ctx, source.ID, "chatwoot_json", []string{"101", "102", "103", "104", "106", "107"})
+			rows, err := st.StoredMessagesContext(ctx, source.ID, "chatwoot_json", []string{"101", "102", "103", "104", "106", "107", "108", "109", "110"})
 			require.NoError(t, err)
-			require.Len(t, rows, 6)
+			require.Len(t, rows, 9)
 			for id, row := range rows {
 				assert.True(t, row.IsSent.Valid)
-				assert.Equal(t, id == "104" || id == "106", row.IsSent.Bool, id)
+				assert.Equal(t, id == "104" || id == "106" || id == "108", row.IsSent.Bool, id)
 			}
 			checkRequest(t, st, loops.AwaitingReply)
 		})

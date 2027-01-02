@@ -60,11 +60,15 @@ to run with `include_private` turned off. If you turn it on later, run
 `sync-chatwoot --full` to backfill skipped notes.
 
 Private notes, system notices, automatic messages (greetings, out-of-office
-replies and surveys) and failed sends stay visible in the thread. They neither
-start nor answer a reminder and do not count toward contact dates. Their files
-do not appear among a person's files, and msgvault does not draw facts about
-people from these messages. The first sync after an upgrade also corrects
-these messages from the saved Chatwoot data.
+replies and surveys) and failed sends stay visible in the thread. So do
+outgoing messages that Chatwoot returns without a sender. These include
+WhatsApp surveys, messages sent by automation rules, replies typed in a
+channel's own app and replies by deleted agents.
+
+None of these messages start or answer reminders or affect contact dates.
+Their files do not appear among a person's files, and msgvault does not
+draw facts about people from these messages. The first sync after an upgrade
+also corrects these messages from the saved Chatwoot data.
 
 When someone deletes a message in Chatwoot, Chatwoot replaces its text and
 removes its files. When a later sync sees the deletion, msgvault keeps your
@@ -194,8 +198,8 @@ stops. Stored files and account-policy skips leave the file refresh list. After
 raising a size cap, use `--full` to reread skipped files; recording
 replacements can also retry during the seven-day call window.
 
-Each sync rechecks public replies marked `sent` for one day after creation
-and those marked `failed` for seven days after creation. This includes replies
+Each sync rechecks public replies with a sender for one day after creation
+if marked `sent` and seven days if marked `failed`. This includes replies
 archived before the upgrade. A failed reply stops counting, and a successful
 retry counts at the original time. A status change alone may leave conversation
 activity unchanged. Outside these windows, a reply keeps its saved status
