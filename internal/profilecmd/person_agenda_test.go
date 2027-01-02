@@ -36,7 +36,11 @@ func TestPersonAgendaCommandsUseDaemonKataContract(t *testing.T) {
 		if r.Method == http.MethodPost {
 			w.WriteHeader(http.StatusCreated)
 		}
-		assert.NoError(json.NewEncoder(w).Encode(map[string]any{"item": agendaCLIItem("task-1", "Ask")}))
+		item := agendaCLIItem("task-1", "Ask")
+		if strings.HasSuffix(r.URL.Path, "/links") {
+			item["status"], item["state"] = "closed", "completed"
+		}
+		assert.NoError(json.NewEncoder(w).Encode(map[string]any{"item": item}))
 	}))
 	t.Cleanup(server.Close)
 
@@ -48,8 +52,9 @@ func TestPersonAgendaCommandsUseDaemonKataContract(t *testing.T) {
 	require.NoError(err)
 	assert.Contains(output, `"ref":"task-1"`)
 
-	_, err = executePersonAgendaCommand(t, server.URL, "link", "7", "task-1", "--list", "gift ideas")
+	output, err = executePersonAgendaCommand(t, server.URL, "link", "7", "task-1", "--list", "gift ideas")
 	require.NoError(err)
+	assert.Equal("task-1\tAsk (closed)\n", output)
 	_, err = executePersonAgendaCommand(t, server.URL, "edit", "7", "msgvault#task-1", "--list", "gift ideas")
 	require.NoError(err)
 	_, err = executePersonAgendaCommand(t, server.URL, "unlink", "7", "msgvault#task-1")

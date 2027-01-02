@@ -130,12 +130,28 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		_, err = agenda.Update(t.Context(), 1, task.UID, UpdateInput{List: new("work")})
 		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
 		_, err = agenda.Unlink(t.Context(), 1, task.UID)
-		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
+		assert.NoError(t, err)
 
 		stale := agenda
 		stale.Tasks = staleRead{client, task}
 		_, err = stale.Link(t.Context(), 1, task.UID, "")
 		require.ErrorIs(t, err, taskclient.ErrConflict)
+
+		for _, kind := range []string{"short", "qualified", "uid"} {
+			t.Run(kind, func(t *testing.T) {
+				linked, err := agenda.Create(t.Context(), 1, "move-"+kind, CreateInput{Title: "Moved task " + kind})
+				require.NoError(t, err)
+				native.Endpoint(server).MoveIssue(t, linked.UID, linked.Revision, other)
+				ref := map[string]string{"short": linked.Ref, "qualified": linked.QualifiedRef, "uid": linked.UID}[kind]
+				_, err = agenda.Unlink(t.Context(), 1, ref)
+				require.NoError(t, err)
+				direct, err := client.GetTask(t.Context(), "msgvault", linked.UID)
+				require.NoError(t, err)
+				assert.Equal(t, "other", direct.Project)
+				assert.NotContains(t, direct.Metadata, PersonMetadataKey)
+				assert.Equal(t, "agenda", direct.Metadata[ListMetadataKey])
+			})
+		}
 	})
 
 	t.Run("aliases and server filtering", func(t *testing.T) {

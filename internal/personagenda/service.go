@@ -158,11 +158,15 @@ func (s Service) getTask(ctx context.Context, ref string) (taskclient.KataTask, 
 	if project != s.Project {
 		return taskclient.KataTask{}, taskclient.ErrOutsideProject
 	}
-	task, err := s.Tasks.GetTask(ctx, project, id)
+	return s.Tasks.GetTask(ctx, project, id)
+}
+
+func (s Service) getTaskInProject(ctx context.Context, ref string) (taskclient.KataTask, error) {
+	task, err := s.getTask(ctx, ref)
 	if err != nil {
 		return taskclient.KataTask{}, err
 	}
-	// Kata can resolve an old ref after a move.
+	// Kata follows old refs after a move. Only unlink may clean up a moved task.
 	if task.Project != s.Project {
 		return taskclient.KataTask{}, taskclient.ErrOutsideProject
 	}
@@ -178,7 +182,7 @@ func (s Service) Link(ctx context.Context, personID int64, taskID, listName stri
 	if err != nil {
 		return Item{}, err
 	}
-	task, err := s.getTask(ctx, taskID)
+	task, err := s.getTaskInProject(ctx, taskID)
 	if err != nil {
 		return Item{}, err
 	}
@@ -223,7 +227,7 @@ func (s Service) Update(ctx context.Context, personID int64, taskID string, inpu
 	if err != nil {
 		return Item{}, err
 	}
-	task, err := s.getTask(ctx, taskID)
+	task, err := s.getTaskInProject(ctx, taskID)
 	if err != nil {
 		return Item{}, err
 	}

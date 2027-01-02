@@ -140,6 +140,7 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 		{"Kata unavailable", context.DeadlineExceeded, http.StatusServiceUnavailable, "task_integration_unavailable"},
 		{"missing UID", personagenda.ErrPersonIdentity, http.StatusConflict, "person_identity_required"},
 		{"moved issue", taskclient.ErrOutsideProject, http.StatusUnprocessableEntity, "kata_issue_outside_project"},
+		{"another person", personagenda.ErrAlreadyLinked, http.StatusConflict, "task_already_linked"},
 		{"malformed ref", taskclient.ErrInvalidRef, http.StatusBadRequest, "invalid_ref"},
 		{"lookup failure", personagenda.ErrIdentityLookup, http.StatusServiceUnavailable, "person_identity_unavailable"},
 		{"oversized Kata response", taskclient.ErrResponseTooLarge, http.StatusServiceUnavailable, "task_response_too_large"},
@@ -148,13 +149,16 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 			server := newAgendaServer(t, &fakePersonAgendaOperations{err: tc.err})
 			method, path := http.MethodGet, "/api/v1/people/42/agenda"
 			var body []byte
-			if errors.Is(tc.err, taskclient.ErrOutsideProject) || errors.Is(tc.err, taskclient.ErrInvalidRef) {
+			if errors.Is(tc.err, taskclient.ErrOutsideProject) || errors.Is(tc.err, taskclient.ErrInvalidRef) || errors.Is(tc.err, personagenda.ErrAlreadyLinked) {
 				method, path = http.MethodPost, path+"/links"
 				body = []byte(`{"ref":"moved"}`)
 			}
 			response := organizationRequest(t, server, method, path, body, "")
 			require.Equal(t, tc.status, response.Code, response.Body.String())
 			assert.Contains(t, response.Body.String(), tc.code)
+			if errors.Is(tc.err, personagenda.ErrAlreadyLinked) {
+				assert.Contains(t, response.Body.String(), "unlink it before linking it here")
+			}
 		})
 	}
 }

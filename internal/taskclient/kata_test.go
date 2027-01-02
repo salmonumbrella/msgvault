@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"sync/atomic"
 	"testing"
 
@@ -107,7 +106,11 @@ func TestConnectKataChecksNativeSchemaAndProject(t *testing.T) {
 				_, err = client.GetTask(t.Context(), "", "abcd")
 				require.ErrorIs(err, ErrWrongProject)
 			}
-			assert.Equal(tt.wantState, EvaluateKata(t.Context(), cfg).State)
+			status := EvaluateKata(t.Context(), cfg)
+			assert.Equal(tt.wantState, status.State)
+			if tt.schema == "0.20.0" {
+				assert.Contains(status.Message, "Kata v0.18.0 or later")
+			}
 		})
 	}
 }
@@ -177,12 +180,14 @@ func TestKataRejectsIssueIdentifiersWithPathDelimiters(t *testing.T) {
 }
 
 func TestKataWithoutLocalDaemon(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Setenv("KATA_HOME", t.TempDir())
-		t.Setenv("KATA_DSN", "")
-		t.Setenv("KATA_DB", "")
-		_, err := ConnectKata(t.Context(), IntegrationConfig{Enabled: true, DefaultProject: "msgvault", DescriptorPath: "unused.json"})
-		require.ErrorIs(t, err, ErrUnreachable)
-	}
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_DB", "")
+	cfg := IntegrationConfig{Enabled: true, DefaultProject: "msgvault"}
+	_, err := ConnectKata(t.Context(), cfg)
+	require.ErrorIs(t, err, ErrUnreachable)
+	status := EvaluateKata(t.Context(), cfg)
+	assert.Equal(t, StateUnreachable, status.State)
+	assert.Equal(t, NoLocalKataMessage, status.Message)
 	assert.Equal(t, StateDisabled, EvaluateKata(t.Context(), IntegrationConfig{}).State)
 }

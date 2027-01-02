@@ -134,7 +134,11 @@ func EvaluateKata(ctx context.Context, cfg IntegrationConfig) Status {
 		if errors.Is(err, ErrWrongProject) {
 			return status(StateWrongProject, project, "The configured Kata project is empty or unavailable.")
 		}
-		return statusForError(err, project)
+		result := statusForError(err, project)
+		if errors.Is(err, errKataTooOld) || errors.Is(err, errNoLocalKata) {
+			result.Message = KataUnavailableMessage(err)
+		}
+		return result
 	}
 	return withClientSecurityNote(status(StateReady, project, "Kata integration is ready."), client.transport)
 }
