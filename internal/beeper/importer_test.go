@@ -1060,6 +1060,42 @@ func requireChatNotVisited(t *testing.T, f *beepertest.Server, imp *Importer, ch
 	}
 }
 
+func TestImportLimitedRecheckDoesNotBlockBackfill(t *testing.T) {
+	t.Parallel()
+	f := beepertest.New(t)
+	f.PageSize = 2
+	now := time.Now().UTC().Truncate(time.Second)
+	ch := budgetTestChat("!history:example.test", 4, now.Add(-72*time.Hour))
+	f.AddChat(ch)
+	imp, _, done := newTestImporter(t, f)
+	defer done()
+	opts := ImportOptions{AccountID: "signal", NoMedia: true, Limit: 2}
+	syncChat := func() {
+		t.Helper()
+		_, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+	}
+
+	syncChat() // Archive the newest two messages.
+	for i := range 2 {
+		f.AppendMsg(ch.ID, beepertest.Message{
+			ID: "reaction-" + strconv.Itoa(i), SortKey: 4 + i,
+			Timestamp: now.Add(time.Duration(i-1) * time.Minute),
+			Type:      "REACTION", IsHidden: true, LinkedMessageID: ch.Msgs[3].ID,
+			SenderID: "@signal_ann:beeper.local", SenderName: "Ann",
+		})
+	}
+	syncChat() // The new reactions spend the limit and postpone the recheck.
+	cs := latestBeeperState(t, imp).Chats[ch.ID]
+	require.False(t, cs.Done)
+	require.NotEmpty(t, cs.RecheckFrom)
+	older := []string{ch.Msgs[0].ID, ch.Msgs[1].ID}
+	require.Empty(t, archivedSourceMessageIDs(t, imp, older...))
+
+	syncChat()
+	require.Equal(t, older, archivedSourceMessageIDs(t, imp, older...))
+}
+
 func TestImportResumesLimitedRecheck(t *testing.T) {
 	t.Parallel()
 	const chatID = "!edit:example.test"
