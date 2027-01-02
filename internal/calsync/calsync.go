@@ -49,11 +49,11 @@ type Options struct {
 	// OAuthAppSet means OAuthApp was explicitly selected and should be written
 	// even when it is empty, which clears a prior named-app binding.
 	OAuthAppSet bool
-	// Calendars restricts sync to these calendar IDs (empty = access-role filter).
+	// Calendars restricts sync to these calendar IDs.
 	Calendars []string
-	// AllCalendars includes reader/freeBusyReader calendars (default: owner+writer).
+	// AllCalendars also discovers reader/freeBusyReader calendars.
 	AllCalendars bool
-	// MinAccessRole overrides the default minimum access role ("writer").
+	// MinAccessRole filters both registered and newly discovered calendars.
 	MinAccessRole string
 	// TimeMin/TimeMax bound a full sync (RFC3339). Full-sync only; ignored on
 	// incremental (the API rejects them with a syncToken).
@@ -120,11 +120,26 @@ func (s *Syncer) Full(ctx context.Context) (Result, error) {
 		return Result{}, fmt.Errorf("enumerate calendars: %w", err)
 	}
 
+	// The default role threshold only applies to newly discovered calendars.
+	var registered map[string]bool
+	if len(s.opts.Calendars) == 0 && !s.opts.AllCalendars && s.opts.MinAccessRole == "" {
+		sources, err := s.store.GetSourcesByTypeAndAccountContext(ctx, gcal.SourceType, s.opts.AccountEmail)
+		if err != nil {
+			return Result{}, fmt.Errorf("enumerate calendar sources: %w", err)
+		}
+		registered = make(map[string]bool, len(sources))
+		for _, src := range sources {
+			if src.MergedIntoSourceID == 0 {
+				registered[parseSourceConfig(src.SyncConfig).CalendarID] = true
+			}
+		}
+	}
+
 	var result Result
 	var firstErr error
 	foundCalendars := make(map[string]bool, len(s.opts.Calendars))
 	for _, cal := range cals {
-		if !s.includeCalendar(cal) {
+		if !s.includeCalendar(cal, registered[cal.ID]) {
 			continue
 		}
 		foundCalendars[cal.ID] = true
@@ -170,7 +185,7 @@ func (s *Syncer) RegisterCalendars(ctx context.Context) ([]gcal.Calendar, error)
 	var registered []gcal.Calendar
 	foundCalendars := make(map[string]bool, len(s.opts.Calendars))
 	for _, cal := range cals {
-		if !s.includeCalendar(cal) {
+		if !s.includeCalendar(cal, false) {
 			continue
 		}
 		foundCalendars[cal.ID] = true
@@ -486,14 +501,14 @@ func (s *Syncer) enqueue(ctx context.Context, ids []int64) {
 }
 
 // includeCalendar applies the calendar selection filter.
-func (s *Syncer) includeCalendar(cal gcal.Calendar) bool {
+func (s *Syncer) includeCalendar(cal gcal.Calendar, registered bool) bool {
 	if cal.Deleted {
 		return false
 	}
 	if len(s.opts.Calendars) > 0 {
 		return slices.Contains(s.opts.Calendars, cal.ID)
 	}
-	if s.opts.AllCalendars {
+	if s.opts.AllCalendars || (registered && s.opts.MinAccessRole == "") {
 		return true
 	}
 	return accessRoleRank(cal.AccessRole) >= accessRoleRank(s.minAccessRole())
@@ -516,13 +531,6 @@ func missingCalendarsError(requested []string, found map[string]bool) error {
 		return nil
 	}
 	return fmt.Errorf("calendar(s) not found: %s", strings.Join(missing, ", "))
-}
-
-func (s *Syncer) includeRegisteredCalendar(cal gcal.Calendar) bool {
-	if s.includeCalendar(cal) {
-		return true
-	}
-	return !cal.Deleted && cal.AccessRole == "" && len(s.opts.Calendars) == 0
 }
 
 func (s *Syncer) minAccessRole() string {

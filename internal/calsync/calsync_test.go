@@ -584,7 +584,30 @@ func TestFull_AccessRoleFilter(t *testing.T) {
 	_, err = st.GetSourceByIdentifier(t.Context(), testAccount+"/holidays")
 	require.ErrorIs(err, store.ErrSourceNotFound, "reader calendar must be skipped")
 	_, err = st.GetSourceByIdentifier(t.Context(), testAccount+"/team")
-	assert.NoError(err, "writer calendar must be synced")
+	require.NoError(err, "writer calendar must be synced")
+
+	register := New(m, st, Options{AccountEmail: testAccount, Calendars: []string{"holidays"}})
+	_, err = register.RegisterCalendars(t.Context())
+	require.NoError(err)
+	m.Calendars = append(m.Calendars, gcal.Calendar{ID: "other", AccessRole: "reader"})
+
+	for _, opts := range []Options{
+		{AccountEmail: testAccount, MinAccessRole: "writer"},
+		{AccountEmail: testAccount, Calendars: []string{"primary", "team"}},
+	} {
+		res, err = New(m, st, opts).Full(t.Context())
+		require.NoError(err)
+		assert.Equal(2, res.CalendarsSynced)
+	}
+
+	res, err = s.Full(t.Context())
+	require.NoError(err)
+	assert.Equal(3, res.CalendarsSynced)
+	holidays, err := st.GetSourceByIdentifier(t.Context(), testAccount+"/holidays")
+	require.NoError(err)
+	assert.Equal(1, countMessages(t, st, holidays.ID))
+	_, err = st.GetSourceByIdentifier(t.Context(), testAccount+"/other")
+	assert.ErrorIs(err, store.ErrSourceNotFound)
 }
 
 func TestFull_InvalidMinAccessRoleRejected(t *testing.T) {

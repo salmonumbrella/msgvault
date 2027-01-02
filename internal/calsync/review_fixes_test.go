@@ -295,17 +295,23 @@ func TestIncremental_AppliesAccessRoleSelection(t *testing.T) {
 	m.IncEvents["H1"] = [][]gcal.Event{{timedEvent("h2", "Holiday delta")}}
 	m.IncNextToken["H1"] = "H2"
 
+	selected := New(m, st, Options{AccountEmail: testAccount, Calendars: []string{"primary"}})
+	filtered, err := selected.Incremental(t.Context())
+	require.NoError(err)
+	assert.Equal(1, filtered.CalendarsSynced)
+	assert.Equal(1, countMessages(t, st, holidays.ID))
+
 	defaultSelection := New(m, st, Options{AccountEmail: testAccount}).WithLogger(quietLogger())
 	res, err := defaultSelection.Incremental(t.Context())
 
 	require.NoError(err)
-	assert.Equal(1, res.CalendarsSynced, "default incremental sync should keep owner+writer only")
+	assert.Equal(2, res.CalendarsSynced)
 	assert.Equal(2, countMessages(t, st, primary.ID), "owner calendar should receive its delta")
-	assert.Equal(1, countMessages(t, st, holidays.ID), "reader calendar should be skipped by default")
+	assert.Equal(2, countMessages(t, st, holidays.ID), "registered reader should receive its delta")
 
 	holidays, err = st.GetSourceByIdentifier(t.Context(), testAccount+"/holidays")
 	require.NoError(err)
-	assert.Equal("H1", holidays.SyncCursor.String, "skipped reader calendar cursor must not advance")
+	assert.Equal("H2", holidays.SyncCursor.String)
 }
 
 func TestIncremental_MissingAccessRoleOnRegisteredSourceStillSyncs(t *testing.T) {

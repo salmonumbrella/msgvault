@@ -81,7 +81,7 @@ func (s *Syncer) Incremental(ctx context.Context) (Result, error) {
 			Primary:    cfg.Primary,
 			TimeZone:   cfg.TimeZone,
 		}
-		if !s.includeRegisteredCalendar(cal) {
+		if !s.includeCalendar(cal, true) {
 			continue
 		}
 		foundCalendars[cal.ID] = true
