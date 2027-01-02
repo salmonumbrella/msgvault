@@ -1054,7 +1054,7 @@ func (e *Engine) SearchDeepWithStats(
 	if err != nil {
 		return nil, err
 	}
-	if filter.SourceIDs != nil {
+	if filter.SearchRow == nil && filter.SourceIDs != nil {
 		if len(filter.SourceIDs) == 0 {
 			return &query.SearchFastResult{Stats: &query.TotalStats{}}, nil
 		}
@@ -1069,6 +1069,10 @@ func (e *Engine) SearchDeepWithStats(
 	if hasExplicitEmptyAccountScope(transportScope) {
 		return &query.SearchFastResult{Stats: &query.TotalStats{}}, nil
 	}
+	if filter.SearchRow != nil && filter.SourceIDs != nil {
+		// Only aggregate rows support source_ids. Send them outside deepSearchQuery.
+		transportScope.AccountIDs = nil
+	}
 	queryStr := search.Format(q)
 	if queryStr == "" {
 		return &query.SearchFastResult{Stats: &query.TotalStats{}}, nil
@@ -1078,6 +1082,12 @@ func (e *Engine) SearchDeepWithStats(
 		return nil, err
 	}
 	fields := generatedFilterMessagesQuery(filter, true)
+	if row := filter.SearchRow; row != nil {
+		queryParams.Scope = optionalString("aggregate")
+		queryParams.ViewType = optionalString(viewTypeToString(row.View))
+		queryParams.AggregateKey = &row.Key
+		queryParams.SourceIds = fields.SourceIds
+	}
 	queryParams.Sort = fields.Sort
 	queryParams.Direction = fields.Direction
 	queryParams.Sender = fields.Sender
@@ -1102,6 +1112,10 @@ func (e *Engine) SearchDeepWithStats(
 		return client.DeepSearchWithResponse(ctx, &generated.DeepSearchRequestOptions{Query: queryParams})
 	})
 	if err != nil {
+		var apiErr *APIError
+		if filter.SearchRow != nil && errors.As(err, &apiErr) && apiErr.Code == "invalid_scope" {
+			return nil, errors.New("daemon does not support aggregate search scope; upgrade the daemon and retry")
+		}
 		return nil, err
 	}
 	return &query.SearchFastResult{

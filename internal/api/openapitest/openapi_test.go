@@ -2123,11 +2123,11 @@ func TestOpenAPICollectionScopeContracts(t *testing.T) {
 	requirements.NotNil(deep, "deep search operation")
 	for _, parameter := range deep.Parameters {
 		if parameter.Name == "source_ids" {
-			assertions.Contains(parameter.Description, "not supported by deep search")
+			assertions.Contains(parameter.Description, "only supported when scope=aggregate")
 			return
 		}
 	}
-	assertions.Fail("deep search documents source_ids rejection")
+	assertions.Fail("deep search documents source_ids")
 }
 
 func TestSearchAttachmentMetadataSchemaScope(t *testing.T) {

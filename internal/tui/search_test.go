@@ -19,6 +19,77 @@ import (
 	"go.kenn.io/msgvault/internal/vector"
 )
 
+func TestOpenedSearchRowNavigation(t *testing.T) {
+	rows := testAggregateRows
+	messages := []query.MessageSummary{{ID: 1, SourceMessageID: "msg1"}}
+	engine := newMockEngine(MockConfig{Rows: rows, Messages: messages})
+	var resolved query.SearchRow
+	engine.GetDeletionTargetsByAggregateSearchFunc = func(_ context.Context, _ string, _ query.MessageFilter, view query.ViewType, key string) ([]query.DeletionTarget, error) {
+		resolved = query.SearchRow{View: view, Key: key}
+		return deletionScopeTargets(messages), nil
+	}
+	m := newTestModelWithRows(rows)
+	m.engine = engine
+	m.actions = actions.NewController(engine, t.TempDir(), nil)
+	for _, term := range []string{"subject:", "   "} {
+		empty := searchFor(t, m, term)
+		empty = deliver(t, empty, empty.loadData())
+		empty, _ = sendKey(t, empty, keyEnter())
+		assertLevel(t, empty, levelMessageList)
+		assert.Equal(t, actions.SearchModeFast, empty.searchMode, term)
+	}
+
+	m.searchQuery = "zebra"
+	m, cmd := sendKey(t, m, keyEnter())
+	child, _ := sendKey(t, m, key('g'))
+	child = deliver(t, child, cmd)
+	assert.True(t, child.loading)
+	assert.Empty(t, child.messages)
+	m = deliver(t, m, cmd)
+	require.NotEmpty(t, m.messages)
+
+	var sender string
+	engine.GetDeletionTargetsByFilterFunc = func(_ context.Context, f query.MessageFilter) ([]query.DeletionTarget, error) {
+		sender = f.Sender
+		return deletionScopeTargets(messages), nil
+	}
+	cleared := m
+	for _, k := range []tea.KeyPressMsg{key('f'), keyDown(), key(' '), keyEnter(), keyEsc()} {
+		cleared, cmd = sendKey(t, cleared, k)
+		if cmd != nil {
+			cleared = deliver(t, cleared, cmd)
+		}
+	}
+	require.Empty(t, cleared.searchQuery)
+	cleared, cmd = sendKey(t, cleared, key('D'))
+	finishDeletionResolution(t, cleared, cmd)
+	assert.Equal(t, "alice@example.com", sender, "filter-only staging after clearing search")
+	assert.Empty(t, resolved)
+
+	// The local search's saved row belongs to the parent list only.
+	local := searchFor(t, m, "Hello")
+	local = deliver(t, local, local.loadSearch(local.searchQuery))
+	child, cmd = sendKey(t, local, key('g'))
+	child = deliver(t, child, cmd)
+	all, cmd := sendKey(t, child, key('a'))
+	all = deliver(t, all, cmd)
+	back, _ := sendKey(t, all, keyEsc())
+	assertLevel(t, back, levelDrillDown)
+
+	for _, k := range []tea.KeyPressMsg{key('g'), key('/'), keyEsc(), keyEsc()} {
+		m, _ = sendKey(t, m, k)
+	}
+	assertLevel(t, m, levelMessageList)
+	list, cmd := sendKey(t, m, key('D'))
+	finishDeletionResolution(t, list, cmd)
+	assert.Equal(t, query.SearchRow{View: query.ViewSenders, Key: "alice@example.com"}, resolved)
+
+	m, _ = sendKey(t, m, key('g'))
+	m, _ = sendKey(t, m, key('a'))
+	assertLevel(t, m, levelMessageList)
+	assert.Equal(t, actions.SearchModeFast, m.searchMode)
+}
+
 type recordingSemanticSearcher struct {
 	request  query.SemanticMessageSearchRequest
 	response *query.SemanticMessageSearchResult
@@ -1385,6 +1456,24 @@ func TestHeaderViewShowsFilteredStatsOnSearch(t *testing.T) {
 	assert.NotContains(t, header, "1000 msgs", "header should not show global stats when search filter active")
 }
 
+func openSearchRow(t *testing.T, model Model) query.MessageFilter {
+	t.Helper()
+	var captured query.MessageFilter
+	engine := newMockEngine(MockConfig{})
+	engine.SearchDeepWithStatsFunc = func(_ context.Context, _ *search.Query, filter query.MessageFilter, _, _ int) (*query.SearchFastResult, error) {
+		captured = filter
+		return &query.SearchFastResult{}, nil
+	}
+	model.engine = engine
+	m, cmd := applyAggregateKeyWithCmd(t, model, keyEnter())
+	assertLevel(t, m, levelMessageList)
+	assertSearchQuery(t, m, model.searchQuery)
+	assertCmd(t, cmd, true)
+	assert.Equal(t, model.searchRequestID+2, m.searchRequestID)
+	deliver(t, m, cmd)
+	return captured
+}
+
 // TestDrillDownWithSearchQueryPreservesSearch verifies that drilling down from a
 // filtered aggregate preserves the search query so the message list is filtered.
 func TestDrillDownWithSearchQueryPreservesSearch(t *testing.T) {
@@ -1392,18 +1481,12 @@ func TestDrillDownWithSearchQueryPreservesSearch(t *testing.T) {
 	model.level = levelAggregates
 	model.searchQuery = "important" // Active search filter
 	model.cursor = 0                // alice@example.com
+	model.filters.attachmentsOnly = true
 
-	initialSearchRequestID := model.searchRequestID
-
-	// Press Enter to drill down
-	m, cmd := applyAggregateKeyWithCmd(t, model, keyEnter())
-
-	assertLevel(t, m, levelMessageList)
-	assertSearchQuery(t, m, "important") // Search preserved
-	assertCmd(t, cmd, true)
-
-	// Should use loadSearch (searchRequestID incremented twice: invalidate + new search)
-	assert.Equal(t, initialSearchRequestID+2, m.searchRequestID, "expected searchRequestID to increment by 2")
+	captured := openSearchRow(t, model)
+	assert.Equal(t, &query.SearchRow{View: query.ViewSenders, Key: "alice@example.com"}, captured.SearchRow)
+	assert.Empty(t, captured.Sender)
+	assert.True(t, captured.WithAttachmentsOnly)
 }
 
 // TestDrillDownWithoutSearchQueryUsesLoadMessages verifies that drilling down
@@ -1430,23 +1513,15 @@ func TestDrillDownWithoutSearchQueryUsesLoadMessages(t *testing.T) {
 // TestSubAggregateDrillDownWithSearchQueryPreservesSearch verifies drill-down from
 // sub-aggregate preserves the search query.
 func TestSubAggregateDrillDownWithSearchQueryPreservesSearch(t *testing.T) {
-	model := newTestModelWithRows(testAggregateRows)
-	model.level = levelDrillDown
-	model.searchQuery = "urgent"
-	model.drillFilter = query.MessageFilter{Sender: "alice@example.com"}
-	model.drillViewType = query.ViewSenders
-	model.viewType = query.ViewLabels
-	model.cursor = 0
+	model := NewBuilder().WithRows(makeRow("Caz", 1)).WithLevel(levelDrillDown).WithViewType(query.ViewRecipientNames).Build()
+	model.searchQuery = "Caz"
+	model.drillFilter = query.MessageFilter{Recipient: "bob@company.org"}
+	model.drillViewType = query.ViewRecipients
 
-	initialSearchRequestID := model.searchRequestID
-
-	m, cmd := applyAggregateKeyWithCmd(t, model, keyEnter())
-
-	assertLevel(t, m, levelMessageList)
-	assertSearchQuery(t, m, "urgent") // Search preserved
-	assertCmd(t, cmd, true)
-
-	assert.Equal(t, initialSearchRequestID+2, m.searchRequestID, "expected searchRequestID to increment by 2")
+	captured := openSearchRow(t, model)
+	assert.Equal(t, "bob@company.org", captured.Recipient)
+	assert.Empty(t, captured.RecipientName)
+	assert.Equal(t, &query.SearchRow{View: query.ViewRecipientNames, Key: "Caz"}, captured.SearchRow)
 }
 
 // TestDrillDownSearchBreadcrumbRoundTrip verifies that searching at aggregate level,
@@ -1690,9 +1765,8 @@ func TestEscKeepsInheritedSearch(t *testing.T) {
 				assert.Fail("the group's search must not be dropped")
 				return nil, nil
 			}
-			engine.SearchFastWithStatsFunc = func(
-				_ context.Context, q *search.Query, _ string, _ query.MessageFilter,
-				_ query.ViewType, _, _ int,
+			engine.SearchDeepWithStatsFunc = func(
+				_ context.Context, q *search.Query, _ query.MessageFilter, _, _ int,
 			) (*query.SearchFastResult, error) {
 				gotTerms = q.TextTerms
 				return &query.SearchFastResult{}, nil

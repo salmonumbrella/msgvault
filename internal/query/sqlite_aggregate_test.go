@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/testutil/dbtest"
 )
 
@@ -1013,12 +1014,28 @@ func TestSubAggregate_WithSearchQuery(t *testing.T) {
 func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		query   string
-		wantKey string
-		view    ViewType
-		setup   func(*testEnv)
+		name         string
+		query        string
+		wantKey      string
+		view         ViewType
+		setup        func(*testEnv)
+		defaultEmail bool
 	}{
+		{
+			name: "body only", query: "zebra", view: ViewSenders, wantKey: "alice@example.com",
+			setup: func(env *testEnv) {
+				_, err := env.DB.ExecContext(env.Ctx, "UPDATE message_bodies SET body_text = 'zebra' WHERE message_id = 1")
+				require.NoError(env.T, err)
+			},
+		},
+		{
+			name: "defaults to email", query: "Hello", view: ViewSenders, wantKey: "alice@example.com",
+			defaultEmail: true,
+			setup: func(env *testEnv) {
+				_, err := env.DB.ExecContext(env.Ctx, "UPDATE messages SET message_type = 'imessage' WHERE id = 2")
+				require.NoError(env.T, err)
+			},
+		},
 		{
 			name:    "label",
 			query:   "LabelOnly Needle",
@@ -1041,6 +1058,12 @@ func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 			},
 		},
 		{
+			name:    "recipient address matched by display name",
+			query:   "White",
+			wantKey: "carol@example.com",
+			view:    ViewRecipients,
+		},
+		{
 			name:    "recipient name",
 			query:   "RecipientNameOnlyNeedle",
 			wantKey: "RecipientNameOnlyNeedle",
@@ -1057,9 +1080,14 @@ func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 			assert := assert.New(t)
 
 			env := newTestEnv(t)
-			env.EnableFTS()
-			tt.setup(env)
+			if tt.setup != nil {
+				tt.setup(env)
+			}
 			filter := MessageFilter{MessageType: MessageTypeEmail}
+			env.EnableFTS()
+			if tt.defaultEmail {
+				filter.MessageType = ""
+			}
 
 			rows, err := env.Engine.SubAggregate(env.Ctx, filter, tt.view,
 				AggregateOptions{SearchQuery: tt.query})
@@ -1071,11 +1099,20 @@ func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 			stats, err := env.Engine.GetTotalStats(env.Ctx, StatsOptions{
 				Filter:      &filter,
 				SearchQuery: tt.query,
-				SearchScope: true,
+				SearchScope: !tt.defaultEmail,
 				GroupBy:     tt.view,
 			})
 			require.NoError(err)
 			assert.Equal(int64(1), stats.MessageCount)
+
+			filter.SearchRow = &SearchRow{View: tt.view, Key: rows[0].Key}
+			result, err := env.Engine.SearchDeepWithStats(env.Ctx, search.ParseOR(tt.query), filter, 10, 0)
+			require.NoError(err)
+			require.Len(result.Messages, 1)
+			assert.Equal(int64(1), result.Messages[0].ID)
+			assert.Equal(rows[0].Count, result.TotalCount)
+			require.NotNil(result.Stats)
+			assert.Equal(rows[0].Count, result.Stats.MessageCount)
 		})
 	}
 }

@@ -3772,13 +3772,8 @@ func (s *Server) handleGmailIDsByFilter(w http.ResponseWriter, r *http.Request) 
 				r.Context(), parsed, filter, query.DeletionSearchMode(searchMode),
 			)
 		case string(query.DeletionSearchAggregate):
-			viewType, ok := queryapi.ParseViewType(r.URL.Query().Get("view_type"))
-			if !ok {
-				apiwire.WriteError(w, http.StatusBadRequest, "invalid_view_type", "aggregate search requires a valid view_type")
-				return
-			}
-			if !r.URL.Query().Has("aggregate_key") {
-				apiwire.WriteError(w, http.StatusBadRequest, "missing_aggregate_key", "aggregate search requires aggregate_key")
+			row := parseAggregateSearchRow(w, r)
+			if row == nil {
 				return
 			}
 			resolver, ok := engine.(query.DeletionTargetAggregateSearchResolver)
@@ -3787,7 +3782,7 @@ func (s *Server) handleGmailIDsByFilter(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 			targets, err = resolver.GetDeletionTargetsByAggregateSearch(
-				r.Context(), searchQuery, filter, viewType, r.URL.Query().Get("aggregate_key"),
+				r.Context(), searchQuery, filter, row.View, row.Key,
 			)
 		default:
 			apiwire.WriteError(w, http.StatusBadRequest, "invalid_search_mode", "search_mode must be fast, deep, or aggregate")
@@ -4240,6 +4235,20 @@ func (s *Server) handleFastSearch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func parseAggregateSearchRow(w http.ResponseWriter, r *http.Request) *query.SearchRow {
+	params := r.URL.Query()
+	view, ok := queryapi.ParseViewType(params.Get("view_type"))
+	if !ok {
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_view_type", "aggregate search requires a valid view_type")
+		return nil
+	}
+	if !params.Has("aggregate_key") {
+		apiwire.WriteError(w, http.StatusBadRequest, "missing_aggregate_key", "aggregate search requires aggregate_key")
+		return nil
+	}
+	return &query.SearchRow{View: view, Key: params.Get("aggregate_key")}
+}
+
 // handleDeepSearch performs composite full-text search, or exact body-only
 // search when scope=body is requested.
 // GET /api/v1/search/deep?q=invoice&scope=body&offset=0&limit=100&source_id=1&hide_deleted=true.
@@ -4256,9 +4265,10 @@ func (s *Server) handleDeepSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	const bodyScope = "body"
+	const aggregateScope = "aggregate"
 	scope := r.URL.Query().Get("scope")
-	if scope != "" && scope != bodyScope {
-		apiwire.WriteError(w, http.StatusBadRequest, "invalid_scope", "Invalid search scope. Must be 'body' or omitted")
+	if scope != "" && scope != bodyScope && scope != aggregateScope {
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_scope", "Invalid search scope. Must be 'body', 'aggregate', or omitted")
 		return
 	}
 
@@ -4277,9 +4287,14 @@ func (s *Server) handleDeepSearch(w http.ResponseWriter, r *http.Request) {
 			"Body-scoped search requires at least one free-text term")
 		return
 	}
-	if filter.SourceIDs != nil {
+	if scope == aggregateScope {
+		filter.SearchRow = parseAggregateSearchRow(w, r)
+		if filter.SearchRow == nil {
+			return
+		}
+	} else if filter.SourceIDs != nil {
 		apiwire.WriteError(w, http.StatusBadRequest, "unsupported_filter",
-			"Deep search does not support source_ids filters")
+			"Deep search supports source_ids only when scope=aggregate")
 		return
 	}
 

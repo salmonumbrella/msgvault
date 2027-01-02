@@ -12,9 +12,17 @@ export type DeepSearchParams = {
    */
   q: string;
   /**
-   * Exact search scope: body; omit for composite full-text search
+   * Search scope: body for message bodies only, or aggregate for the messages counted by one aggregate row; omit for composite full-text search
    */
   scope?: string;
+  /**
+   * Aggregate view type; required when scope=aggregate
+   */
+  view_type?: string;
+  /**
+   * Displayed aggregate row key, required when scope=aggregate. An empty value selects the row with an empty key.
+   */
+  aggregate_key?: string;
   /**
    * JSON list of account scopes that intersect, for structured clients
    */
@@ -68,7 +76,7 @@ export type DeepSearchParams = {
    */
   source_id?: number;
   /**
-   * Source IDs; repeat or comma-separate values; not supported by deep search
+   * Source IDs; repeat or comma-separate values; only supported when scope=aggregate
    */
   source_ids?: number[];
   /**

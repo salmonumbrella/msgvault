@@ -562,14 +562,17 @@ func TestStageAggregateSearchUsesDisplayedAggregateScope(t *testing.T) {
 		AggregateViewType: query.ViewSenders,
 		AggregateMatchKey: &key,
 		SearchQuery:       "aggregatebodyneedle",
-		SearchMode:        SearchModeFast,
-		MatchFilter:       query.MessageFilter{Sender: key, MessageType: EmailMessageType},
+		SearchMode:        SearchModeGroup,
+		MatchFilter:       query.MessageFilter{MessageType: EmailMessageType},
+		DrillFilter:       &query.MessageFilter{Sender: key, MessageType: EmailMessageType},
 	})
 	requirements.NoError(err)
 	assertions.Equal([]string{"msg1"}, manifest.GmailIDs)
 	var provenance AllMatchesManifestProvenance
 	requirements.NoError(json.Unmarshal(manifest.RawFilter, &provenance))
 	assertions.Equal("aggregate", provenance.SearchMode)
+	assertions.Equal([]string{key}, manifest.Filters.Senders)
+	assertions.Equal(key, provenance.MatchFilter.Sender)
 }
 
 func TestStageAggregateSelectionUsesDisplayedSearchScope(t *testing.T) {

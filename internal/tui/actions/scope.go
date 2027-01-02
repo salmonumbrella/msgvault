@@ -11,6 +11,7 @@ const (
 	SearchModeFast     SearchMode = iota // Parquet metadata only (subject, sender, recipient)
 	SearchModeDeep                       // SQLite FTS5 (includes body text)
 	SearchModeSemantic                   // Hybrid lexical/vector ranking through the daemon
+	SearchModeGroup                      // Matches counted in an opened aggregate row
 )
 
 // EmailMessageType scopes the original TUI mode to email records. The shared

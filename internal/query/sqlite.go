@@ -2005,7 +2005,7 @@ func (e *SQLiteEngine) GetDeletionTargetsByAggregateSearch(
 	groupBy ViewType,
 	key string,
 ) ([]DeletionTarget, error) {
-	parsed := parseAnalyticsSearch(searchQuery, defaultsToEmail(nil, &filter, nil))
+	parsed := search.ParseOR(searchQuery)
 	if err := parsed.Err(); err != nil {
 		return nil, fmt.Errorf("invalid aggregate search query: %w", err)
 	}
@@ -2016,15 +2016,42 @@ func (e *SQLiteEngine) GetDeletionTargetsByAggregateSearch(
 		return nil, errors.New("include:cold is for lexical search only; remove it before selecting provider deletion targets")
 	}
 	filter.HideDeletedFromSource = true
+	ids, args, err := e.aggregateSearchIDs(ctx, parsed, filter, groupBy, key)
+	if err != nil {
+		return nil, err
+	}
+	queryText := `
+		SELECT m.id, m.source_id, s_gmail.source_type, s_gmail.identifier,
+		       m.source_message_id
+		FROM messages m
+		JOIN sources s_gmail ON s_gmail.id = m.source_id AND s_gmail.source_type IN ` + DeletableSourceTypesSQL + `
+		WHERE m.id IN (` + ids + `) AND ` + ArchiveOnlyDeletionTargetGuard + `
+		ORDER BY m.sent_at DESC, m.id DESC`
+
+	rows, err := e.QueryContext(ctx, queryText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("get deletion targets by aggregate search: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	return collectDeletionTargets(rows)
+}
+
+func (e *SQLiteEngine) aggregateSearchIDs(
+	ctx context.Context, parsed *search.Query, filter MessageFilter, groupBy ViewType, key string,
+) (string, []any, error) {
 	filterJoins, conditions, args := e.buildFilterJoinsAndConditions(filter)
-	conditions = append(conditions, ArchiveOnlyDeletionTargetGuard)
+	if defaultsToEmail(parsed, &filter, nil) {
+		conditions = append(conditions, emailOnlyFilterM)
+	} else if parsed.HasOR() && defaultsToEmail(nil, &filter, nil) {
+		defaultAlternativesToEmail(parsed)
+	}
 	timeGranularity := filter.TimeRange.Granularity
 	if groupBy == ViewTime {
 		timeGranularity = inferTimeGranularity(timeGranularity, key)
 	}
 	dim, err := aggDimensionForView(e.dialect, groupBy, timeGranularity)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	searchJoin, searchConditions, searchArgs := e.buildAggregateSearchParts(ctx, parsed, groupBy, false)
 	conditions = append(conditions, searchConditions...)
@@ -2037,7 +2064,8 @@ func (e *SQLiteEngine) GetDeletionTargetsByAggregateSearch(
 		conditions = append(conditions, exactLabelCondition(e.dialect, "l.name"))
 		args = append(args, key)
 	case ViewLists:
-		conditions, args = appendExactListIDCondition(e.dialect, conditions, args, "m.list_id", key)
+		conditions = append(conditions, exactLabelCondition(e.dialect, "m.list_id"))
+		args = append(args, key)
 	default:
 		conditions = append(conditions, fmt.Sprintf("COALESCE(%s, '') = ?", dim.keyExpr))
 		args = append(args, key)
@@ -2050,27 +2078,13 @@ func (e *SQLiteEngine) GetDeletionTargetsByAggregateSearch(
 	if searchJoin != "" {
 		joins += "\n" + searchJoin
 	}
-	queryText := fmt.Sprintf(`
-		SELECT m.id, m.source_id, s_gmail.source_type, s_gmail.identifier,
-		       m.source_message_id
+	return fmt.Sprintf(`
+		SELECT m.id
 		FROM messages m
-		JOIN sources s_gmail ON s_gmail.id = m.source_id AND s_gmail.source_type IN `+DeletableSourceTypesSQL+`
-		WHERE m.id IN (
-			SELECT m.id
-			FROM messages m
-			%s
-			WHERE %s
-			GROUP BY m.id
-		)
-		ORDER BY m.sent_at DESC, m.id DESC
-	`, joins, strings.Join(conditions, " AND "))
-
-	rows, err := e.QueryContext(ctx, queryText, args...)
-	if err != nil {
-		return nil, fmt.Errorf("get deletion targets by aggregate search: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	return collectDeletionTargets(rows)
+		%s
+		WHERE %s
+		GROUP BY m.id
+	`, joins, strings.Join(conditions, " AND ")), args, nil
 }
 
 func (e *SQLiteEngine) GetDeletionTargetsByMessageIDs(ctx context.Context, ids []int64) ([]DeletionTarget, error) {
@@ -2895,8 +2909,21 @@ func (e *SQLiteEngine) SearchDeep(
 func (e *SQLiteEngine) SearchDeepWithStats(
 	ctx context.Context, searchQuery *search.Query, filter MessageFilter, limit, offset int,
 ) (*SearchFastResult, error) {
-	conditions, args, ftsJoin := e.buildFilteredDeepSearchQueryParts(ctx, searchQuery, filter)
+	var conditions []string
+	var args []any
+	var ftsJoin string
+	if filter.SearchRow == nil {
+		conditions, args, ftsJoin = e.buildFilteredDeepSearchQueryParts(ctx, searchQuery, filter)
+	}
 	conditions, args = e.appendSearchScope(ctx, conditions, args, searchQuery)
+	if row := filter.SearchRow; row != nil {
+		ids, rowArgs, err := e.aggregateSearchIDs(ctx, searchQuery, filter, row.View, row.Key)
+		if err != nil {
+			return nil, err
+		}
+		conditions = append(conditions, "m.id IN ("+ids+")")
+		args = append(args, rowArgs...)
+	}
 	var (
 		results  []MessageSummary
 		count    int64
