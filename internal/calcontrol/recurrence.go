@@ -750,7 +750,7 @@ func seriesRule(option rrule.ROption, allDay bool) string {
 // than silently stripping them after truncating the original series.
 func validateSeriesClone(event gcal.Event, copiesGuests bool) error {
 	if copiesGuests && event.AttendeesOmitted {
-		return invalid("future scope cannot copy an incomplete guest list; pass the whole list with --attendees or use a manual series edit")
+		return invalid("future scope cannot copy an incomplete guest list; pass the whole list or use a manual series edit")
 	}
 	if event.HangoutLink != "" || (event.Visibility != "" && event.Visibility != "default") || (event.Transparency != "" && event.Transparency != "opaque") {
 		return invalid("future scope cannot preserve meeting details or custom visibility; use a manual series edit")
