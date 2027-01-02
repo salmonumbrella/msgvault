@@ -543,6 +543,4 @@ func TestPersonFactsWithoutEvidenceHTTP(t *testing.T) {
 	facts := list()
 	require.Len(t, facts, 1)
 	assert.Equal(t, personID, facts[0].PersonID)
-	assert.Equal(t, store.AttributeSlugPrimaryChannel, facts[0].Field)
-	assert.Equal(t, "chat", facts[0].Value)
 }

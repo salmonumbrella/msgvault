@@ -2135,7 +2135,9 @@ func TestPersonFactsWithoutEvidence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rows)
 
-	_, err = st.db.ExecContext(ctx, `UPDATE person_attribute_values SET superseded_at = CURRENT_TIMESTAMP WHERE value_text = 'gardening'`)
+	_, err = st.SupersedePersonAttributeValueContext(ctx, PersonAttributeSupersedeInput{
+		PersonID: id, DefinitionSlug: AttributeSlugAskMeAbout,
+	})
 	require.NoError(t, err)
 	_, err = st.SetPersonAttributeValueContext(ctx, PersonAttributeValueInput{PersonID: id,
 		DefinitionSlug: AttributeSlugNotes, Value: AttributeValue{Type: AttributeValueText, Text: new("a note")}, Source: ProvenanceUser})

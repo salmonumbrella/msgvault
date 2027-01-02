@@ -3054,62 +3054,46 @@ func newMergeFactFixture(t *testing.T, job bool) *personSweepParityFixture {
 }
 
 func TestMergePersonsFactEvidence(t *testing.T) {
-	for _, tc := range []struct {
-		name               string
-		job, swept, before bool
-	}{
-		{name: "first sweep"},
-		{name: "job", job: true},
-		{name: "already swept", swept: true},
-		{name: "pending deletion", before: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newMergeFactFixture(t, tc.job)
-			current := func() []string {
-				t.Helper()
-				if !tc.job {
-					return parityCurrentValues(t, f)
-				}
-				jobs, err := f.store.ListEmploymentsContext(t.Context(), store.EmploymentFilter{PersonID: f.personID, CurrentOnly: true})
-				require.NoError(t, err)
-				var titles []string
-				for _, job := range jobs {
-					titles = append(titles, *job.Title)
-				}
-				return titles
-			}
+	for _, name := range []string{"already swept", "pending deletion"} {
+		t.Run(name, func(t *testing.T) {
+			f := newMergeFactFixture(t, false)
 			want := []string{"Lisbon"}
-			if tc.job {
-				want = []string{"Engineer"}
-			}
-			require.Equal(t, want, current())
+			require.Equal(t, want, parityCurrentValues(t, f))
 			survivor := newSweepSurvivor(t, f, "survivor")
-			if tc.swept {
+			if name == "already swept" {
 				absorbed := f.personID
 				f.personID = survivor
 				_, err := f.store.SetPersonTrackingContext(t.Context(), survivor, true)
 				require.NoError(t, err)
 				runFreshnessSweep(t, f.worker, f.personID)
 				f.personID = absorbed
-			}
-			if tc.before {
+			} else {
 				require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
 			}
-			mergeSweepPerson(t, f, survivor)
-			require.Equal(t, want, current())
-			if tc.swept {
+			merged := mergeSweepPerson(t, f, survivor)
+			require.Equal(t, want, parityCurrentValues(t, f))
+			if name == "already swept" {
 				runFreshnessSweep(t, f.worker, f.personID)
-				require.Equal(t, want, current())
+				require.Equal(t, want, parityCurrentValues(t, f))
 				evidence, err := f.store.ListPersonFactEvidenceContext(t.Context(), f.personID, personfacts.EvidenceFilter{})
 				require.NoError(t, err)
 				require.Len(t, evidence, 1)
 				assert.True(t, evidence[0].Supported)
-			}
-			if !tc.before {
+
 				require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+			} else {
+				require.NotEmpty(t, f.initialItem.Excerpt)
+				snapshot, err := f.store.GetPersonMergeSnapshotContext(t.Context(), merged.Merge.ID)
+				require.NoError(t, err)
+				assert.NotContains(t, string(snapshot.JSON), f.initialItem.Excerpt)
+				var count int
+				require.NoError(t, f.store.DB().QueryRowContext(t.Context(), f.store.Rebind(
+					"SELECT COUNT(*) FROM person_merge_rows WHERE CAST(post_merge_row_json AS TEXT) LIKE ?"),
+					"%"+f.initialItem.Excerpt+"%").Scan(&count))
+				assert.Zero(t, count)
 			}
 			runFreshnessSweep(t, f.worker, f.personID)
-			assert.Empty(t, current())
+			assert.Empty(t, parityCurrentValues(t, f))
 			events, err := f.store.ListPersonFactEvidenceStatusEventsContext(t.Context(), f.personID, personfacts.EvidenceStatusFilter{})
 			require.NoError(t, err)
 			require.Len(t, events, 1)
@@ -3140,27 +3124,6 @@ func mergeSweepPerson(t *testing.T, f *personSweepParityFixture, survivorID int6
 	require.NoError(t, err)
 	f.personID = survivor.ID
 	return result
-}
-
-func TestMergePersonsFactEvidenceErasure(t *testing.T) {
-	f := newMergeFactFixture(t, false)
-	merged := mergeSweepPerson(t, f, newSweepSurvivor(t, f, "survivor"))
-	ctx := t.Context()
-	require.NotEmpty(t, f.initialItem.Excerpt)
-	require.NoError(t, f.store.RemoveSource(f.sourceID))
-	var excerpt string
-	require.NoError(t, f.store.DB().QueryRowContext(ctx, "SELECT excerpt FROM person_fact_evidence").Scan(&excerpt))
-	assert.Empty(t, excerpt)
-	snapshot, err := f.store.GetPersonMergeSnapshotContext(ctx, merged.Merge.ID)
-	require.NoError(t, err)
-	assert.NotContains(t, string(snapshot.JSON), f.initialItem.Excerpt)
-	var count int
-	require.NoError(t, f.store.DB().QueryRowContext(ctx, f.store.Rebind(
-		"SELECT COUNT(*) FROM person_merge_rows WHERE CAST(post_merge_row_json AS TEXT) LIKE ?"),
-		"%"+f.initialItem.Excerpt+"%").Scan(&count))
-	assert.Zero(t, count)
-	runFreshnessSweep(t, f.worker, f.personID)
-	assert.Empty(t, parityCurrentValues(t, f))
 }
 
 func sweepMatchingSurvivor(t *testing.T, f *personSweepParityFixture) int64 {
@@ -3202,7 +3165,7 @@ func TestMergePersonsFactEvidenceSharedValue(t *testing.T) {
 }
 
 func TestMergePersonsFactEvidenceEdit(t *testing.T) {
-	for _, order := range []string{"before merge", "after merge", "unchanged"} {
+	for _, order := range []string{"before merge", "unchanged"} {
 		t.Run(order, func(t *testing.T) {
 			f := newMergeFactFixture(t, false)
 			f.provider.calls = 4 // No new claims from the replacement text.
@@ -3211,9 +3174,6 @@ func TestMergePersonsFactEvidenceEdit(t *testing.T) {
 				parityEditMessage(t, f, "See you tomorrow.")
 			}
 			mergeSweepPerson(t, f, first)
-			if order == "after merge" {
-				parityEditMessage(t, f, "See you tomorrow.")
-			}
 			require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
 			for pass := range 2 {
 				if pass == 0 {

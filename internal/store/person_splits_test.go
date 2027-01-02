@@ -3724,6 +3724,7 @@ func TestSplitPersonMergeDeleteSurvivor(t *testing.T) {
 	f := newMergeFactFixture(t, false)
 	first := newSweepSurvivor(t, f, "first")
 	merged := mergeSweepPerson(t, f, first)
+	f.now = f.now.Add(time.Hour)
 	f.provider.calls = 4 // Restore the original claim under a new resolution.
 	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
 	runFreshnessSweep(t, f.worker, first)
@@ -3732,7 +3733,35 @@ func TestSplitPersonMergeDeleteSurvivor(t *testing.T) {
 	runFreshnessSweep(t, f.worker, first)
 	require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
 
+	type resolution struct {
+		decisionID  int64
+		fingerprint string
+		at          time.Time
+	}
+	resolutions := func() []resolution {
+		t.Helper()
+		rows, err := f.store.DB().QueryContext(ctx, f.store.Rebind(`
+			SELECT d.id, r.input_fingerprint, r.resolved_at FROM person_fact_decisions d
+			JOIN person_fact_resolutions r ON r.id = d.resolution_id
+			WHERE d.person_id = ? AND d.action = 'applied' ORDER BY d.id`), f.personID)
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		var result []resolution
+		for rows.Next() {
+			var r resolution
+			require.NoError(t, rows.Scan(&r.decisionID, &r.fingerprint, &r.at))
+			result = append(result, r)
+		}
+		require.NoError(t, rows.Err())
+		return result
+	}
+	before := resolutions()
+	require.Len(t, before, 2)
+	require.NotEqual(t, before[0].fingerprint, before[1].fingerprint)
+	require.NotEqual(t, before[0].at, before[1].at)
+
 	f.personID = splitSweepPerson(t, f, merged)
+	assert.Equal(t, before, resolutions())
 	survivor, err := f.store.GetPersonContext(ctx, first)
 	require.NoError(t, err)
 	require.NoError(t, f.store.DeletePersonContext(ctx, first, survivor.Revision))

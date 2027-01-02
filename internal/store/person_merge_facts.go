@@ -84,12 +84,29 @@ func (s *Store) returnPersonFactLedgerTx(
 	if _, err := tx.ExecContext(ctx, jobs, append([]any{newID, newID}, args...)...); err != nil {
 		return fmt.Errorf("return split person fact jobs: %w", err)
 	}
-	// A later resolution can disappear when the survivor is deleted.
+	// A later sweep can resolve a restored claim in a generation that
+	// stays with the survivor. Preserve that resolution before repointing.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO person_fact_resolutions
+		(person_id, generation_id, target_kind, target_key, target_revision,
+		 resolver_version, input_fingerprint, provider_policy_fingerprint, resolved_at)
+		SELECT c.person_id, c.generation_id, r.target_kind, r.target_key, r.target_revision,
+			r.resolver_version, r.input_fingerprint, r.provider_policy_fingerprint, r.resolved_at
+		FROM person_fact_decisions d
+		JOIN person_fact_claims c ON c.id = d.claim_id
+		JOIN person_fact_resolutions r ON r.id = d.resolution_id
+		WHERE d.person_id = ? AND c.person_id = ? AND r.generation_id <> c.generation_id
+		ON CONFLICT DO NOTHING`, sourceID, newID); err != nil {
+		return fmt.Errorf("copy split person fact resolutions: %w", err)
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE person_fact_decisions SET person_id = ?,
-		resolution_id = COALESCE((SELECT MAX(r.id) FROM person_fact_claims c
-			JOIN person_fact_resolutions r ON r.generation_id = c.generation_id
-				AND r.target_kind = c.target_kind AND r.target_key = c.target_key
-			WHERE c.id = person_fact_decisions.claim_id AND c.person_id = ?), resolution_id)
+		resolution_id = COALESCE((SELECT restored.id FROM person_fact_claims c
+			JOIN person_fact_resolutions restored ON restored.generation_id = c.generation_id
+			JOIN person_fact_resolutions original ON original.target_kind = restored.target_kind
+				AND original.target_key = restored.target_key
+				AND original.resolver_version = restored.resolver_version
+				AND original.input_fingerprint = restored.input_fingerprint
+			WHERE c.id = person_fact_decisions.claim_id AND c.person_id = ?
+				AND original.id = person_fact_decisions.resolution_id), resolution_id)
 		WHERE `+returning, newID, newID, sourceID, newID, newID)
 	return err
 }
