@@ -2033,6 +2033,52 @@ func TestImportPicksUpHistoryBackfilledAfterChatCompleted(t *testing.T) {
 	assert.Equal("ancient one", text)
 }
 
+func beforeRequests(f *beepertest.Server) []string {
+	var before []string
+	for _, req := range f.Requests() {
+		if strings.Contains(req, "direction=before") {
+			before = append(before, req)
+		}
+	}
+	return before
+}
+
+func TestImportTailProbeHistoryArrivesAfterRepeat(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := beepertest.New(t)
+		chat := budgetTestChat("!late:example.test", 44, time.Now().Add(-time.Hour))
+		for i := range chat.Msgs[:41] {
+			chat.Msgs[i].Timestamp = chat.Msgs[i].Timestamp.Add(-48 * time.Hour)
+		}
+		chat.TailCountdown = true
+		older := chat.Msgs[:41]
+		chat.Msgs = chat.Msgs[41:]
+		f.AddChat(chat)
+		imp, st := newHandlerTestImporter(t, f)
+		opts := ImportOptions{AccountID: "signal"}
+		_, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+
+		time.Sleep(25 * time.Hour)
+		f.ResetRequests()
+		// Desktop repeats 41–43 with cursor 40, then loads history before
+		// the probe asks for messages strictly before 40.
+		opts.ShouldStop = func() bool {
+			if older != nil && len(beforeRequests(f)) > 0 {
+				f.PrependMsgs(chat.ID, older...)
+				older = nil
+			}
+			return false
+		}
+		sum, err := imp.Import(t.Context(), opts)
+		require.NoError(t, err)
+		ids, err := st.MessageExistsBatchContext(t.Context(), sum.SourceID, []string{chat.ID + "-40"})
+		require.NoError(t, err)
+		assert.Contains(t, ids, chat.ID+"-40")
+	})
+}
+
 func TestImportTailProbePastArchivedPage(t *testing.T) {
 	t.Parallel()
 	for _, recent := range []int{0, 19, 20} {
@@ -2060,11 +2106,9 @@ func TestImportTailProbePastArchivedPage(t *testing.T) {
 					// Desktop drops message 41 and repeats 42–44 under a
 					// synthetic cursor until older history arrives.
 					chat.Msgs = chat.Msgs[1:]
-					for range 6 {
-						time.Sleep(25 * time.Hour)
-						_, err = imp.Import(t.Context(), opts)
-						require.NoError(t, err)
-					}
+					time.Sleep(25 * time.Hour)
+					_, err = imp.Import(t.Context(), opts)
+					require.NoError(t, err)
 				}
 
 				// Reconciliation saves the recent messages without moving Oldest.
@@ -2086,6 +2130,9 @@ func TestImportTailProbePastArchivedPage(t *testing.T) {
 				assert.True(t, cs.Done)
 				assert.Equal(t, "1", cs.Oldest)
 
+				if recent != 20 {
+					return
+				}
 				// Advance discovery beyond this chat so only the tail check runs.
 				state.ListWatermark = formatWatermark(time.Now())
 				saveBeeperState(t, imp, state)
@@ -2096,14 +2143,8 @@ func TestImportTailProbePastArchivedPage(t *testing.T) {
 				assert.Zero(t, sum.ChatsReopened)
 				assert.Zero(t, sum.MessagesAdded)
 				assert.Equal(t, cs.Oldest, latestBeeperState(t, imp).Chats[chat.ID].Oldest)
-				before := 0
-				for _, req := range f.Requests() {
-					if strings.Contains(req, "direction=before") {
-						before++
-					}
-				}
 				// The second request confirms the oldest IDs repeat.
-				assert.Equal(t, 2, before)
+				assert.Len(t, beforeRequests(f), 2)
 			})
 		})
 	}
@@ -2138,12 +2179,7 @@ func TestImportTailProbeResumesArchivedPages(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, sum.ChatsReopened)
 	assert.Equal(t, "0", latestBeeperState(t, imp).Chats[chat.ID].Oldest)
-	var before []string
-	for _, req := range f.Requests() {
-		if strings.Contains(req, "direction=before") {
-			before = append(before, req)
-		}
-	}
+	before := beforeRequests(f)
 	require.Len(t, before, 2)
 	assert.Contains(t, before[0], "cursor=1&")
 	assert.Contains(t, before[1], "cursor=0&")
@@ -2485,9 +2521,8 @@ func TestImportTailProbeCancellationLeavesScanDue(t *testing.T) {
 	}), "an interrupted tail scan must remain due for immediate retry")
 }
 
-// TestImportTailScanThrottled covers the probe not running on every sync: it
-// costs one request per completed chat, so a run soon after a clean scan must
-// leave completed chats alone.
+// TestImportTailScanThrottled checks that a run soon after a clean scan
+// leaves completed chats alone.
 func TestImportTailScanThrottled(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

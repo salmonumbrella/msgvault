@@ -61,8 +61,8 @@ const (
 // Beeper Desktop backfills a network's older history over hours-to-weeks after
 // it is linked; those messages arrive with old timestamps, so they neither
 // advance a chat's lastActivity nor fall in the reconcile window, and a chat
-// already marked done would never see them. Probing costs one request per
-// completed chat, so it runs at most daily.
+// already marked done would never see them. A repeat takes two requests to confirm,
+// and archived pages can take up to maxTailProbePages per chat per run.
 // A variable so tests can disable the throttle.
 var tailScanInterval = 24 * time.Hour
 
@@ -645,9 +645,7 @@ func (imp *Importer) Import(ctx context.Context, opts ImportOptions) (sum *Impor
 			cs.Visited = false
 		}
 	}
-	// Record the scan only on a fetch-clean, complete run: a run that failed
-	// or stopped partway through may not have probed every chat, and
-	// re-probing costs one request per chat rather than any lost data.
+	// Leave incomplete scans due so the next run probes any missed chats.
 	if tailScan && sum.FetchErrors == 0 && tailScanComplete && !sum.Stopped {
 		state.LastTailScan = formatWatermark(start)
 		state.TailScanStarted = ""
@@ -1700,9 +1698,9 @@ func (imp *Importer) recordReanchorRequired(ctx context.Context, opts ImportOpti
 //
 // Reconciliation can save entire pages before Oldest. Walk past those pages,
 // but stop if Beeper repeats the oldest messages under a synthetic cursor.
-// Only a following page with fresh IDs or no items confirms an archived
-// page's cursor. On resume the recent ID window starts empty, so the first
-// page cannot confirm the saved probe cursor.
+// Confirm an archived page's cursor only if the next page is empty or
+// contains an archived ID outside the recent window. Newly loaded history
+// alone cannot confirm it: backfill would skip a message at that cursor.
 //
 // A failed probe leaves the scan due for immediate retry. Context cancellation
 // aborts the run; provider page failures are counted as fetch errors so callers
@@ -1752,7 +1750,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 				candidates = append(candidates, m)
 			}
 		}
-		if previousArchived && (newItems > 0 || len(page.Items) == 0) {
+		if previousArchived && len(page.Items) == 0 {
 			cc.cs.Oldest = cursor
 		}
 		if newItems == 0 {
@@ -1761,7 +1759,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 		}
 		recent.add(pageIDs)
 
-		previousArchived = false
+		currentArchived := false
 		if len(ids) > 0 {
 			archived, err := imp.store.ArchivedSourceMessageIDs(ctx, cc.sourceID, ids)
 			if err != nil {
@@ -1773,7 +1771,10 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 				return false, false, ctxErr
 			}
 			cc.rememberParents(page.Items)
-			previousArchived = len(archived) > 0
+			currentArchived = len(archived) > 0
+			if previousArchived && currentArchived {
+				cc.cs.Oldest = cursor
+			}
 			for _, m := range candidates {
 				if _, ok := archived[m.ID]; ok {
 					continue
@@ -1797,6 +1798,7 @@ func (imp *Importer) probeChatTail(ctx context.Context, cc *chatScope, sum *Impo
 			clearProbeCursor()
 			return false, true, nil
 		}
+		previousArchived = currentArchived
 		advancedArchived = advancedArchived || len(ids) > 0
 		cursor = page.OldestCursor
 		cc.cs.TailProbeCursor = cursor
