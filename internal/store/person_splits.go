@@ -1850,17 +1850,12 @@ func rebasePersonMergePostRowReferences(
 			changed = true
 		}
 	}
-	// A copied or recreated pin event can get a new ID even when its owner
-	// stays the same. Older merges must follow that event through later undos.
-	pinEvent := spec.TableName == "person_fact_pin_events"
-	if pinEvent && post.RowKey != current.RowKey {
-		changed = true
-	}
 	if !changed {
 		return encoded, false, nil
 	}
+	// Copied and recreated pin events get new IDs when they change owners.
 	keyValues := currentByName
-	if !pinEvent {
+	if spec.TableName != "person_fact_pin_events" {
 		keyValues = personSplitSnapshotColumnsByName(post.Columns)
 	}
 	keyColumns := make([]personmerge.Column, 0, len(spec.KeyNames()))

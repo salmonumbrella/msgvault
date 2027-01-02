@@ -19,13 +19,8 @@ func TestMergePersons_AbsorbedPinKeepsEmptyFieldThroughAutomaticProjection(t *te
 	st, survivorID, targets := newPersonFactProjectionStore(t)
 	target := targets[AttributeSlugPrimaryChannel]
 	ref := personfacts.TargetRef{Kind: target.Kind, Key: target.Key, Revision: target.Revision}
-	absorbed, err := st.CreateStandalonePersonContext(ctx, PersonCreateInput{
-		Name: "Alice", Source: ProvenanceUser,
-	})
-	require.NoError(err)
-	_, err = st.SetPersonTrackingContext(ctx, absorbed.ID, true)
-	require.NoError(err)
-	_, err = st.SetPersonFactPinContext(ctx, absorbed.ID, ref, true, "absorbed")
+	absorbedID := createTrackedPersonFactPerson(t, st, "absorbed")
+	_, err := st.SetPersonFactPinContext(ctx, absorbedID, ref, true, "absorbed")
 	require.NoError(err)
 	_, err = st.SetPersonFactPinContext(ctx, survivorID, ref, true, "survivor")
 	require.NoError(err)
@@ -33,7 +28,7 @@ func TestMergePersons_AbsorbedPinKeepsEmptyFieldThroughAutomaticProjection(t *te
 	require.NoError(err)
 	survivor, err := st.GetPersonContext(ctx, survivorID)
 	require.NoError(err)
-	absorbed, err = st.GetPersonContext(ctx, absorbed.ID)
+	absorbed, err := st.GetPersonContext(ctx, absorbedID)
 	require.NoError(err)
 	_, err = st.MergePersonsContext(ctx, PersonMergeRequest{
 		SurvivorID: survivorID, AbsorbedID: absorbed.ID,
