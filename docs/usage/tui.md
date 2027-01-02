@@ -50,7 +50,7 @@ In Email mode, press `A` to pick `All Accounts`, a single account, a receiving a
 
 Collections require a daemon with API schema `2.17.0` or newer. If the daemon is older or unavailable, the account selector stays usable and hides collection rows. Switching the Email scope returns you to the top-level view and clears your current search and selection. Texts and Meetings keep their own account or source selectors; changing one mode's scope leaves the other modes unchanged.
 
-Collections with multiple sources offer Fast search only. Deep search works on single-source collections, and Semantic search requires an individual account or All Accounts, subject to its other filter limits.
+In message lists, collections with multiple sources offer Fast search only. Deep search works on single-source collections, and Semantic search requires an individual account or All Accounts, subject to its other filter limits.
 
 To stage messages for deletion, every selected message must belong to one source. You can stage messages from a single source inside a larger collection, and the TUI rejects any selection that spans multiple sources. The TUI does not offer deduplication operations; use the collection-scoped CLI commands for those.
 <figure class="screenshot" data-lightbox>
@@ -90,7 +90,7 @@ Email has eight aggregate views. Press `g` or `Tab` to cycle through them:
 
 ### Time view
 
-Press `t` to group messages by time period. If a year, month, or day already filters the list, `t` does nothing. Once you are in Time view, pressing `t` again cycles through monthly, daily, and yearly granularity:
+Press `t` to group messages by time period. If a year, month, or day already filters the list, `t` does nothing. Once you are in Time view, pressing `t` again cycles through monthly, daily, and yearly granularity and clears any selected rows:
 
 <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.5rem;">
   <figure style="margin: 0; text-align: center;" data-lightbox>
@@ -206,7 +206,7 @@ The TUI only offers modes that can preserve your current scope. Semantic search 
 
 Press `Enter` to keep the search, or press `Esc` to clear it and restore the previous list. While the search bar is open, press `↑` and `↓` to recall recent searches from the current session. Deep search loads another page when you reach the bottom of the list, while semantic results are bounded by the server's ranking window.
 
-You can narrow a question step by step: search the sender list, open a sender, and then search their messages. See [Searching](/docs/usage/searching/) for query operators, including `list:` and `conversation_id:`.
+You can narrow a question step by step: search the sender list, open a sender, and then search their messages. Opening a row in a searched Email group lists the messages that row counted, including matches found only in message bodies. This also works in collections with several sources. See [Searching](/docs/usage/searching/) for query operators, including `list:` and `conversation_id:`.
 
 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
 <figure class="screenshot" data-lightbox>

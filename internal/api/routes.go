@@ -1137,7 +1137,7 @@ func rawRouteParameters(operationID string) []*huma.Param {
 		for _, parameter := range filterParams {
 			switch parameter.Name {
 			case "source_ids":
-				parameter.Description += "; requires scope=aggregate"
+				parameter.Description += "; only supported when scope=aggregate"
 			case "sender", "sender_name", recipientParam, "recipient_name", "domain", "label",
 				"time_period", "conversation_id",
 				"empty_targets", "message_type", "list_id":
@@ -1147,9 +1147,9 @@ func rawRouteParameters(operationID string) []*huma.Param {
 		return append([]*huma.Param{
 			apiwire.QueryStringParam("group_by", "Group results by conversation (requires scope=body)", false),
 			apiwire.QueryStringParam("q", "Search query; full text accepts standalone pipe-separated OR alternatives", true),
-			apiwire.QueryStringParam("scope", "Search scope: body or aggregate; omit for composite full-text search", false),
-			apiwire.QueryStringParam("view_type", "Aggregate view; required for scope=aggregate", false),
-			apiwire.QueryStringParam("aggregate_key", "Displayed row key; required for scope=aggregate, may be empty", false),
+			apiwire.QueryStringParam("scope", "Search scope: body for message bodies only, or aggregate for the messages counted by one aggregate row; omit for composite full-text search", false),
+			apiwire.QueryStringParam("view_type", "Aggregate view type; required when scope=aggregate", false),
+			apiwire.QueryStringParam("aggregate_key", "Displayed aggregate row key; required when scope=aggregate; an empty value selects the row for messages with no value", false),
 		}, filterParams...)
 	case "listTextConversations":
 		return textFilterParams()

@@ -4259,7 +4259,7 @@ func (s *Server) handleDeepSearch(w http.ResponseWriter, r *http.Request) {
 	const aggregateScope = "aggregate"
 	scope := r.URL.Query().Get("scope")
 	if scope != "" && scope != bodyScope && scope != aggregateScope {
-		apiwire.WriteError(w, http.StatusBadRequest, "invalid_scope", "Invalid search scope. Must be 'body', 'aggregate' or omitted")
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_scope", "Invalid search scope. Must be 'body', 'aggregate', or omitted")
 		return
 	}
 
@@ -4292,7 +4292,7 @@ func (s *Server) handleDeepSearch(w http.ResponseWriter, r *http.Request) {
 		filter.SearchRow = &query.SearchRow{View: view, Key: params.Get("aggregate_key")}
 	} else if filter.SourceIDs != nil {
 		apiwire.WriteError(w, http.StatusBadRequest, "unsupported_filter",
-			"Deep search does not support source_ids filters")
+			"Deep search supports source_ids only when scope=aggregate")
 		return
 	}
 
