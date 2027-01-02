@@ -156,7 +156,33 @@ func calendarEventType(metadata string) string {
 	return event.EventType
 }
 
+// Resolve confirmed addresses at read time so identity changes apply to archived events.
+func confirmedCalendarSelves(ctx context.Context, r SQLReader) (map[string]bool, error) {
+	scope, args := sourceScopeClause(ctx, "source_id")
+	rows, err := r.QueryContext(ctx, `SELECT address FROM account_identities WHERE address LIKE '_%@_%'`+scope, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read calendar identities: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	selves := make(map[string]bool)
+	for rows.Next() {
+		var address string
+		if err := rows.Scan(&address); err != nil {
+			return nil, fmt.Errorf("scan calendar identity: %w", err)
+		}
+		selves[calevent.NormalizeEmail(address)] = true
+	}
+	return selves, rows.Err()
+}
+
 func loadCalendarAttendees(ctx context.Context, r SQLReader, events []calendarwindow.Row) error {
+	if len(events) == 0 {
+		return nil
+	}
+	selves, err := confirmedCalendarSelves(ctx, r)
+	if err != nil {
+		return err
+	}
 	byID := make(map[int64]int, len(events))
 	for i, event := range events {
 		byID[event.MessageID] = i
@@ -178,6 +204,7 @@ func loadCalendarAttendees(ctx context.Context, r SQLReader, events []calendarwi
 				_ = rows.Close() //nolint:sqlclosecheck // Close this batch before returning.
 				return fmt.Errorf("scan calendar attendee: %w", err)
 			}
+			attendee.IsCopySelf = attendee.IsCopySelf || selves[calevent.NormalizeEmail(attendee.Email)]
 			i := byID[id]
 			events[i].Event.Attendees = append(events[i].Event.Attendees, attendee)
 		}
