@@ -18,7 +18,7 @@
   import Dialog from '../common/Dialog.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
   import PersonPicker from '../common/PersonPicker.svelte';
-  import { editorKind, isRFC3339 } from '../directory/attribute-value';
+  import { displayAttributeValue, editorKind, isRFC3339 } from '../directory/attribute-value';
   import AttributeValueInput from '../directory/AttributeValueInput.svelte';
   import DetailRow from '../people/DetailRow.svelte';
   import DetailSection from '../people/DetailSection.svelte';
@@ -202,10 +202,6 @@
     return editorKind(definition) === 'boolean' ? { ...definition, options: { ...definition.options, choices: YES_NO } } : definition;
   }
 
-  function choiceLabel(definition: AttributeDefinition, value: string): string {
-    return controlDefinition(definition).options?.choices?.find((choice) => choice.value === value)?.label ?? value;
-  }
-
   function fieldName(proposal: NoteCaptureProposal): string {
     switch (proposal.kind) {
       case 'attribute': return definitionFor(proposal.slug).label;
@@ -223,7 +219,7 @@
 
   function valueText(proposal: NoteCaptureProposal): string {
     switch (proposal.kind) {
-      case 'attribute': return choiceLabel(definitionFor(proposal.slug), proposal.value ?? '');
+      case 'attribute': return displayAttributeValue(controlDefinition(definitionFor(proposal.slug)), { type: 'text', text: proposal.value });
       case 'date': return proposal.year ? readablePartialDate(proposal) : monthDayText(dateString(proposal));
       case 'reminder': return `${proposal.title} · ${readablePartialDate(proposal.due_date)}`;
       case 'contact_frequency': return `Every ${proposal.days} ${proposal.days === 1 ? 'day' : 'days'}`;
@@ -268,7 +264,7 @@
     // Two saved birthdays arrive joined.
     if (proposal.kind === 'date') return `Replaces "${current.split(', ').map((date) => monthDayText(date) || readablePartialDate(date)).join(', ')}"`;
     const definition = definitionFor(proposal.slug);
-    return definition.is_sensitive ? 'Replaces a hidden value' : `Replaces "${choiceLabel(definition, current)}"`;
+    return definition.is_sensitive ? 'Replaces a hidden value' : `Replaces "${displayAttributeValue(controlDefinition(definition), { type: 'text', text: current })}"`;
   }
 
   function outcome(item: NoteCaptureItem): string {
