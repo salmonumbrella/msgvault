@@ -287,6 +287,23 @@ func (s *Store) addStandalonePersonValuesTx(
 	return s.advancePersonInferenceExportRevisionTx(ctx, tx, personID)
 }
 
+// addRenamedDisplayNameTx keeps an inferred rename as a formatted name only
+// when the card's name comes from the display name. Adding the row beside a
+// saved formatted or structured name would change the card's name.
+func (s *Store) addRenamedDisplayNameTx(
+	ctx context.Context, tx *loggedTx, personID int64, name string, source Provenance,
+) error {
+	names, err := s.listPersonNamesTx(ctx, tx, personID, true)
+	if err != nil {
+		return err
+	}
+	profile := PersonProfile{Person: Person{DisplayName: &name}, Names: names}
+	if _, sourceNameID, _, ok := profile.DerivedVCardFullName(); !ok || sourceNameID != 0 {
+		return nil
+	}
+	return s.addInferredDisplayNameTx(ctx, tx, personID, name, ValueEnvelopeInput{Source: source})
+}
+
 // Link the display name to its formatted row so renames retire only that
 // row and exact splits restore the name with its provenance.
 func (s *Store) addInferredDisplayNameTx(

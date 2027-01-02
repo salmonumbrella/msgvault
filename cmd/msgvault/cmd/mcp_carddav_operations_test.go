@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -646,11 +647,18 @@ func TestCardDAVResolveKeepLocalContactTooLargeReturnsPublicGuidance(t *testing.
 func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 	for _, tc := range []struct {
 		label, name                                 string
+		saved                                       *store.PersonNameInput
 		promote, existing, owner, review, published bool
 	}{
 		{label: "unchanged", name: " Owner Example "},
 		{label: "owner HTTP", name: "Owner Update", owner: true},
 		{label: "agent rename", name: "Agent Example", review: true, published: true},
+		{label: "saved formatted name", name: "Agent Example", saved: &store.PersonNameInput{
+			NameKind: store.PersonNameFormatted, Formatted: new("Saved Example"),
+		}},
+		{label: "saved structured name", name: "Agent Example", saved: &store.PersonNameInput{
+			NameKind: store.PersonNameStructured, GivenName: new("Saved"), FamilyName: new("Example"),
+		}},
 		{label: "agent clear", review: true},
 		{label: "named promotion", name: "Promoted Example", promote: true, review: true},
 		{label: "existing profile", name: "Ignored Example", promote: true, existing: true},
@@ -699,11 +707,26 @@ func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 				require.NoError(t, err)
 				id = person.ID
 				remote.card.RemoteUID = person.VCardUID
+				if tc.saved != nil {
+					tc.saved.Envelope.Source = store.ProvenanceUser
+					_, err := st.AddPersonNameContext(ctx, id, *tc.saved)
+					require.NoError(t, err)
+				}
 				if tc.published {
 					require.NoError(t, svc.PublishPerson(ctx, id))
 					require.Contains(t, string(remote.card.RemoteBody), "FN:Owner Example")
 				}
 				rename(tc.name)
+				if tc.saved != nil {
+					updated, err := st.GetPersonContext(ctx, id)
+					require.NoError(t, err)
+					assert.Equal(t, &tc.name, updated.DisplayName)
+					preview, err := backend.client.PreviewCardDAVPublication(ctx, id)
+					require.NoError(t, err)
+					assert.Contains(t, preview.Vcard, "\r\nFN:Saved Example\r\n")
+					assert.Equal(t, 1, strings.Count(preview.Vcard, "\r\nFN:"), preview.Vcard)
+					return
+				}
 			}
 			checkReview := func(want bool) {
 				t.Helper()

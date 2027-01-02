@@ -647,7 +647,8 @@ person's card too.
 Review also applies when an MCP agent names a new profile with
 `promote_person` or changes or clears a name with `set_person_display_name`.
 Saving the same name again or promoting an existing profile does not require
-another review.
+another review. Neither does a new display name when the card takes its name
+from a saved formatted or structured name, because the card keeps that name.
 
 To review and approve changes, preview the card and then publish with its
 token:

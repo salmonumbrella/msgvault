@@ -800,7 +800,7 @@ func (s *Store) updatePersonDisplayNameOnce(
 				}
 			}
 			if inferredChange && displayName != nil {
-				if err := s.addInferredDisplayNameTx(ctx, tx, id, *displayName, ValueEnvelopeInput{Source: source}); err != nil {
+				if err := s.addRenamedDisplayNameTx(ctx, tx, id, *displayName, source); err != nil {
 					return err
 				}
 			}

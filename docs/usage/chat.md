@@ -1473,7 +1473,9 @@ HTTP clients keep reads and promotion without a name.
 Confirming a name change saves it locally. If an agent sets a new profile's
 name or changes or clears an existing name, you must also
 [review the card](people-carddav.md#review-inferred-changes-before-they-are-exported)
-before CardDAV sends it to your address book.
+before CardDAV sends it to your address book. A new display name needs no review
+when the card takes its name from a saved formatted or structured name, which
+the card keeps.
 
 Appending Notes is atomic and rejects `expected_value_id`. Replacing existing
 Notes requires the current value ID from `get_person_notes`; a concurrent

@@ -1140,7 +1140,8 @@ the privileged engine.
 `source` for `display_name`. Use `user` (the default) for your own edits and
 `enrichment` for agent edits. Naming a new profile or changing or clearing a
 name with `enrichment` requires [CardDAV review](usage/people-carddav.md#review-inferred-changes-before-they-are-exported).
-Other sources return HTTP 400.
+Other sources return HTTP 400. A new display name needs no review when the card
+takes its name from a saved formatted or structured name, which the card keeps.
 
 ### Person creation conflicts {#person-creation-conflicts}
 
