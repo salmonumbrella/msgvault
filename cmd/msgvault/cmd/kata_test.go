@@ -64,12 +64,6 @@ func TestKataConnectionErrorsThroughDaemon(t *testing.T) {
 	t.Setenv("KATA_DB", "")
 	f := storetest.New(t)
 	id := f.CreateMessage("connection-errors")
-	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, err := io.WriteString(w, `{"api_schema_version":"0.20.0"}`)
-		assert.NoError(t, err)
-	}))
-	t.Cleanup(old.Close)
 	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
@@ -81,7 +75,6 @@ func TestKataConnectionErrorsThroughDaemon(t *testing.T) {
 	}{
 		{"disabled", config.TaskIntegrationConfig{}, "Kata integration is not enabled"},
 		{"local", config.TaskIntegrationConfig{Enabled: true}, taskclient.NoLocalKataMessage},
-		{"old", config.TaskIntegrationConfig{Enabled: true, Endpoint: old.URL, APIKey: katatest.Token}, "Kata v0.18.0 or later (API schema 0.21.0 or later)"},
 		{"configured endpoint unavailable", config.TaskIntegrationConfig{Enabled: true, Endpoint: unavailable.URL, APIKey: katatest.Token}, "Kata is unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -156,6 +156,9 @@ func (s Service) getTask(ctx context.Context, ref string) (taskclient.KataTask, 
 		return taskclient.KataTask{}, err
 	}
 	task, err := s.Tasks.GetTask(ctx, project, id)
+	if errors.Is(err, taskclient.ErrWrongProject) && project != s.Project {
+		return taskclient.KataTask{}, taskclient.ErrNotFound
+	}
 	if err != nil || project == s.Project {
 		return task, err
 	}

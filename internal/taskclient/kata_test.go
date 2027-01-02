@@ -109,7 +109,7 @@ func TestConnectKataChecksNativeSchemaAndProject(t *testing.T) {
 			status := EvaluateKata(t.Context(), cfg)
 			assert.Equal(tt.wantState, status.State)
 			if tt.schema == "0.20.0" {
-				assert.Contains(status.Message, "Kata v0.18.0 or later")
+				assert.Contains(status.Message, "Kata v0.18.0 or later (API schema 0.21.0 or later)")
 			}
 		})
 	}

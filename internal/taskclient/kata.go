@@ -319,7 +319,7 @@ func (c *KataClient) CreateTaskReused(ctx context.Context, project, idempotencyK
 // for an unqualified ref.
 func SplitRef(project, issueRef string) (string, string, error) {
 	if named, short, qualified := strings.Cut(strings.TrimSpace(issueRef), "#"); qualified {
-		if named == "" {
+		if named == "" || validatePathSegment(short) != nil {
 			return "", "", ErrInvalidRef
 		}
 		return named, short, nil
