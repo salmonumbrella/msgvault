@@ -3,12 +3,16 @@ package store
 import (
 	"context"
 	"fmt"
+
+	"go.kenn.io/msgvault/internal/store/activityrecord"
 )
+
+const directChatType = "direct_chat"
 
 // ReplyMessages holds bounded metadata only. Callers fetch bodies individually
 // until they have enough usable entries.
 type ReplyMessages struct {
-	Channel                         ActivityChannel
+	Channel                         activityrecord.Channel
 	Pending                         bool
 	HistoryLimited, ExamplesLimited bool
 	HistoryConversationLimited      map[int64]bool
@@ -30,24 +34,17 @@ func (r replyRow) direct() bool {
 		return false
 	}
 	switch r.Channel {
-	case ChannelEmail:
+	case activityrecord.ChannelEmail:
 		return r.kind == "email_thread" && r.rosterSize <= 2
-	case ChannelChat:
+	case activityrecord.ChannelChat:
 		// Native direct chats (e.g. Signal exports) need not store a
 		// provider member count. An explicit unknown or interrupted repair
 		// must never turn a partial group into a direct exchange.
-		return r.kind == string(MessageExportConversationDirectChat) && !r.membership.unknown && !r.membership.repairPending &&
+		return r.kind == directChatType && !r.membership.unknown && !r.membership.repairPending &&
 			r.rosterSize <= 2 && (!r.membership.counted || (r.membership.memberCount > 0 && r.membership.memberCount <= 2))
 	default:
 		return false
 	}
-}
-
-func (r replyRow) completeGroup() bool {
-	return r.Channel == ChannelEmail && r.kind == "email_thread" && r.rosterSize > 2 ||
-		r.Channel == ChannelChat && (r.kind == "group_chat" || r.kind == "chat") &&
-			r.membership.counted && !r.membership.unknown && !r.membership.repairPending &&
-			r.rosterSize > 0 && r.rosterSize == r.membership.memberCount
 }
 
 // ListReplyMessagesContext resolves the current audience and both candidate
@@ -69,9 +66,11 @@ func (s *Store) ListReplyMessagesContext(ctx context.Context, conversationID int
 			LEFT JOIN person_participants sender ON sender.participant_id=m.sender_id
 			JOIN conversations c ON c.id=m.conversation_id AND c.source_id=m.source_id
 			WHERE ` + FullActivityEventWhere("ae") + scope + " AND " + LiveMessagesWhere("m", true) +
-			" AND NOT " + s.activityUnsentSQL() + " AND NOT COALESCE(m.hidden_text_present, FALSE)"
+			" AND NOT " + s.activityUnsentSQL()
 		const columns = `r.message_id, r.conversation_id, r.channel, r.direction, r.occurred_at,
 			r.local_date, r.sender_id, r.sender_person_id, r.conversation_type, r.metadata, r.roster_size`
+		// The newest message sets the audience even if its text is hidden and
+		// can't be quoted. Skipping it could pick an older, smaller audience.
 		rows, err := s.replyRows(ctx, tx, "SELECT "+columns+" FROM ("+base+`
 			AND ae.conversation_id=?) r ORDER BY r.occurred_at DESC, r.message_id DESC LIMIT 1`, append(args, conversationID)...)
 		if err != nil {
@@ -80,7 +79,7 @@ func (s *Store) ListReplyMessagesContext(ctx context.Context, conversationID int
 		// Any eligible unprojected change in this conversation can change its
 		// audience. Do not use an older projection until it catches up.
 		scope, scopeArgs := sourceScopeClause(ctx, "m.source_id")
-		watermark, err := activityWatermark(ctx, tx)
+		watermark, err := activityrecord.Watermark(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -92,7 +91,7 @@ func (s *Store) ListReplyMessagesContext(ctx context.Context, conversationID int
 			) OR EXISTS (
 				SELECT 1 FROM activity_projection_conversation_queue q WHERE q.conversation_id=m.conversation_id AND m.id>q.after_message_id
 			)) AND `+FullMessageWhere("m")+scope+` AND `+LiveMessagesWhere("m", true)+
-			` AND NOT `+s.activityUnsentSQL()+` AND NOT COALESCE(m.hidden_text_present, FALSE))`,
+			` AND NOT `+s.activityUnsentSQL()+`)`,
 			append([]any{conversationID, watermark}, scopeArgs...)...).Scan(&pending)
 		if err != nil {
 			return err
@@ -106,10 +105,10 @@ func (s *Store) ListReplyMessagesContext(ctx context.Context, conversationID int
 		}
 		current := rows[0]
 		result.Channel = current.Channel
-		if current.Channel != ChannelEmail && current.Channel != ChannelChat {
+		if current.Channel != activityrecord.ChannelEmail && current.Channel != activityrecord.ChannelChat {
 			return nil
 		}
-		base += ` AND ae.ref_kind='message'
+		base += ` AND ae.ref_kind='message' AND NOT COALESCE(m.hidden_text_present, FALSE)
 			AND (ae.direction IN ('inbound','outbound') OR
 			     (ae.direction='observed' AND ae.channel='chat' AND m.source_is_from_me=FALSE AND m.sender_id IS NOT NULL))`
 		key, predicate, values := current.audiencePredicate()
@@ -138,31 +137,31 @@ func (s *Store) ListReplyMessagesContext(ctx context.Context, conversationID int
 				(SELECT COUNT(*) FROM (` + replyEmailParticipants("m.id") + `) direct_audience)<=2) OR
 				(ae.channel='chat' AND c.conversation_type='direct_chat' AND
 				(SELECT COUNT(*) FROM conversation_participants cp WHERE cp.conversation_id=c.id)<=2 AND ` + membership + `))`
-		}
 
-		// Bound both the number of conversations and fallback messages per
-		// conversation; callers choose the first usable body in each.
-		history := `WITH eligible AS (` + base + ` AND ae.conversation_id<>?), ranked AS (
-			SELECT eligible.*, ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY occurred_at DESC, message_id DESC) AS rn FROM eligible),
-			chosen AS (SELECT conversation_id FROM ranked WHERE rn=1 ORDER BY occurred_at DESC, message_id DESC LIMIT 50)
-			SELECT ` + columns + ` FROM ranked r WHERE r.rn<=10 AND r.conversation_id IN (SELECT conversation_id FROM chosen)
-			ORDER BY r.occurred_at DESC, r.message_id DESC`
-		rows, err = s.replyRows(ctx, tx, history, append(append([]any{}, args...), conversationID)...)
-		if err != nil {
-			return err
-		}
-		counts := make(map[int64]int)
-		for _, row := range rows {
-			counts[row.ConversationID]++
-		}
-		result.HistoryLimited = len(counts) >= 50
-		result.History = current.matching(rows)
-		for _, msg := range result.History {
-			if counts[msg.ConversationID] >= 10 {
-				if result.HistoryConversationLimited == nil {
-					result.HistoryConversationLimited = make(map[int64]bool)
+			// Bound both the number of conversations and fallback messages per
+			// conversation; callers choose the first usable body in each.
+			history := `WITH eligible AS (` + base + ` AND ae.conversation_id<>?), ranked AS (
+				SELECT eligible.*, ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY occurred_at DESC, message_id DESC) AS rn FROM eligible),
+				chosen AS (SELECT conversation_id FROM ranked WHERE rn=1 ORDER BY occurred_at DESC, message_id DESC LIMIT 50)
+				SELECT ` + columns + ` FROM ranked r WHERE r.rn<=10 AND r.conversation_id IN (SELECT conversation_id FROM chosen)
+				ORDER BY r.occurred_at DESC, r.message_id DESC`
+			rows, err = s.replyRows(ctx, tx, history, append(append([]any{}, args...), conversationID)...)
+			if err != nil {
+				return err
+			}
+			counts := make(map[int64]int)
+			for _, row := range rows {
+				counts[row.ConversationID]++
+			}
+			result.HistoryLimited = len(counts) >= 50
+			result.History = current.matching(rows)
+			for _, msg := range result.History {
+				if counts[msg.ConversationID] >= 10 {
+					if result.HistoryConversationLimited == nil {
+						result.HistoryConversationLimited = make(map[int64]bool)
+					}
+					result.HistoryConversationLimited[msg.ConversationID] = true
 				}
-				result.HistoryConversationLimited[msg.ConversationID] = true
 			}
 		}
 
@@ -192,29 +191,25 @@ func (s *Store) ListReplyMessagesContext(ctx context.Context, conversationID int
 
 func (r replyRow) audiencePredicate() (string, string, []any) {
 	if !r.direct() {
-		if len(r.Counterparts) == 0 && (r.kind == "email_thread" || r.kind == string(MessageExportConversationDirectChat)) {
+		if len(r.Counterparts) == 0 && (r.kind == "email_thread" || r.kind == directChatType) {
 			return "", "", nil
 		}
-		// A channel is its own audience even when its roster has one member.
-		if r.kind == "channel" && r.Channel == ChannelChat {
+		// A group stays within its own conversation.
+		switch {
+		case r.Channel == activityrecord.ChannelEmail:
+			// Someone added to the thread must not see what came before them.
+			return "group", "c.id=? AND NOT EXISTS (" + replyEmailParticipants("?") + " EXCEPT " + replyEmailParticipants("m.id") + ")",
+				[]any{r.ConversationID, r.ID, r.ID}
+		case r.kind == "channel" || r.kind == "group_chat" || r.kind == "chat":
 			return "group", "c.id=?", []any{r.ConversationID}
 		}
-		if !r.completeGroup() {
-			// An incomplete group roster cannot identify other conversations,
-			// but its own conversation is still a safe audience key.
-			if r.Channel == ChannelChat && (r.kind == "group_chat" || r.kind == "chat") {
-				return "group", "c.id=?", []any{r.ConversationID}
-			}
-			return "group", "", nil
-		}
-		predicate, args := r.groupPredicate()
-		return "group", predicate, args
+		return "group", "", nil
 	}
 
 	const direct = "c.conversation_type IN ('direct_chat','email_thread') AND "
 	cp := r.Counterparts[0]
 	if cp.PersonID == 0 {
-		predicate, args := timelineParticipantPredicate("ae", cp.ParticipantID)
+		predicate, args := timelineParticipantPredicate(cp.ParticipantID, nil)
 		return "participant", direct + predicate + " AND (ae.direction<>'observed' OR m.sender_id=?)",
 			append(args, cp.ParticipantID)
 	}
@@ -240,38 +235,6 @@ func replyEmailParticipants(id string) string {
 	) envelope`
 }
 
-// groupPredicate compares the whole envelope (including the sender) or the
-// authoritative chat roster in both directions. Never match on a shared member.
-func (r replyRow) groupPredicate() (string, []any) {
-	set := func(id string) string {
-		return "SELECT participant_id FROM conversation_participants WHERE conversation_id=" + id
-	}
-	args := []any{r.ConversationID, r.ConversationID}
-	column, kind := "c.id", "c.conversation_type IN ('group_chat','chat')"
-	if r.Channel == ChannelChat {
-		// Match rosters once per candidate conversation instead of
-		// comparing sets for every message.
-		return `c.id IN (SELECT candidate.id FROM conversations candidate
-			WHERE candidate.conversation_type IN ('group_chat','chat')
-			AND NOT EXISTS (` + set("?") + ` EXCEPT ` + set("candidate.id") + `)
-			AND NOT EXISTS (` + set("candidate.id") + ` EXCEPT ` + set("?") + `))`,
-			[]any{r.ConversationID, r.ConversationID}
-	}
-	if r.Channel == ChannelEmail {
-		set = replyEmailParticipants
-		args = []any{r.ID, r.ID, r.ID, r.ID}
-		column, kind = "m.id", "c.conversation_type='email_thread'"
-		// Any member of this envelope must be in a matching envelope, so
-		// prefilter candidates on one (an optimization, not the match).
-		member := "(SELECT MAX(participant_id) FROM (" + set("?") + "))"
-		kind += " AND (m.sender_id=" + member + " OR m.id IN (SELECT mr.message_id FROM message_recipients mr WHERE mr.participant_id=" + member +
-			" AND mr.recipient_type IN ('from','to','cc','bcc')))"
-		args = append([]any{r.ID, r.ID, r.ID, r.ID}, args...)
-	}
-	return kind + " AND NOT EXISTS (" + set("?") + " EXCEPT " + set(column) +
-		") AND NOT EXISTS (" + set(column) + " EXCEPT " + set("?") + ")", args
-}
-
 func (r replyRow) matching(rows []replyRow) []TimelineMessage {
 	var matches []TimelineMessage
 	for _, candidate := range rows {
@@ -280,8 +243,6 @@ func (r replyRow) matching(rows []replyRow) []TimelineMessage {
 				candidate.Counterparts[0].ParticipantID != r.Counterparts[0].ParticipantID {
 				continue
 			}
-		} else if r.completeGroup() && !candidate.completeGroup() {
-			continue
 		}
 		candidate.Counterparts = nil
 		matches = append(matches, candidate.TimelineMessage)
@@ -324,7 +285,7 @@ func (s *Store) replyRows(ctx context.Context, tx *loggedTx, query string, args 
 		// outbound flag without an account identity for the recipient.
 		// In a direct chat only, resolve the observed sender among the
 		// owner-excluded counterparts. Never choose a group member this way.
-		if r.Direction == DirectionObserved && r.kind == string(MessageExportConversationDirectChat) && len(r.Counterparts) <= 2 {
+		if r.Direction == activityrecord.DirectionObserved && r.kind == directChatType && len(r.Counterparts) <= 2 {
 			r.Counterparts = nil
 			for _, cp := range people[r.ID] {
 				if cp.ParticipantID == r.senderID && r.senderID != 0 ||

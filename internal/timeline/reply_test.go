@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/msgvault/internal/conversationpolicy"
 	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/timeline"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -27,7 +28,7 @@ const (
 
 func projectReplies(t *testing.T, f *storetest.Fixture) timeline.Sources {
 	t.Helper()
-	p, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
+	p, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: "UTC"})
 	require.NoError(t, err)
 	_, err = p.RunOnce(t.Context())
 	require.NoError(t, err)
@@ -83,7 +84,7 @@ func TestReplyContextPerson(t *testing.T) {
 
 	// An inbound-only chat must resolve the native sender too.
 	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		"UPDATE messages SET hidden_text_present=TRUE WHERE conversation_id=? AND source_is_from_me=TRUE"), older)
+		"UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE conversation_id=? AND source_is_from_me=TRUE"), older)
 	require.NoError(t, err)
 	out, err = timeline.Build(t.Context(), archive, replyRequest(older))
 	require.NoError(t, err)
@@ -172,46 +173,73 @@ func TestReplyContextGroups(t *testing.T) {
 	f.PersistEmail(storetest.EmailSpec{Thread: "superset", From: peer, To: []string{owner, other}, Bcc: []string{"third@example.com"}, Body: "superset", SentAt: at})
 
 	archive := projectReplies(t, f)
-	for id, want := range map[int64]string{current: "equal response", f.ConvID: "email response"} {
-		out, err := timeline.Build(t.Context(), archive, replyRequest(id))
-		require.NoError(t, err)
-		assert.Equal(t, "group", out.Reply.Key)
-		require.Len(t, out.History, 1)
-		assert.Equal(t, want, out.History[0].Message.Snippet.Text)
-		if id == current {
-			require.Len(t, out.Reply.Examples, 2)
-			assert.Equal(t, "current response", out.Reply.Examples[0].Text.Text)
-			assert.Equal(t, want, out.Reply.Examples[1].Text.Text)
-		} else {
-			require.Len(t, out.Reply.Examples, 1)
-			assert.Equal(t, want, out.Reply.Examples[0].Text.Text)
-		}
-	}
-	for _, id := range []int64{channel, unknown, repair} {
-		out, err := timeline.Build(t.Context(), archive, replyRequest(id))
+	for _, tc := range []struct {
+		id       int64
+		examples []string
+	}{
+		{current, []string{"current response"}},
+		{channel, []string{"channel response"}},
+		{unknown, []string{"incomplete response"}},
+		{repair, nil},
+		// A matching group in another thread is not used.
+		{f.ConvID, nil},
+	} {
+		out, err := timeline.Build(t.Context(), archive, replyRequest(tc.id))
 		require.NoError(t, err)
 		assert.Equal(t, "group", out.Reply.Key)
 		assert.Empty(t, out.History)
-		if id == repair {
-			assert.Equal(t, "no_group_history", out.Reply.HistoryReason)
-			assert.Equal(t, "no_group_history", out.Reply.ExamplesReason)
-			assert.Empty(t, out.Reply.Examples)
-		} else {
-			assert.Equal(t, "no_history", out.Reply.HistoryReason)
-			assert.Equal(t, "insufficient_examples", out.Reply.ExamplesReason)
-			require.Len(t, out.Reply.Examples, 1)
+		assert.Equal(t, "group_conversation", out.Reply.HistoryReason)
+		assert.Equal(t, "insufficient_examples", out.Reply.ExamplesReason)
+		var examples []string
+		for _, example := range out.Reply.Examples {
+			examples = append(examples, example.Text.Text)
 		}
+		assert.Equal(t, tc.examples, examples)
 	}
 
 	require.NoError(t, f.Store.SetConversationPolicyOverride(t.Context(), src.ID, "equal", conversationpolicy.Cold))
 	_, err = timeline.Build(t.Context(), archive, replyRequest(equal))
 	require.ErrorIs(t, err, timeline.ErrUnknownReference)
-	out, err := timeline.Build(t.Context(), archive, replyRequest(current))
+}
+
+// A reply that adds someone must not bring in what was said without them, even
+// when the message that added them has hidden text or is not indexed yet.
+func TestReplyContextAddedRecipient(t *testing.T) {
+	f := storetest.New(t)
+	at := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	send := func(thread, from, body string, minute int, to ...string) int64 {
+		return f.PersistEmail(storetest.EmailSpec{Thread: thread, From: from, To: to, Body: body, SentAt: at.Add(time.Duration(minute) * time.Minute)})
+	}
+	send("", peer, "private question", 0, owner)
+	send("", owner, "private answer", 1, peer)
+	send("earlier", peer, "older private question", 0, owner)
+	send("earlier", owner, "older private answer", 1, peer)
+	src := projectReplies(t, f)
+	before, err := timeline.Build(t.Context(), src, replyRequest(f.ConvID))
 	require.NoError(t, err)
+	require.Len(t, before.Reply.Examples, 2)
+
+	added := send("", peer, "adding someone", 2, owner, other)
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("UPDATE messages SET hidden_text_present=TRUE WHERE id=?"), added)
+	require.NoError(t, err)
+	out, err := timeline.Build(t.Context(), src, replyRequest(f.ConvID))
+	require.NoError(t, err)
+	assert.Equal(t, "activity_pending", out.Reply.ExamplesReason)
 	assert.Empty(t, out.History)
+	assert.Empty(t, out.Reply.Examples)
+
+	out, err = timeline.Build(t.Context(), projectReplies(t, f), replyRequest(f.ConvID))
+	require.NoError(t, err)
+	assert.Equal(t, "group", out.Reply.Key)
+	assert.Empty(t, out.History)
+	assert.Empty(t, out.Reply.Examples)
+
+	send("", peer, "question for both", 3, owner, other)
+	send("", owner, "answer to both", 4, peer, other)
+	out, err = timeline.Build(t.Context(), projectReplies(t, f), replyRequest(f.ConvID))
+	require.NoError(t, err)
 	require.Len(t, out.Reply.Examples, 1)
-	assert.Equal(t, "current response", out.Reply.Examples[0].Text.Text)
-	assert.Equal(t, "activity_pending", out.Reply.HistoryReason)
+	assert.Equal(t, "answer to both", out.Reply.Examples[0].Text.Text)
 }
 
 func TestReplyContextBoundsAndText(t *testing.T) {
@@ -305,8 +333,9 @@ func TestReplyContextVisibility(t *testing.T) {
 	}
 	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("UPDATE messages SET hidden_text_present=TRUE WHERE id=?"), current)
 	require.NoError(t, err)
-	_, err = timeline.Build(t.Context(), src, replyRequest(f.ConvID))
-	require.ErrorIs(t, err, timeline.ErrUnknownReference)
+	out, err = timeline.Build(t.Context(), src, replyRequest(f.ConvID))
+	require.NoError(t, err)
+	assert.Len(t, out.History, 7)
 }
 
 func TestReplyContextEmpty(t *testing.T) {
@@ -470,25 +499,6 @@ func TestReplyContextDirectEligibilityBeforeLimit(t *testing.T) {
 	assert.Equal(t, "answer", out.Reply.Examples[0].Text.Text)
 }
 
-func TestReplyContextIncompleteGroupLocalExample(t *testing.T) {
-	f := storetest.New(t)
-	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	me := f.EnsureParticipant(owner, "", "example.com")
-	a := f.EnsureParticipant(peer, "", "example.com")
-	b := f.EnsureParticipant(other, "", "example.com")
-	src, err := f.Store.GetOrCreateSource("signal_export", "signal-test-incomplete")
-	require.NoError(t, err)
-	current := replyChat(t, f, src, "incomplete", "group_chat", at, me, a, b)
-	replyChat(t, f, src, "unrelated", "group_chat", at, me, a, b)
-	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("UPDATE conversations SET metadata=NULL WHERE id=?"), current)
-	require.NoError(t, err)
-	out, err := timeline.Build(t.Context(), projectReplies(t, f), replyRequest(current))
-	require.NoError(t, err)
-	assert.Empty(t, out.History)
-	require.Len(t, out.Reply.Examples, 1)
-	assert.Equal(t, "incomplete response", out.Reply.Examples[0].Text.Text)
-}
-
 func TestReplyContextPendingProjectionStates(t *testing.T) {
 	for _, kind := range []string{"unscanned", "conversation"} {
 		t.Run(kind, func(t *testing.T) {
@@ -532,45 +542,14 @@ func TestReplyContextPendingProjectionStates(t *testing.T) {
 			ctx := sourcescope.WithSourceIDs(t.Context(), []int64{otherSource.ID})
 			_, err = timeline.Build(ctx, archive, replyRequest(convID))
 			require.ErrorIs(t, err, timeline.ErrUnknownReference)
-			for _, set := range []string{"hidden_text_present=TRUE", "deleted_at=CURRENT_TIMESTAMP", "deleted_from_source_at=CURRENT_TIMESTAMP"} {
+			for _, set := range []string{"deleted_at=CURRENT_TIMESTAMP", "deleted_from_source_at=CURRENT_TIMESTAMP"} {
 				_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET `+set+` WHERE id=?`), id)
 				require.NoError(t, err)
 				_, err = timeline.Build(t.Context(), archive, replyRequest(convID))
 				require.ErrorIs(t, err, timeline.ErrUnknownReference, set)
-				_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET hidden_text_present=FALSE, deleted_at=NULL, deleted_from_source_at=NULL WHERE id=?`), id)
+				_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(`UPDATE messages SET deleted_at=NULL, deleted_from_source_at=NULL WHERE id=?`), id)
 				require.NoError(t, err)
 			}
 		})
-	}
-}
-
-func TestReplyContextGroupWithSavedPeople(t *testing.T) {
-	f := storetest.New(t)
-	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	me := f.EnsureParticipant(owner, "", "example.com")
-	a := f.EnsureParticipant(peer, "", "example.com")
-	b := f.EnsureParticipant(other, "", "example.com")
-	for _, participant := range []int64{a, b} {
-		_, _, err := f.Store.CreatePersonFromParticipant(participant)
-		require.NoError(t, err)
-	}
-	src, err := f.Store.GetOrCreateSource("teams", "test-team")
-	require.NoError(t, err)
-	require.NoError(t, f.Store.AddAccountIdentity(src.ID, owner, "manual"))
-	current := replyChat(t, f, src, "current", "group_chat", at, me, a, b)
-	replyChat(t, f, src, "equal", "group_chat", at.Add(-time.Minute), me, b, a)
-	f.PersistEmail(storetest.EmailSpec{From: peer, To: []string{owner, other}, Body: "current", SentAt: at})
-	f.PersistEmail(storetest.EmailSpec{Thread: "same", From: other, To: []string{peer, owner}, Body: "same", SentAt: at.Add(-2 * time.Minute)})
-	f.PersistEmail(storetest.EmailSpec{Thread: "same", From: owner, To: []string{other, peer}, Body: "email response", SentAt: at.Add(-time.Minute)})
-
-	archive := projectReplies(t, f)
-	for id, want := range map[int64]string{current: "equal response", f.ConvID: "email response"} {
-		out, err := timeline.Build(t.Context(), archive, replyRequest(id))
-		require.NoError(t, err)
-		assert.Equal(t, "group", out.Reply.Key)
-		require.Len(t, out.History, 1)
-		assert.Equal(t, want, out.History[0].Message.Snippet.Text)
-		require.NotEmpty(t, out.Reply.Examples)
-		assert.Equal(t, want, out.Reply.Examples[len(out.Reply.Examples)-1].Text.Text)
 	}
 }

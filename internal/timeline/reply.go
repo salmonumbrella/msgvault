@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/sensitive"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/activityrecord"
 )
 
 func buildReply(ctx context.Context, src Sources, req Request, loc *time.Location, out *Timeline) error {
@@ -40,7 +41,7 @@ func buildReply(ctx context.Context, src Sources, req Request, loc *time.Locatio
 	}
 	out.Reply = reply
 	switch {
-	case messages.Channel != store.ChannelEmail && messages.Channel != store.ChannelChat:
+	case messages.Channel != activityrecord.ChannelEmail && messages.Channel != activityrecord.ChannelChat:
 		reply.HistoryReason, reply.ExamplesReason = "unsupported_channel", "unsupported_channel"
 		return nil
 	case messages.Key == "":
@@ -88,8 +89,8 @@ func buildReply(ctx context.Context, src Sources, req Request, loc *time.Locatio
 	if len(reply.Examples) < 3 {
 		reply.ExamplesReason = "insufficient_examples"
 	}
-	if messages.Key == "group" && len(out.History) == 0 && len(reply.Examples) == 0 {
-		reply.HistoryReason, reply.ExamplesReason = "no_group_history", "no_group_history"
+	if messages.Key == "group" {
+		reply.HistoryReason = "group_conversation"
 	}
 	historyLimited := messages.HistoryLimited
 	for convID := range messages.HistoryConversationLimited {
