@@ -128,10 +128,11 @@
     (['title', 'people', 'excerpt', 'time', 'size', 'attachments', 'kind'] as const).find((column) => visibleColumns.includes(column))
   );
   const columnsWidth = $derived(visibleColumns.reduce((sum, column) => {
-    const { width, minWidth } = wideLayout(column);
+    const { width, minWidth } = defaultLayout(column);
     return sum + (width ?? minWidth ?? 0);
   }, selection ? 32 : 0));
-  // Each row takes three lines on a phone, and wherever the table is too narrow for its columns.
+  // Each row takes three lines on a phone, and wherever the table is too narrow for its columns'
+  // default widths. A configured width never stacks the rows; the table scrolls sideways.
   const stacked = $derived(phone.current || (!cards && tableWidth > 0 && tableWidth < columnsWidth));
   // A stacked excerpt has a line to itself, so the mark there leaves the subject whole.
   const markColumn = $derived(stacked && visibleColumns.includes('excerpt') ? 'excerpt' : wideMarkColumn);
@@ -281,12 +282,12 @@
   // as CSS grid `minmax(min, Nfr)` tracks did; stacked rows lay out their own
   // cells, so every column there simply fills the box.
   function columnLayout(column: ExploreColumn): { width?: number; fill?: number; minWidth?: number } {
-    return stacked ? { fill: 1, minWidth: 0 } : wideLayout(column);
+    if (stacked) return { fill: 1, minWidth: 0 };
+    const configured = columnWidths[column];
+    return configured === undefined ? defaultLayout(column) : { width: configured };
   }
 
-  function wideLayout(column: ExploreColumn): { width?: number; fill?: number; minWidth?: number } {
-    const configured = columnWidths[column];
-    if (configured !== undefined) return { width: configured };
+  function defaultLayout(column: ExploreColumn): { width?: number; fill?: number; minWidth?: number } {
     // A narrow column widens when it has to carry the deleted mark.
     if (column === wideMarkColumn && column !== 'title' && column !== 'people' && column !== 'excerpt') return { fill: 1, minWidth: 200 };
     if (column === 'kind') return { fill: 0.7, minWidth: 86 };

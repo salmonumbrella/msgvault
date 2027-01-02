@@ -100,6 +100,19 @@ describe('EverythingTable', () => {
     }
   });
 
+  it('keeps its headers when only a configured width outgrows the table', () => {
+    // Wide enough for the default columns, not for a 600px title.
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(900);
+    try {
+      const { container } = render(EverythingTable, { rows: [row(1)], columnWidths: { title: 600 } });
+      const header = container.querySelector('.header-cell--title')!;
+      expect(header.classList).not.toContain('kit-sr-only');
+      expect(header.getAttribute('data-kit-width')).toBe('600');
+    } finally {
+      width.mockRestore();
+    }
+  });
+
   it('sorts by the Time header on wide screens and leaves no hidden button on a phone', async () => {
     const onTimeSort = vi.fn();
     const wide = render(EverythingTable, { rows: [row(1)], timeSort: 'asc', onTimeSort });
