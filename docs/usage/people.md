@@ -742,9 +742,10 @@ people, or **Clear selection** to start over.
    choose **Create group**.
 
 From the bar, this adds everyone selected, including people the filter hides. A
-message says how many were added and how many were already in the group. For 10
-seconds, its **Undo** takes out only the people just added. A group you made stays,
-even if that leaves it empty.
+message says how many were added and how many were already in the group. It stays
+until you use or close it, and its **Undo** takes out only the people just added.
+If you merge someone else into a person you just added, Undo takes out the merged
+person. A group you made stays, even if Undo leaves it empty.
 
 The selection stays, so you can add the same people to another group. You can add
 up to 500 people at once. Above that, the bar shows "Select up to 500 people to add

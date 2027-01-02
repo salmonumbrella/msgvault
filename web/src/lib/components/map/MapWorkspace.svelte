@@ -333,9 +333,10 @@
     {/if}
   </div>
   {#if adding}
-    <!-- The live selection, so that a second try leaves out people a reload dropped. -->
-    <AddToGroupDialog {client} people={adding === 'selection' ? selected : [adding]}
-      label={adding === 'selection' ? summary : adding.display_name}
+    <!-- Live people, so that a second try leaves out people a reload dropped. -->
+    {@const who = adding}
+    <AddToGroupDialog {client} people={who === 'selection' ? selected : everyone.filter((person) => person.id === who.id)}
+      label={who === 'selection' ? summary : who.display_name}
       onstale={() => void load()} onclose={() => (adding = null)} />
   {/if}
 </main>

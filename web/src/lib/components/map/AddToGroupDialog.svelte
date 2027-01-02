@@ -9,12 +9,13 @@
 
   // Module code, so Undo still works once the dialog and the Map are gone.
   function offerUndo(message: string, client: APIClient, group: PersonGroup, added: number[], tone?: FlashTone): void {
-    showFlash(message, { tone, durationMs: 10_000, action: { label: 'Undo', onclick: () => void undo(client, group, added) } });
+    // Stays until used or closed: this is the longest a timer can wait.
+    const durationMs = 2_147_483_647;
+    showFlash(message, { tone, durationMs, action: { label: 'Undo', onclick: () => void undo(client, group, added) } });
   }
 
   /** Takes out the people one addition put in, and nobody who was there before. */
   async function undo(client: APIClient, group: PersonGroup, added: number[]): Promise<void> {
-    let refusal = "Couldn't undo.";
     try {
       const { data, error } = await removePersonGroupMembers({ groupId: group.id }, { person_ids: added }, client);
       if (data) {
@@ -22,11 +23,15 @@
         showFlash(removed ? `Removed ${count(removed)} from ${group.name}` : `No one was removed from ${group.name}`);
         return;
       }
-      if (error?.error === 'person_group_not_found') refusal = GONE_GROUP;
+      if (error?.error === 'person_group_not_found') {
+        // Group IDs are never reused, so no later try could succeed.
+        showFlash(GONE_GROUP, { tone: 'danger' });
+        return;
+      }
     } catch {
       // No answer reads as any other failure.
     }
-    offerUndo(refusal, client, group, added, 'danger');
+    offerUndo("Couldn't undo.", client, group, added, 'danger');
   }
 </script>
 
@@ -70,10 +75,12 @@
     // Both read the query even with no groups: kit takes Enter only once an edit brings a new list.
     const matches = matchesWords(query);
     const typed = foldText(query.trim());
+    const exact = query.trim().toLowerCase();
+    const rank = (name: string) => Number(foldText(name) === typed) + Number(name.toLowerCase() === exact);
     return groups
       .filter((group) => matches([group.name]))
-      // The group with the typed name comes first, so that Enter takes it.
-      .sort((a, b) => Number(foldText(b.name) === typed) - Number(foldText(a.name) === typed))
+      // The group with the typed name comes first, so that Enter takes it, and accents count before they are dropped.
+      .sort((a, b) => rank(b.name) - rank(a.name))
       .map(({ name }) => ({ name, label: name }));
   });
 
@@ -98,6 +105,8 @@
     // Who was chosen, whatever becomes of the page while the requests are out.
     const ids = people.map((person) => person.id);
     let refusal = "Couldn't create the group.";
+    /** Says that this try made the group, should the addition then fail. */
+    let made = '';
     try {
       let group = groups.find((other) => other.name === name);
       let code: string | undefined;
@@ -105,6 +114,7 @@
         const created = await createPersonGroup({ name }, client);
         group = created.data;
         code = created.error?.error;
+        if (group) made = `Created ${group.name}. `;
       }
       if (group) {
         refusal = "Couldn't add to the group.";
@@ -121,7 +131,7 @@
     } catch {
       // No answer reads as any other failure.
     }
-    refused = refusal;
+    refused = made + refusal;
     writing = false;
     // The group may have just been made, or deleted elsewhere.
     void load();

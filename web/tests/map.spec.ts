@@ -684,7 +684,9 @@ test('adds a lasso selection to a new group and undoes it by keyboard', async ({
   await expect(addButton(page)).toBeFocused();
   await expect(selection(page)).toHaveText('3 selected');
 
-  await page.getByRole('button', { name: 'Undo' }).focus();
+  // Undo is a few presses on from Add to group: the rest of the bar, the map and its pins come first.
+  for (let press = 0; press < 5; press++) await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(flash(page, 'Removed 3 people from Walkers')).toBeVisible();
   expect(writes).toEqual([['create', 'Walkers'], ['add', [1, 2, 3]], ['remove', [1, 2, 3]]]);
