@@ -148,6 +148,23 @@ it('opens the next pair after a decision, else the previous, and focuses its hea
   expect(open()).toBe(3);
 });
 
+it.each(['Keep separate', 'Merge'])('decides one pair when %s is double-clicked, and another on a later click', async action => {
+  const { requests } = await show([savedPair(1, 11, 12, 'likely'), savedPair(2, 21, 22, 'likely'), savedPair(3, 31, 32, 'likely')]);
+  const decide = () => action === 'Merge' ? merge() : screen.getByRole<HTMLButtonElement>('button', { name: action });
+  await waitFor(() => expect(merge().disabled).toBe(false));
+  await fireEvent.click(decide(), { detail: 1 });
+  // The next pair's button is already under the pointer for the second click.
+  await waitFor(() => expect(merge().textContent).toContain('Merge into Person 21'));
+  await fireEvent.click(decide(), { detail: 2 });
+  expect(controller.pending?.candidate.id).toBe(1);
+  expect(open()).toBe(2);
+  expect(posts(requests)).toHaveLength(0);
+
+  await fireEvent.click(decide(), { detail: 1 });
+  await waitFor(() => expect(controller.pending?.candidate.id).toBe(2));
+  expect(posts(requests).length).toBeGreaterThan(0);
+});
+
 it('opens the first pair on a phone, and Back to list stays there through a reload', async () => {
   const archive = duplicateArchive({ rows: mixed() });
   controller = archive.controller;

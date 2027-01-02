@@ -69,6 +69,11 @@
     return "These two can't be merged here. You can still keep them separate.";
   }
 
+  /** The next pair's button lands under the pointer, so only a multi-click's first click decides. */
+  function decide(event: MouseEvent, decision: 'accept' | 'reject'): void {
+    if (event.detail < 2) void controller.queueDecision(candidate, decision);
+  }
+
   function holdEnter(event: KeyboardEvent): void {
     // A held Enter would click the next pair's button.
     if (event.repeat && event.key === 'Enter') event.preventDefault();
@@ -186,13 +191,13 @@
     <footer onkeydown={holdEnter}>
       <p class="armed" role="status">{controller.armed ? 'Check the differences, then press L again or Enter' : ''}</p>
       <div class="actions">
-        <Button ariaLabel="Keep separate" disabled={controller.submitting} onclick={() => void controller.queueDecision(candidate, 'reject')}>
+        <Button ariaLabel="Keep separate" disabled={controller.submitting} onclick={event => decide(event, 'reject')}>
           Keep separate{#if !narrow}<KbdBadge keys={formatShortcutKeys('h')} />{/if}
         </Button>
         <span class="merge" bind:this={mergeSlot}>
           <Button tone="info" surface={tier === 'check_carefully' ? 'outline' : 'solid'}
             ariaLabel={mergeLabel}
-            disabled={!controller.canMerge} onclick={() => void controller.queueDecision(candidate, 'accept')}>
+            disabled={!controller.canMerge} onclick={event => decide(event, 'accept')}>
             <span class="label">{mergeLabel}</span>{#if !narrow}<KbdBadge keys={formatShortcutKeys('l')} />{/if}
           </Button>
         </span>
