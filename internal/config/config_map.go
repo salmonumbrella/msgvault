@@ -31,8 +31,9 @@ func (m *MapConfig) validate() error {
 		return errors.New("[map] geocoder_url must start with https://, or with http:// for localhost or a private IP address, and must not contain a user name, password, query or fragment")
 	}
 	host, err := idna.Lookup.ToASCII(u.Hostname())
-	if err == nil && strings.TrimRight(host, ".") == "nominatim.openstreetmap.org" {
-		return errors.New("[map] nominatim.openstreetmap.org asks users not to send personal data; choose a private Nominatim or a provider that permits it")
+	host = strings.TrimRight(host, ".")
+	if err == nil && (host == "nominatim.openstreetmap.org" || host == "nominatim.osm.org") {
+		return fmt.Errorf("[map] %s asks users not to send personal data; choose a private Nominatim or a provider that permits it", u.Hostname())
 	}
 	if !m.GeocoderConsent {
 		return fmt.Errorf("[map] geocoder_url sends saved people's postal addresses to %s; set geocoder_consent = true to allow it", u.Host)

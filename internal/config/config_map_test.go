@@ -24,6 +24,7 @@ func TestMapGeocoderConfig(t *testing.T) {
 		{"ftp://localhost", true, "geocoder_url"},
 		{"https://user@geo.example", true, "geocoder_url"},
 		{"https://NOMINATIM.openstreetmap.org.:443", true, "personal data"},
+		{"https://nominatim.osm.org", true, "nominatim.osm.org"},
 		{"https://geo.example", true, ""},
 		{"http://localhost", true, ""},
 		{"http://[::1]", true, ""},

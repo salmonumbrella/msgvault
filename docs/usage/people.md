@@ -701,7 +701,7 @@ The response also lists the people it couldn't place. The usual causes are:
 
 With address lookups on, `lookup_pending` means the server hasn't answered yet.
 If it stays that way, check that the server is running and that the computer
-running msgvault can reach it. Check the daemon log for failed lookups.
+running msgvault can reach it.
 `lookup_not_found` means the server found nothing. Correct the address, or wait
 for msgvault to ask again after seven days.
 

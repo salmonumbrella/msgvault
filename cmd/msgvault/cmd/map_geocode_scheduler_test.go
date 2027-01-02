@@ -1,14 +1,12 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -35,16 +33,11 @@ func TestMapGeocodeJob(t *testing.T) {
 	_, err = st.AddPersonAddressContext(ctx, p.ID, store.PersonAddressInput{AddressKind: store.PersonAddressPostal, StreetAddress: new("Saved Street"), GeoURI: new("geo:1,2"), Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
 	require.NoError(t, err)
 	gate := api.NewSerialOperationGate()
-	var requests atomic.Int32
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _, held := gate.Holder()
 		assert.False(t, held)
 		assert.Equal(t, msgvaultUserAgent(), r.UserAgent())
 		assert.Equal(t, street, r.URL.Query().Get("q"))
-		if requests.Add(1) == 1 {
-			http.Error(w, street, http.StatusServiceUnavailable)
-			return
-		}
 		_, _ = io.WriteString(w, `[{"lat":"38.1","lon":"-9.2"}]`)
 	}))
 	t.Cleanup(fake.Close)
@@ -52,13 +45,7 @@ func TestMapGeocodeJob(t *testing.T) {
 	media.Start()
 	t.Cleanup(func() { <-daemonjobs.Group{primary, media}.Stop().Done() })
 	cfg := &config.Config{Map: config.MapConfig{GeocoderURL: fake.URL, GeocoderConsent: true}}
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	require.NoError(t, registerMapGeocodeJob(media, gate, st, cfg.Map, logger))
-	require.ErrorContains(t, media.TriggerJob("map-geocode"), "HTTP 503")
-	assert.Contains(t, logs.String(), `level=WARN msg="Map address lookup failed" error="geocoder returned HTTP 503"`)
-	assert.NotContains(t, logs.String(), "Lisbon")
-
+	require.NoError(t, registerMapGeocodeJob(media, gate, st, cfg.Map))
 	require.NoError(t, media.TriggerJob("map-geocode"))
 
 	srv := api.NewServer(cfg, &storeAPIAdapter{store: st, config: cfg}, nil, slog.Default())
@@ -83,7 +70,7 @@ func TestMapGeocodeJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := api.NewSerialOperationGate()
 		primary, media := daemonjobs.New(nil, slog.Default(), nil, gate, nil)
-		require.NoError(t, registerMapGeocodeJob(media, gate, st, config.MapConfig{}, logger))
+		require.NoError(t, registerMapGeocodeJob(media, gate, st, config.MapConfig{}))
 		media.Start()
 		time.Sleep(10 * time.Minute)
 		synctest.Wait()

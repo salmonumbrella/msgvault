@@ -3433,7 +3433,8 @@ centers. msgvault can't recall addresses the server already received.
 - **A hosted provider** works if it offers the Nominatim search API, allows
   personal data, and needs no API key. msgvault has no setting for a key and
   rejects one in the URL's query.
-- **OpenStreetMap's public server**, `nominatim.openstreetmap.org`, is refused.
+- **OpenStreetMap's public server** is refused under both names,
+  `nominatim.openstreetmap.org` and `nominatim.osm.org`.
   Its [usage policy](https://operations.osmfoundation.org/policies/nominatim/)
   asks people not to submit personal data, and a home address is personal data.
   The policy also limits bulk and repeated lookups.
