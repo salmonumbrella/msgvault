@@ -119,4 +119,19 @@ func TestSearch(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, places)
 	assert.Equal(t, "Lisbon, Lisbon, Portugal", places[0].Label)
+	places, err = Search("Sintra, Portugal")
+	require.NoError(t, err)
+	require.NotEmpty(t, places)
+	assert.Equal(t, Place{"Sintra, Lisbon, Portugal", 38.79848, -9.38809}, places[0])
+	places, err = Search("La Aguada, Venezuela")
+	require.NoError(t, err)
+	require.NotEmpty(t, places)
+	assert.Equal(t, Place{"La Aguada, Falcón, Venezuela", 11.27667, -69.46444}, places[0])
+	places, err = Search("Sarupathar, India")
+	require.NoError(t, err)
+	require.NotEmpty(t, places)
+	assert.Equal(t, Place{"Sarupathar, Assam, India", 26.19264, 93.86413}, places[0])
+	for _, p := range places[1:] {
+		assert.NotEqual(t, places[0].Label, p.Label)
+	}
 }

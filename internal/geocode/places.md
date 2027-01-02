@@ -12,6 +12,10 @@ download.
 go run ./cmd/gen-places cities1000.zip admin1CodesASCII.txt countryInfo.txt > places.tsv.gz
 ```
 
+GeoNames places Sintra in Portugal, La Aguada in Venezuela and one of its two
+Sarupathar entries in India far from the real towns. The command corrects those
+three positions.
+
 The compressed, tab-separated file starts with the codes and names of countries,
 then of their regions, such as states and provinces. Each town row holds the
 town's name, its country and region code, latitude, longitude and population.
