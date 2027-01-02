@@ -72,6 +72,29 @@ describe('NoteEntryList', () => {
     expect(screen.queryByText('No dated notes yet')).toBeNull();
   });
 
+  it('reviews a note, keeps the dialog through a reload, and refreshes after a save', async () => {
+    const item = { id: 1, decision: 'pending', proposal: { kind: 'category', value: 'Wine', quote: 'wine', quote_start: 0, quote_end: 4 } };
+    const capture = { id: 5, person_id: 7, entry_id: 2, status: 'proposed', dropped_count: 0, created_at: '2026-10-13T10:00:00Z', items: [item] };
+    const { client, calls } = fakeClient((call) => {
+      if (call.path === '/api/v1/people/7/note-captures') return Response.json({ captures: [capture] });
+      if (call.method === 'POST') return Response.json({ ...capture, status: 'reviewed', items: [{ ...item, decision: 'accepted', outcome: 'saved' }] });
+      return Response.json({ entries: [entry(2)], total_count: 1, people: [] });
+    });
+    const onProfileChanged = vi.fn();
+    const view = render(NoteEntryList, { client, personID: 7, refreshKey: '1', onProfileChanged });
+    await fireEvent.click(await screen.findByRole('button', { name: /^Actions for note from/ }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Capture details' }));
+    await view.rerender({ client, personID: 7, refreshKey: '2', onProfileChanged });
+    const reads = () => calls.filter((call) => call.path === '/api/v1/people/7/entries').length;
+
+    const save = await screen.findByRole('button', { name: 'Save selected (1)' });
+    const before = reads();
+    await fireEvent.click(save);
+
+    await waitFor(() => expect(onProfileChanged).toHaveBeenCalledOnce());
+    await waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
   it('reloads for a new refreshKey and keeps the composer text', async () => {
     let newest = 1;
     const { client } = fakeClient(() => Response.json({ entries: [entry(newest)], total_count: 1, people: [] }));

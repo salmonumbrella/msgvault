@@ -99,6 +99,12 @@
     if (outcome.ok) await Promise.all([savedProfile ? directory.refreshSelectedPerson() : undefined, onIdentityChange?.()]);
     return outcome;
   }
+  // Captured details can change the profile and what the People lists show of it. An open edit stays.
+  function refreshProfile(): void {
+    void savedProfile?.reload(false);
+    void directory.reloadFirstPage();
+    void controller.refreshList();
+  }
 </script>
 
 {#snippet files()}
@@ -166,7 +172,8 @@
   {/if}
   <div class="details" hidden={!details} data-scroll-pane {@attach overlayScrollbars({ axis: 'y' })}>
     {#if profileID !== null && details}
-      {#key profileID}{#if savedProfile}<NoteEntryList {client} personID={profileID} refreshKey={String(savedProfile.person?.revision)} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} />{/if}
+      {#key profileID}{#if savedProfile}<NoteEntryList {client} personID={profileID} refreshKey={String(savedProfile.person?.revision)} onOpenPerson={onOpenDirectoryPerson} {onAnnounce}
+        definitions={savedProfile.definitions} {onOpenSettings} onProfileChanged={refreshProfile} />{/if}
         <PersonDetails {onOpenMeeting} {sweepConfigured} {client} {directory} personID={profileID} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} {onOpenSettings} />{/key}
     {/if}
     {#if detail && !controller.detailMissing}

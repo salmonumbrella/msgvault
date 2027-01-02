@@ -3,17 +3,20 @@
   import { untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
   import { listPersonDayEntries } from '../../api/generated/api/api';
-  import type { DailyNoteEntry, NoteTarget } from '../../api/generated/models';
+  import type { AttributeDefinition, DailyNoteEntry, NoteTarget } from '../../api/generated/models';
   import { errorMessage } from '../../api/session.svelte';
   import { dayHeading } from '../../timeline/format';
   import EmptyLine from '../common/EmptyLine.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
   import DetailSection from '../people/DetailSection.svelte';
+  import NoteCaptureReview from './NoteCaptureReview.svelte';
   import NoteComposer, { savingNotes } from './NoteComposer.svelte';
   import NoteEntryCard from './NoteEntryCard.svelte';
 
-  let { client, personID, refreshKey = '', onOpenPerson, onAnnounce }:
-    { client: APIClient; personID: number; refreshKey?: string; onOpenPerson?: (id: number) => void; onAnnounce?: (message: string) => void } = $props();
+  let { client, personID, refreshKey = '', onOpenPerson, onAnnounce, definitions = [], onOpenSettings, onProfileChanged }: {
+    client: APIClient; personID: number; refreshKey?: string; onOpenPerson?: (id: number) => void; onAnnounce?: (message: string) => void;
+    definitions?: AttributeDefinition[]; onOpenSettings?: (category?: string) => void; onProfileChanged?: () => void;
+  } = $props();
 
   const PAGE = 20;
   const months = monthLabels('long');
@@ -23,6 +26,8 @@
   let loading = $state(true);
   let failure = $state<{ details: string; retry: () => void }>();
   let generation = 0;
+  /** The note whose suggestions are open, held here so a reload of the list keeps the dialog. */
+  let reviewing = $state<number>();
 
   /** Entries arrive newest first, so a heading goes wherever the title changes. */
   const titles = $derived.by(() => {
@@ -65,14 +70,14 @@
 </script>
 
 <DetailSection title="Dated notes">
-  <NoteComposer {client} {personID} {onAnnounce} />
+  <NoteComposer {client} {personID} {onAnnounce} onCapture={(id) => reviewing = id} />
   <div class="list">
     {#if failure}<InlineNotice message="Couldn't load dated notes" details={failure.details || undefined} actionLabel="Retry" onaction={failure.retry} />{/if}
     {#if entries.length}
       <div>
         {#each entries as entry, index (entry.id)}
           {#if titles[index] !== titles[index - 1]}<h4>{titles[index]}</h4>{/if}
-          <NoteEntryCard {client} {personID} {entry} {people} {onOpenPerson} onChanged={() => void load()}
+          <NoteEntryCard {client} {personID} {entry} {people} {onOpenPerson} onChanged={() => void load()} onCapture={(id) => reviewing = id}
             label={dayHeading(entry.local_date, entry.local_date.slice(0, 4)).replace(/ (?=\d)/, '\u00a0')} />
         {/each}
       </div>
@@ -82,6 +87,10 @@
     {:else if entries.length < total && !failure}<div><Button label="Show more" disabled={loading} onclick={() => void load(true)} /></div>{/if}
   </div>
 </DetailSection>
+{#if reviewing !== undefined}
+  <NoteCaptureReview {client} {personID} entryID={reviewing} {definitions} {onOpenSettings} onClose={() => reviewing = undefined}
+    onSaved={() => { void load(); onProfileChanged?.(); }} />
+{/if}
 
 <style>
   .list { display: flex; min-width: 0; flex-direction: column; gap: var(--space-section); margin-top: var(--space-pane); }
