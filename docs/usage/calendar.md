@@ -337,10 +337,11 @@ event.
 
 If Google returns only part of an event's guest list, msgvault refuses
 `--add-attendee`, including on a dry run. Google replaces the whole guest list
-on an update, so the guests it left out could be removed. msgvault also refuses
-a `--scope future` update that would split the series without `--attendees`,
-because the new series would be missing those guests. Make the change in Google
-Calendar instead. `--scope future` deletes still work.
+on an update, so the guests it left out could be removed. Add the guest in
+Google Calendar instead. msgvault also refuses a `--scope future` update that
+would copy the partial list to a new series. Pass the whole guest list with
+`--attendees`, or make the change in Google Calendar. `--scope future` deletes
+still work.
 
 Pass `--dry-run` to run the live reads and permission checks and get a plan
 without changing Google or your archive. Pass `--read-only` to reject every
