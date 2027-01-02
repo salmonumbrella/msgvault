@@ -1016,9 +1016,9 @@ options.
 - `--json` outputs one JSON result.
 
 `draft-edit` keeps the priority and read receipt settings in your draft.
-Use `--validate-only` to check for other settings the edit can't keep.
-This leaves the draft unchanged. The preview and the saved edit both name
-the affected headers. The warning skips server headers such as `Received`.
+Use `--validate-only` to check for other settings the edit can't keep. The
+preview and the saved edit both name the affected headers. The warning skips
+server headers such as `Received`.
 
 IMAP `draft-edit` copies the star and tags. If the server rejects the tagged
 draft, msgvault saves it without tags and lists each lost tag. Both

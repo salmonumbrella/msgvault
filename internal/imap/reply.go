@@ -616,10 +616,8 @@ func BuildDraftReplacement(currentRaw []byte, body string, now time.Time, messag
 	if richType != "" {
 		return renderRichDraft(envelope, body, now, currentRaw, message.Body, richType, richParams)
 	}
-	lost, err := envelope.Routing.copyOtherHeaders(true)
-	if err != nil {
-		return ReplyDraft{}, err
-	}
+	// The plain text writer formats the thread headers.
+	lost := envelope.Routing.copyOtherHeaders("In-Reply-To", "References")
 	draft, err := renderPlainTextDraft(envelope, body, now)
 	draft.LostHeaders = lost
 	return draft, err
@@ -694,33 +692,25 @@ func parseDraftRouting(header mail.Header, currentRaw []byte) (draftRouting, err
 	return routing, nil
 }
 
-func (r *draftRouting) copyOtherHeaders(skipThread bool) ([]string, error) {
+func (r *draftRouting) copyOtherHeaders(skip ...string) []string {
 	var lost []string
 	for it := r.fields.Fields(); it.Next(); {
 		name := it.Key()
-		if dropsDraftHeader(name) {
+		if dropsDraftHeader(name) || slices.Contains(skip, name) {
 			continue
 		}
 		switch name {
 		case "From", "To", "Cc", "Bcc", "Sender", "Reply-To", "Subject", "Mime-Version", forwardMarkerHeader:
 			continue
-		case "In-Reply-To", "References":
-			if skipThread {
-				continue // The plain text writer formats these headers.
-			}
 		}
-		field, err := it.Raw()
-		if err != nil {
-			return nil, fmt.Errorf("read draft %s header: %w", name, err)
-		}
-		if validHeaderValue(unfoldDraftHeader.Replace(string(field))) {
+		if field, err := it.Raw(); err == nil && validHeaderValue(unfoldDraftHeader.Replace(string(field))) {
 			r.raw = append(r.raw, field...)
 		} else {
 			lost = append(lost, name)
 		}
 	}
 	slices.Sort(lost)
-	return slices.Compact(lost), nil
+	return slices.Compact(lost)
 }
 
 func (r *draftRouting) writeHeaders(raw *bytes.Buffer) {

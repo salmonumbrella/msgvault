@@ -471,8 +471,7 @@ mapped safely are rejected. `--body=` sets an empty body. An edit keeps the From
 Sender, To, Cc, Bcc, Reply-To, Subject, In-Reply-To, and References headers.
 It also keeps the priority and read receipt settings. Use `--validate-only`
 to check for other settings the edit can't keep.
-
-The edit copies the star and tags. If the server rejects the tagged draft, msgvault
+It copies the star and tags. If the server rejects the tagged draft, msgvault
 saves it without tags and lists each lost tag. Both `draft-edit` and
 `draft-recover` report a missing star (`\Flagged`) or tags and list any flags
 they can't check as unverified.

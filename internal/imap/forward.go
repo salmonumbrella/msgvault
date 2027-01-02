@@ -431,10 +431,7 @@ func BuildIMAPDraftReplacement(currentRaw []byte, body string, now time.Time, me
 	if !validHeaderValue(subject) {
 		return ReplyDraft{}, errors.New("invalid draft Subject header")
 	}
-	lost, err := routing.copyOtherHeaders(false)
-	if err != nil {
-		return ReplyDraft{}, err
-	}
+	lost := routing.copyOtherHeaders()
 	var raw bytes.Buffer
 	writeForwardHeaders(&raw, from[0], to, cc, bcc, routing, subject, messageID, now, boundary)
 	raw.Write(newBody)

@@ -49,10 +49,7 @@ func Check(in Input) Result {
 		r.Warnings = append(r.Warnings, Warning{Code: CodeUnresolvedPlaceholder, Severity: severity, Span: &Span{start, end}, Message: "The text contains a template placeholder."})
 	}
 	if len(in.LostHeaders) > 0 {
-		r.Warnings = append(r.Warnings, Warning{
-			Code: CodeHeadersNotKept, Severity: "warn",
-			Message: "This edit doesn't keep these headers: " + strings.Join(in.LostHeaders, ", ") + ".",
-		})
+		r.Warnings = append(r.Warnings, Warning{Code: CodeHeadersNotKept, Severity: "warn", Message: "This edit doesn't keep these headers: " + strings.Join(in.LostHeaders, ", ") + "."})
 	}
 	return r
 }

@@ -998,12 +998,10 @@ func (a *storeAPIAdapter) runCLIGmailDraftLifecycle(
 		matched := false
 		if recovered {
 			status = "recovered"
-			if intent.Operation == api.DraftEdit {
-				replacement, buildErr := imaplib.BuildIMAPDraftReplacement(originalRaw, intent.Body, time.Now(), "")
-				matched = buildErr == nil && replacement.Parsed.BodyText == parsed.BodyText
-				if matched {
-					intent.lint = draftlint.Check(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement))
-				}
+			replacement, buildErr := imaplib.BuildIMAPDraftReplacement(originalRaw, intent.Body, time.Now(), "")
+			matched = intent.Operation == api.DraftEdit && buildErr == nil && replacement.Parsed.BodyText == parsed.BodyText
+			if matched {
+				intent.lint = draftlint.Check(emailDraftLintInput(draftEditLintKind(replacement.Raw), intent.Body, replacement))
 			}
 		}
 		output, outputErr := a.gmailDraftLifecycleOutput(evidenceCtx, adopted, status, &gmailDraftLifecycleObservation{
