@@ -1254,21 +1254,23 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *w
 
 	// A chat that was empty when backfilled has Done set but no incremental
 	// cursor; re-walk it from scratch (cheap) so its first messages are seen.
-	// With a saved cursor, fetch newer messages before resuming older history.
+	// An unfinished walk that already has a Newest cursor (resumed backfill,
+	// resumed keep-history walk, or re-anchored unfinished chat) fetches newer
+	// messages and refreshes archived replies before continuing older history.
 	fetchErrsBefore := sum.FetchErrors
-	// Resume unfinished history before rechecking edits. The same reaction
-	// events can spend the entire limit on every recheck and stall backfill.
-	resumesHistory := cs.Newest != "" && cs.walkUnfinished()
+	// A keep-history walk continues before the recheck of recent messages, which
+	// can use up a run's limit every time and would then hold the walk back.
+	resumesKeepHistory := cs.Done && cs.walkUnfinished()
 	if cs.Newest != "" {
 		reconcileCutoff = cs.saveRecheckFrom(reconcileCutoff)
 		err = imp.incrementalChat(ctx, cc, sum)
-		if err == nil && !sum.Stopped && !cc.limitReached() && !resumesHistory {
+		if err == nil && !sum.Stopped && !cc.limitReached() && !resumesKeepHistory && (cs.Done || sum.FetchErrors == fetchErrsBefore) {
 			err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
 		}
 	}
 	if (cs.walkUnfinished() || cs.Newest == "") && err == nil && !sum.Stopped && !cc.limitReached() && sum.FetchErrors == fetchErrsBefore {
 		err = imp.backfillChat(ctx, cc, state, sum)
-		if resumesHistory && err == nil && !sum.Stopped && !cc.limitReached() && sum.FetchErrors == fetchErrsBefore {
+		if resumesKeepHistory && err == nil && !sum.Stopped && !cc.limitReached() && sum.FetchErrors == fetchErrsBefore {
 			err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
 		}
 	}
