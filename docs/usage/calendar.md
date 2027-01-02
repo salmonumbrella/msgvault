@@ -328,15 +328,17 @@ Set either rule on the Gmail source to block guest notifications from every
 calendar on that Google account, even before the first calendar sync.
 Set it on a calendar source to block notifications from just that calendar.
 
-If Google returns an incomplete guest list, msgvault refuses `--add-attendee`
-even on a dry run because adding a guest could remove guests Google left out.
-
 Guest changes, RSVPs, and edits, deletes, or moves of events with guests require
 `invite_calendars` as well as `write_calendars`. For `--scope all`, guests that
 only single occurrences have count as well. Moving an event also checks
 roles and permissions on both calendars. The `respond` command changes only the
 attendee marked as self by Google, and organizers can't respond to their own
 event.
+
+If Google returns only part of an event's guest list, msgvault refuses
+`--add-attendee`, including on a dry run. Google replaces the whole guest list
+on an update, so the guests it left out could be removed. Add the guest in
+Google Calendar instead.
 
 Pass `--dry-run` to run the live reads and permission checks and get a plan
 without changing Google or your archive. Pass `--read-only` to reject every
