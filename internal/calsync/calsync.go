@@ -53,7 +53,8 @@ type Options struct {
 	Calendars []string
 	// AllCalendars also discovers reader/freeBusyReader calendars.
 	AllCalendars bool
-	// MinAccessRole filters both registered and newly discovered calendars.
+	// MinAccessRole filters both registered and newly discovered calendars
+	// unless Calendars or AllCalendars is set.
 	MinAccessRole string
 	// TimeMin/TimeMax bound a full sync (RFC3339). Full-sync only; ignored on
 	// incremental (the API rejects them with a syncToken).

@@ -261,9 +261,9 @@ when you name them. Besides `--full`, the options `--all-calendars`,
 registers only calendars you own or can write to, unless you pass
 `--all-calendars` or `--min-access-role`.
 
-To sync fewer calendars, pass `--calendar` or `--min-access-role`. To narrow
-scheduled syncs, and manual ones without `--calendar`, list the calendar IDs in
-`calendars` in the `[[gcal]]` entry.
+To sync fewer calendars, pass `--calendar` or, when none are named,
+`--min-access-role`. To narrow scheduled syncs, and manual ones without
+`--calendar`, list the calendar IDs in `calendars` in the `[[gcal]]` entry.
 
 | Flag | Description |
 |---|---|
