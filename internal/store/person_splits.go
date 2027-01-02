@@ -2339,15 +2339,15 @@ func priorPersonMergeJournalMatchesSplitOriginal(
 	spec personmerge.TableSpec,
 	current personSplitJournalRow,
 ) (bool, error) {
+	if !prior.postMergeJSON.Valid || prior.postMergeJSON.String == "" {
+		return false, nil
+	}
 	if prior.originalRowID.Valid && current.originalRowID.Valid &&
 		prior.originalRowID.Int64 == current.originalRowID.Int64 {
 		return true, nil
 	}
 	if prior.originalKey == current.originalKey {
 		return true, nil
-	}
-	if !prior.postMergeJSON.Valid || prior.postMergeJSON.String == "" {
-		return false, nil
 	}
 	var post personmerge.Row
 	if err := json.Unmarshal([]byte(prior.postMergeJSON.String), &post); err != nil {

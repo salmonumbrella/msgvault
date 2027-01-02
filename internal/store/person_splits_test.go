@@ -333,13 +333,7 @@ func TestSplitPersonMerge_ChainedFactPinHistory(t *testing.T) {
 	addSplitPinEvent(t, st, third.ID, notes, true, "third")
 	addSplitPinEvent(t, st, f.survivor.ID, notes, true, "first")
 	addSplitPinEvent(t, st, f.survivor.ID, notes, false, "first-unpin")
-	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: third.ID, AbsorbedID: f.survivor.ID,
-		ExpectedSurvivorRevision: third.Revision,
-		ExpectedAbsorbedRevision: f.survivor.Revision,
-		IdempotencyKey:           "merge-again", Actor: "test",
-	})
-	require.NoError(err)
+	merged := mergeSplitFixtureAgain(t, f, third)
 	pins, err := st.ListPersonFactPinsContext(ctx, third.ID)
 	require.NoError(err)
 	require.Len(pins, 2)
@@ -348,8 +342,47 @@ func TestSplitPersonMerge_ChainedFactPinHistory(t *testing.T) {
 	}
 	addSplitPinEvent(t, st, third.ID, channel, false, "after-merge")
 
+	earlier := undoChainedPersonMerges(t, f, merged)
+	assert.Equal(t, []string{"initial", "unpin", "repin"}, splitPinHistory(t, st, earlier.NewPerson.ID))
+	assert.Equal(t, []string{"first", "first-unpin"}, splitPinHistory(t, st, earlier.SourcePerson.ID))
+	assert.Equal(t, []string{"third", "after-merge"}, splitPinHistory(t, st, third.ID))
+}
+
+func TestSplitPersonMerge_ReusedPinEventIDs(t *testing.T) {
+	f := newPersonSplitFixtureWithAbsorbedSetup(t, func(st *store.Store, absorbed *store.Person) {
+		addSplitPinEvent(t, st, absorbed.ID, store.AttributeUniversalIDPrimaryChannel, true, "alice-pin")
+		addSplitPinEvent(t, st, absorbed.ID, store.AttributeUniversalIDPrimaryChannel, false, "alice-unpin")
+	})
+	st := f.store
+	// SQLite can reuse the IDs freed when the first merge removed Alice's unpinned history.
+	addSplitPinEvent(t, st, f.survivor.ID, store.AttributeUniversalIDNotes, true, "bo-pin")
+	addSplitPinEvent(t, st, f.survivor.ID, store.AttributeUniversalIDNotes, false, "bo-unpin")
+	third := storetest.MustPromotedPerson(t.Context(), t, st, "carol@example.com", "Carol")
+	merged := mergeSplitFixtureAgain(t, f, third)
+	earlier := undoChainedPersonMerges(t, f, merged)
+	assert.Equal(t, []string{"alice-pin", "alice-unpin"}, splitPinHistory(t, st, earlier.NewPerson.ID))
+	assert.Equal(t, []string{"bo-pin", "bo-unpin"}, splitPinHistory(t, st, earlier.SourcePerson.ID))
+}
+
+func mergeSplitFixtureAgain(t *testing.T, f personSplitFixture, third *store.Person) *store.PersonMergeResult {
+	t.Helper()
+	merged, err := f.store.MergePersonsContext(t.Context(), store.PersonMergeRequest{
+		SurvivorID: third.ID, AbsorbedID: f.survivor.ID,
+		ExpectedSurvivorRevision: third.Revision,
+		ExpectedAbsorbedRevision: f.survivor.Revision,
+		IdempotencyKey:           "merge-again", Actor: "test",
+	})
+	require.NoError(t, err)
+	return merged
+}
+
+func undoChainedPersonMerges(t *testing.T, f personSplitFixture, merged *store.PersonMergeResult) *store.PersonSplitResult {
+	t.Helper()
+	require := require.New(t)
+	ctx := t.Context()
+	st := f.store
 	later, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
-		SourcePersonID: third.ID, MergeID: merged.Merge.ID,
+		SourcePersonID: merged.Person.ID, MergeID: merged.Merge.ID,
 		ParticipantIDs: f.survivor.ParticipantIDs, ExpectedSourceRevision: merged.Person.Revision,
 		IdempotencyKey: "undo-second", Actor: "test",
 	})
@@ -362,13 +395,13 @@ func TestSplitPersonMerge_ChainedFactPinHistory(t *testing.T) {
 	})
 	require.NoError(err)
 	require.True(earlier.ExactReversal)
-	history := func(personID int64) []string {
-		return dbtest.QueryStrings(t, st.DB(), st.Rebind(`SELECT actor FROM person_fact_pin_events
-			WHERE person_id = ? ORDER BY id`), personID)
-	}
-	assert.Equal(t, []string{"initial", "unpin", "repin"}, history(earlier.NewPerson.ID))
-	assert.Equal(t, []string{"first", "first-unpin"}, history(earlier.SourcePerson.ID))
-	assert.Equal(t, []string{"third", "after-merge"}, history(third.ID))
+	return earlier
+}
+
+func splitPinHistory(t *testing.T, st *store.Store, personID int64) []string {
+	t.Helper()
+	return dbtest.QueryStrings(t, st.DB(), st.Rebind(`SELECT actor FROM person_fact_pin_events
+		WHERE person_id = ? ORDER BY id`), personID)
 }
 
 func TestMergePersons_UnlinkedAddresses(t *testing.T) {
