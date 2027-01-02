@@ -570,9 +570,11 @@ next Tuesday". You can save it with a note or on its own. A note and its
 follow-up are saved together: if one can't be saved, neither is, and your text
 stays in the boxes. See [Follow up with someone](#follow-up-with-someone).
 
-To avoid retyping details from a note, let a provider you choose
-[suggest them for the profile](people-automation.md#capture-details-from-a-note).
-You accept or reject each suggestion before anything is saved.
+To avoid retyping details from a note, select **Capture details** after you save
+it, or later from its menu. A provider you choose suggests details for the
+profile, and you review them before anything is saved. See
+[Capture details from a note](people-automation.md#capture-details-from-a-note)
+for setup and cost.
 
 ## Record employment and relationships
 

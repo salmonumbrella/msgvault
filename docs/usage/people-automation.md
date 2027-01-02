@@ -269,8 +269,8 @@ person embeddings or external enrichment.
 On unreleased `main`, you can turn a [dated note](people.md#keep-dated-notes)
 into profile details. Your people provider reads one note and suggests what to
 save, quoting the note's exact words for each suggestion. Nothing is saved to
-the profile until you accept it. Capture works from the command line and the
-[API](../api-server.md#note-captures).
+the profile until you accept it. Review the suggestions on the person's page,
+from the command line, or through the [API](../api-server.md#note-captures).
 
 ### Allow a provider to read your notes
 
@@ -282,9 +282,9 @@ allow sensitive text, and its dates must include the note's date.
   `person provider add`, pass `--source authored_note` and
   `--allow-sensitive`. Then check the provider, grant consent, and select it as
   described in [Configure a provider](#configure-a-provider).
-- **Existing provider:** use `person provider set` on the daemon host. The
-  `--source` list replaces the old one, so repeat every source you want to
-  keep:
+- **Existing provider:** Settings can't change its sources, so use
+  `person provider set` on the daemon host. The `--source` list replaces the
+  old one, so repeat every source you want to keep:
 
 ```bash
 msgvault person provider set glm --source conversation_text \
@@ -304,6 +304,33 @@ or meeting text again, but you can drop a brief with
 `msgvault person brief reject <person-id>`.
 
 ### Capture and review
+
+1. Open a saved person in **People → Details**. Select **Capture details**
+   beside **Note saved** right after you save a note, or in the menu of any note
+   under **Dated notes**.
+2. Wait while the provider reads the note, which can take a few minutes. You can
+   close the dialog, but keep the page open: reloading it cancels the read.
+3. Check each suggestion against the quoted words. Correct a value or date, and
+   clear the checkbox of anything you don't want. Suggestions start selected,
+   except those under **People mentioned**: pick the saved person a name refers
+   to, or leave it cleared.
+4. Select **Save selected**. This saves what is selected and dismisses the rest.
+   With nothing selected, the button is **Dismiss all**.
+
+Each suggestion then shows whether it was saved. To decide later, close the
+dialog without saving. The suggestions stay, but your edits and choices in the
+dialog don't.
+
+### What a read costs
+
+Each read is one request to your provider, or two if its first answer is
+invalid. Both count toward your
+[people budgets](../configuration.md#peoplesweepbudgets), and a failed read can
+count too. On the page, suggestions you haven't decided on reopen without a new
+read, unless the note changed. After you save or dismiss them, **Capture
+details** reads the note again.
+
+### Use the command line
 
 1. Find the note's ID. The timeline shows it beside each note, such as
    `[note:42]`:
@@ -340,10 +367,10 @@ to see all recent captures for person 7. Add `--json` for JSON output.
 
 Each saved field, date, category, and reminder records which note it came from.
 
-`now` shows the value the profile had when you captured the note. Accepting
-replaces a birthday or a field that holds one value, and the old value stays in
-history. Other dates, categories, and fields that hold several values gain an
-entry. Relative dates in reminders count from the note's date. If msgvault
+In the output, `now` shows the value the profile had when you captured the note.
+Accepting replaces a birthday or a field that holds one value, and the old value
+stays in history. Other dates, categories, and fields that hold several values
+gain an entry. Relative dates in reminders count from the note's date. If msgvault
 left out suggestions, such as those whose quote isn't in the note, the output
 says how many.
 
@@ -354,10 +381,10 @@ profile fields the provider can suggest, with their descriptions and choices.
 Names you mentioned in the note are part of its text. Your other notes,
 messages, and the profile's current values are not sent.
 
-If the provider's answer is invalid, msgvault asks it once more. Both requests
-count toward your [people budgets](../configuration.md#peoplesweepbudgets).
-
 ### If something changed
+
+On the page, select **Read again** when it appears. The command line and API
+report these states:
 
 - **You edited the note, or its linked people changed:** the capture becomes
   `stale`. You can still reject items, but accepting one saves nothing. Capture
