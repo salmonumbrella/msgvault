@@ -386,6 +386,19 @@ func (s *Store) mergePersonsOnce(
 				return err
 			}
 		}
+		// A declared value can pin a field without an event. Give it one
+		// before capture so both the merge and its undo carry the pin.
+		pins, err := s.listPersonFactPinsTx(ctx, tx, absorbed.ID)
+		if err != nil {
+			return err
+		}
+		for _, pin := range pins {
+			if pin.Pinned && pin.EventID == nil {
+				if _, err := s.appendPersonFactPinEventTx(ctx, tx, absorbed.ID, pin.Target, true, request.Actor); err != nil {
+					return err
+				}
+			}
+		}
 		snapshot, err := personmerge.Capture(ctx, tx, survivor.ID, absorbed.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrPersonNotFound
