@@ -1262,20 +1262,15 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *w
 	// resumed keep-history walk, or re-anchored unfinished chat) fetches newer
 	// messages and refreshes archived replies before continuing older history.
 	fetchErrsBefore := sum.FetchErrors
-	// A keep-history walk continues before the recheck of recent messages.
-	resumesKeepHistory := cs.Done && cs.walkUnfinished()
 	if cs.Newest != "" {
 		reconcileCutoff = cs.saveRecheckFrom(reconcileCutoff)
 		err = imp.incrementalChat(ctx, cc, sum)
-		if err == nil && !sum.Stopped && !cc.limitReached() && !resumesKeepHistory && (cs.Done || sum.FetchErrors == fetchErrsBefore) {
+		if err == nil && !sum.Stopped && !cc.limitReached() && (cs.Done || sum.FetchErrors == fetchErrsBefore) {
 			err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
 		}
 	}
 	if (cs.walkUnfinished() || cs.Newest == "") && err == nil && !sum.Stopped && !cc.limitReached() && sum.FetchErrors == fetchErrsBefore {
 		err = imp.backfillChat(ctx, cc, state, sum)
-		if resumesKeepHistory && err == nil && !sum.Stopped && !cc.limitReached() && sum.FetchErrors == fetchErrsBefore {
-			err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
-		}
 	}
 	if err != nil {
 		return sum.MessagesProcessed - before, tailProbeComplete, err
@@ -2314,7 +2309,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			existing[id] = stored.ID
 		}
 		reachedCutoff := false
-		savedBefore := sum.MessagesAdded + sum.MessagesUpdated
+		var charged int64
 		for i := range page.Items {
 			m := &page.Items[i]
 			if m.Timestamp.Before(cutoff) {
@@ -2324,7 +2319,8 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			if !cc.ownsMessage(m) {
 				continue
 			}
-			if prior, ok := archived[m.ID]; ok {
+			prior, ok := archived[m.ID]
+			if ok {
 				unchanged, err := imp.matchesArchive(ctx, cc, m, prior)
 				if err != nil {
 					return err
@@ -2339,7 +2335,7 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 					sum.MessagesUnchanged++
 					continue
 				}
-			} else if !insertFloor.IsZero() && m.Timestamp.Before(insertFloor) {
+			} else if !persistsMessageRow(m) || (!insertFloor.IsZero() && m.Timestamp.Before(insertFloor)) {
 				// Do not insert unknown messages predating the re-anchor floor
 				// (such as unarchived messages skipped by keep-history); existing
 				// archived rows above still refresh across the full recheck window.
@@ -2348,19 +2344,23 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			// Targets in this window are re-persisted when they change,
 			// refreshing their embedded reactions[], so REACTION events need
 			// no refetch.
+			before := sum.MessagesProcessed
 			if err := imp.processMessageWithExisting(ctx, cc, m, false, existing, sum); err != nil {
 				if errors.Is(err, errRetryPage) {
 					return nil
 				}
 				return err
 			}
+			// Each recheck starts at the newest page. Retrying an unchanged
+			// message's download or write must not spend the limit again.
+			if !ok || !sameJSON(prior.Raw, m.Raw) {
+				charged += sum.MessagesProcessed - before
+			}
 			if sum.Stopped {
 				return nil
 			}
 		}
-		// Each recheck starts at the newest page. Charging for skipped events
-		// could spend the limit on the same events every run.
-		cc.chargeBudget(int(sum.MessagesAdded + sum.MessagesUpdated - savedBefore))
+		cc.chargeBudget(int(charged))
 		if cc.opts.stopRequested() {
 			sum.Stopped = true
 			return nil
@@ -2450,7 +2450,7 @@ func (imp *Importer) matchesArchive(ctx context.Context, cc *chatScope, m *wire.
 	// A deletion leaves the last live JSON intact, so a returning message
 	// can match it while still needing its tombstone cleared.
 	if prior.DeletedFromSourceAt.Valid {
-		return false, nil
+		return m.IsDeleted, nil
 	}
 	if _, unfinished := cc.cs.Unfinished[m.ID]; unfinished || !persistsMessageRow(m) || !sameJSON(prior.Raw, m.Raw) {
 		return false, nil

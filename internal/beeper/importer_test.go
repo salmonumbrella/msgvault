@@ -1074,15 +1074,7 @@ func TestImportLimitedProgress(t *testing.T) {
 		ch.Msgs[0].Mentions = []string{"@me:beeper.local"}
 		mine := &ch.Msgs[43]
 		mine.IsSender, mine.SenderID, mine.SenderName = true, "@me:beeper.local", "Test User"
-		f.AddChat(ch)
-		imp, st, done := coldPolicyImporter(t, f)
-		defer done()
-		settings := conversationpolicy.RecommendedSettings()
-		settings.Overrides = []conversationpolicy.Override{{
-			SourceType: "beeper", SourceIdentifier: "signal", ConversationID: chatID, Tier: conversationpolicy.Stub,
-		}}
-		_, err := st.ConfigureConversationPolicy(t.Context(), settings, now)
-		require.NoError(t, err)
+		imp, st := newStubImporter(t, f, ch)
 
 		for range 3 {
 			_, err := imp.Import(t.Context(), opts)
@@ -1114,6 +1106,62 @@ func TestImportLimitedProgress(t *testing.T) {
 		require.NotNil(t, cs)
 		assert.False(t, cs.walkUnfinished())
 		assert.Empty(t, cs.RecheckFrom)
+	})
+
+	t.Run("failed downloads", func(t *testing.T) {
+		f := beepertest.New(t)
+		f.PageSize = 2
+		ch := budgetTestChat(chatID, 5, now.Add(-time.Hour))
+		for i := 3; i < len(ch.Msgs); i++ {
+			id := fmt.Sprintf("mxc://beeper.local/photo%d", i)
+			ch.Msgs[i].Attachments = []map[string]any{{"id": id, "type": "img", "mimeType": "image/png", "fileName": "photo.png"}}
+			f.SetAssetError(id, http.StatusBadGateway, "Media not found")
+		}
+		f.AddChat(ch)
+		imp, _, done := newTestImporter(t, f)
+		defer done()
+		mediaOpts := mediaImportOptions(t)
+		mediaOpts.Limit = 2
+		for range 3 {
+			f.ResetRequests()
+			_, err := imp.Import(t.Context(), mediaOpts)
+			require.NoError(t, err)
+			require.Len(t, assetRequests(f), mediaOpts.Limit)
+		}
+		assert.Equal(t, len(ch.Msgs), countBeeperMessages(t, imp))
+	})
+
+	t.Run("deletions before edit", func(t *testing.T) {
+		f := beepertest.New(t)
+		f.PageSize = 2
+		ch := budgetTestChat(chatID, 7, now.Add(-time.Hour))
+		f.AddChat(ch)
+		imp, st, done := newTestImporter(t, f)
+		defer done()
+		limited := ImportOptions{AccountID: "signal", NoMedia: true}
+		_, err := imp.Import(t.Context(), limited)
+		require.NoError(t, err)
+		ch.Msgs[0].Text = "edited"
+		for i := 1; i < len(ch.Msgs); i++ {
+			ch.Msgs[i].IsDeleted = true
+		}
+		deleted := func() int {
+			t.Helper()
+			var n int
+			require.NoError(t, st.DB().QueryRowContext(t.Context(),
+				"SELECT COUNT(*) FROM messages WHERE deleted_from_source_at IS NOT NULL").Scan(&n))
+			return n
+		}
+		limited.Limit = 2
+		_, err = imp.Import(t.Context(), limited)
+		require.NoError(t, err)
+		require.LessOrEqual(t, deleted(), limited.Limit+f.PageSize)
+		for range 3 {
+			_, err := imp.Import(t.Context(), limited)
+			require.NoError(t, err)
+		}
+		assert.Equal(t, len(ch.Msgs)-1, deleted())
+		requireArchivedSnippet(t, st, ch.Msgs[0].ID, "edited")
 	})
 
 	t.Run("edit behind reactions", func(t *testing.T) {

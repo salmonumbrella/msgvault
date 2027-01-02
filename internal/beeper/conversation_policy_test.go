@@ -410,20 +410,20 @@ func TestBeeperGrownRoomIsDemotedBeforeMessageFirstVisit(t *testing.T) {
 	assertions.NotEqual(existing, member, "a grown room's listing must not merge the mentioned member")
 }
 
+func newStubImporter(t *testing.T, f *beepertest.Server, chat *beepertest.Chat) (*Importer, *store.Store) {
+	t.Helper()
+	f.AddChat(chat)
+	imp, st, closeServer := coldPolicyImporter(t, f)
+	t.Cleanup(closeServer)
+	settings := conversationpolicy.RecommendedSettings()
+	settings.Overrides = []conversationpolicy.Override{{SourceType: "beeper", SourceIdentifier: "signal", ConversationID: chat.ID, Tier: conversationpolicy.Stub}}
+	_, err := st.ConfigureConversationPolicy(t.Context(), settings, time.Now())
+	require.NoError(t, err)
+	return imp, st
+}
+
 // serial: changes tailScanInterval.
 func TestStubRetention(t *testing.T) {
-	setup := func(t *testing.T, f *beepertest.Server, chat *beepertest.Chat) (*Importer, *store.Store) {
-		t.Helper()
-		f.AddChat(chat)
-		imp, st, closeServer := coldPolicyImporter(t, f)
-		t.Cleanup(closeServer)
-		settings := conversationpolicy.RecommendedSettings()
-		settings.Overrides = []conversationpolicy.Override{{SourceType: "beeper", SourceIdentifier: "signal", ConversationID: chat.ID, Tier: conversationpolicy.Stub}}
-		_, err := st.ConfigureConversationPolicy(t.Context(), settings, time.Now())
-		require.NoError(t, err)
-		return imp, st
-	}
-
 	t.Run("incomplete roster includes sender of omitted message", func(t *testing.T) {
 		now := time.Now().UTC().Add(-time.Hour)
 		chat := &beepertest.Chat{
@@ -432,7 +432,7 @@ func TestStubRetention(t *testing.T) {
 			Participants: []map[string]any{{"id": "@self:example.test", "isSelf": true}, {"id": "@peer:example.test"}},
 			Msgs:         []beepertest.Message{{ID: "noise", SortKey: 1, Timestamp: now, Text: "noise", SenderID: "@peer:example.test"}},
 		}
-		imp, st := setup(t, beepertest.New(t), chat)
+		imp, st := newStubImporter(t, beepertest.New(t), chat)
 		sum, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
 		require.NoError(t, err)
 		assert.Zero(t, sum.MessagesAdded)
@@ -462,7 +462,7 @@ func TestStubRetention(t *testing.T) {
 				m.SenderID = "@peer:example.test"
 			}
 		}
-		imp, st := setup(t, f, chat)
+		imp, st := newStubImporter(t, f, chat)
 		sum, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
 		require.NoError(t, err)
 		ids, err := st.MessageExistsBatchContext(t.Context(), sum.SourceID, []string{"mine", "reply", "mention", "noise", "peer-reply-1", "peer-reply-2"})
@@ -506,7 +506,7 @@ func TestStubRetention(t *testing.T) {
 		chat := &beepertest.Chat{ID: "!room:example.test", AccountID: "signal", Network: "Signal", Type: "group", LastActivity: now,
 			Participants: []map[string]any{{"id": "peer"}},
 			Msgs:         []beepertest.Message{{ID: "parent", Text: "peer", SenderID: "peer", SortKey: 3, Timestamp: now}}}
-		imp, st := setup(t, f, chat)
+		imp, st := newStubImporter(t, f, chat)
 		opts := ImportOptions{AccountID: "signal", NoMedia: true}
 		_, err := imp.Import(t.Context(), opts)
 		require.NoError(t, err)
@@ -537,7 +537,7 @@ func TestStubRetention(t *testing.T) {
 		f := beepertest.New(t)
 		now := time.Now().UTC().Add(-time.Hour)
 		chat := &beepertest.Chat{ID: "!room:example.test", AccountID: "signal", Network: "Signal", Type: "group", LastActivity: now, ParticipantsTruncated: true, Participants: []map[string]any{{"id": "peer"}, {"id": "self", "isSelf": true}}, Msgs: []beepertest.Message{{ID: "mention", Text: "mention", Mentions: []string{"self"}, SenderID: "peer", SortKey: 1, Timestamp: now}}}
-		imp, st := setup(t, f, chat)
+		imp, st := newStubImporter(t, f, chat)
 		src := newBeeperTestSource(t, st, "signal")
 		listing, err := imp.client.GetChat(t.Context(), chat.ID)
 		require.NoError(t, err)
@@ -565,7 +565,7 @@ func TestStubRetention(t *testing.T) {
 		f := beepertest.New(t)
 		now := time.Now().UTC().Add(-time.Hour)
 		chat := &beepertest.Chat{ID: "!room:example.test", AccountID: "signal", Network: "Signal", Type: "group", LastActivity: now, Participants: []map[string]any{{"id": "peer"}}, Msgs: []beepertest.Message{{ID: "reply", Text: "reply", LinkedMessageID: "missing", SenderID: "peer", SortKey: 1, Timestamp: now}}}
-		imp, st := setup(t, f, chat)
+		imp, st := newStubImporter(t, f, chat)
 		for _, fail := range []bool{true, false} {
 			f.SetMessageGetFailure("missing", fail)
 			sum, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
@@ -591,7 +591,7 @@ func TestStubRetention(t *testing.T) {
 				{ID: "parent", Text: "parent", SenderID: "peer", SortKey: 1, Timestamp: now},
 				{ID: "reply", Text: "reply", LinkedMessageID: "parent", SenderID: "self", IsSender: true, SortKey: 2, Timestamp: now.Add(time.Second)},
 			}}
-		imp, st := setup(t, f, chat)
+		imp, st := newStubImporter(t, f, chat)
 		src := newBeeperTestSource(t, st, "signal")
 		listing, err := imp.client.GetChat(t.Context(), chat.ID)
 		require.NoError(t, err)
@@ -615,7 +615,7 @@ func TestStubRetention(t *testing.T) {
 		chat := &beepertest.Chat{ID: "!room:example.test", AccountID: "signal", Network: "Signal", Type: "group", LastActivity: now,
 			Participants: []map[string]any{{"id": "peer"}},
 			Msgs:         []beepertest.Message{{ID: "first", Text: "first", SenderID: "peer", SortKey: maxTailProbePages + 1, Timestamp: now}}}
-		imp, _ := setup(t, f, chat)
+		imp, _ := newStubImporter(t, f, chat)
 		opts := ImportOptions{AccountID: "signal", NoMedia: true}
 		_, err := imp.Import(t.Context(), opts)
 		require.NoError(t, err)
@@ -636,7 +636,7 @@ func TestStubRetention(t *testing.T) {
 				{ID: "parent", Text: "parent", SenderID: "peer", SortKey: 1, Timestamp: now},
 				{ID: "reply", Text: "reply", LinkedMessageID: "parent", SenderID: "other", SortKey: 2, Timestamp: now.Add(time.Second)},
 			}}
-		imp, st := setup(t, f, chat)
+		imp, st := newStubImporter(t, f, chat)
 		sum, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
 		require.NoError(t, err)
 		assert.NotContains(t, f.Requests(), "/v1/chats/"+chat.ID+"/messages/parent")
