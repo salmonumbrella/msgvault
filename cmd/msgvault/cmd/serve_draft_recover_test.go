@@ -343,7 +343,8 @@ func TestDraftRecoverPublishesKnownReplacement(t *testing.T) {
 	fixture, user := newDraftRecoveryFixture(t)
 	candidate := []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Replacement\r\nContent-Type: text/plain\r\n\r\ncandidate\r\n")
 	testutil.AppendIMAPRawMessage(t, user, "Drafts", candidate)
-	reviewStoreFlagsForLifecycle(t, fixture.config.Addr(), 2, emersionimap.StoreFlagsAdd, emersionimap.FlagDraft)
+	reviewStoreFlagsForLifecycle(t, fixture.config.Addr(), 1, emersionimap.StoreFlagsAdd, emersionimap.FlagFlagged, "keep", "lost")
+	reviewStoreFlagsForLifecycle(t, fixture.config.Addr(), 2, emersionimap.StoreFlagsAdd, emersionimap.FlagDraft, "keep")
 	uidNextBefore := recoveryUIDNext(t, fixture)
 	_, err := fixture.store.ClaimIMAPDraftContext(t.Context(), fixture.draft.DraftID, 1, store.IMAPDraftOperationEdit, candidate)
 	requirements.NoError(err)
@@ -356,6 +357,8 @@ func TestDraftRecoverPublishesKnownReplacement(t *testing.T) {
 	var output draftLifecycleOutput
 	requirements.NoError(json.Unmarshal([]byte(events[0].Data), &output))
 	assertions.Equal("edited", output.Status)
+	assertions.ElementsMatch([]string{"\\Flagged", "lost"}, output.MissingFlags)
+	assertArchivedDraftFlags(t, fixture, output.Receipt, []string{"\\Draft", "keep"})
 	assertions.Equal(int64(2), output.Revision)
 	assertions.Equal(uint32(2), output.Receipt.UID)
 	assertions.Equal(uint32(1), reviewDraftMailboxCount(t, fixture.config.Addr()))

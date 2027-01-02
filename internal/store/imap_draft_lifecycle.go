@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -284,12 +285,21 @@ func (s *Store) PublishIMAPDraftReplacementContext(
 	revision int64,
 	participants []ParticipantPersistData,
 	build func([]int64) *MessagePersistData,
+	flags ...string,
 ) (IMAPDraft, error) {
 	if err := imapDrafts.validateID(draftID); err != nil {
 		return IMAPDraft{}, err
 	}
 	if revision <= 0 || build == nil {
 		return IMAPDraft{}, errors.New("invalid IMAP draft publication")
+	}
+	flagsJSON := imapDraftFlagsJSON
+	if len(flags) > 0 {
+		encoded, err := json.Marshal(flags)
+		if err != nil {
+			return IMAPDraft{}, fmt.Errorf("marshal replacement IMAP flags: %w", err)
+		}
+		flagsJSON = string(encoded)
 	}
 	var published IMAPDraft
 	err := imapDrafts.inAttributionTx(ctx, s, draftID, func(tx *loggedTx, draft IMAPDraft) error {
@@ -339,7 +349,7 @@ func (s *Store) PublishIMAPDraftReplacementContext(
 				INSERT INTO imap_message_memberships
 					(source_id, mailbox, uidvalidity, uid, message_id, flags, updated_at)
 				VALUES (?, ?, ?, ?, ?, %s, %s)
-			`, s.dialect.JSONBindExpr(), s.dialect.Now()), receipt.SourceID, receipt.Mailbox, receipt.UIDValidity, receipt.UID, messageID, imapDraftFlagsJSON); err != nil {
+			`, s.dialect.JSONBindExpr(), s.dialect.Now()), receipt.SourceID, receipt.Mailbox, receipt.UIDValidity, receipt.UID, messageID, flagsJSON); err != nil {
 				return fmt.Errorf("persist replacement IMAP membership: %w", err)
 			}
 			labelID, err := ensureIMAPMailboxLabel(ctx, tx, receipt.SourceID, receipt.Mailbox)

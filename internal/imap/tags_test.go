@@ -98,6 +98,14 @@ func newKeywordTestClientFor(t *testing.T, session keywordTestSession) (*Client,
 	return c, DraftReceipt{Mailbox: "INBOX", UIDValidity: data.UIDValidity, UID: 1}
 }
 
+func TestDraftEditFlags(t *testing.T) {
+	original := DraftObservation{Flags: []imapapi.Flag{
+		imapapi.FlagDraft, imapapi.FlagDeleted, imapapi.FlagSeen, imapapi.FlagAnswered,
+		"\\Recent", "\\Other", imapapi.FlagFlagged, "ReviewTag",
+	}}
+	assert.ElementsMatch(t, []imapapi.Flag{imapapi.FlagFlagged, "ReviewTag"}, original.EditFlags())
+}
+
 func TestMessageKeywordsMailboxAccess(t *testing.T) {
 	modes := make(chan bool, 8)
 	c, id := newKeywordTestClientFor(t, keywordTestSession{selectModes: modes})

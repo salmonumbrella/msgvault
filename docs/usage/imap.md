@@ -468,8 +468,14 @@ a list item, use your mail client.
 See the [draft editing reference](../cli-reference.md#draft-get-draft-edit-draft-delete-and-draft-recover)
 for other limits, formatting markers, and supported MIME structures. Unsupported structures and edits that cannot be
 mapped safely are rejected. `--body=` sets an empty body. An edit keeps the From,
-Sender, To, Cc, Bcc, Reply-To, Subject, In-Reply-To, and References headers. msgvault appends one replacement, records
-the new revision, removes the exact old UID, and confirms that it is gone.
+Sender, To, Cc, Bcc, Reply-To, Subject, In-Reply-To, and References headers.
+It copies the star and tags. If the server rejects the tagged draft, msgvault
+saves it without tags and lists each lost tag. Both `draft-edit` and
+`draft-recover` report a missing star (`\Flagged`) or tags and list any flags
+they can't check as unverified.
+
+msgvault records the new revision, removes the exact old UID, and confirms
+that it is gone.
 
 Deleting removes the exact provider draft and marks the managed draft
 `discarded` once its absence is confirmed. The local archived copy stays

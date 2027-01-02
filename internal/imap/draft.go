@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -57,6 +58,36 @@ func ValidateDraftMailbox(mailbox string) error {
 // AppendDraft sends one authenticated APPEND. It never selects, creates, or
 // retries the mailbox operation.
 func (c *Client) AppendDraft(ctx context.Context, mailbox string, raw []byte) (DraftAppendResult, error) {
+	return c.appendDraft(ctx, mailbox, raw, []imaplib.Flag{imaplib.FlagDraft})
+}
+
+// EditFlags returns the star and keywords to carry over to a replacement.
+func (o DraftObservation) EditFlags() []imaplib.Flag {
+	var flags []imaplib.Flag
+	for _, flag := range o.Flags {
+		if isKeyword(flag) || strings.EqualFold(string(flag), string(imaplib.FlagFlagged)) {
+			flags = append(flags, flag)
+		}
+	}
+	slices.Sort(flags)
+	return flags
+}
+
+// AppendDraftReplacement retries without keywords only after a definitive
+// APPEND rejection. A lost response could mean the first copy was saved.
+func (c *Client) AppendDraftReplacement(ctx context.Context, original DraftObservation, raw []byte) (DraftAppendResult, error) {
+	flags := append(original.EditFlags(), imaplib.FlagDraft)
+	result, err := c.appendDraft(ctx, original.Mailbox, raw, flags)
+	if result.Code == "append_rejected" {
+		system := slices.DeleteFunc(flags, isKeyword[imaplib.Flag])
+		if len(system) < len(flags) {
+			return c.appendDraft(ctx, original.Mailbox, raw, system)
+		}
+	}
+	return result, err
+}
+
+func (c *Client) appendDraft(ctx context.Context, mailbox string, raw []byte, flags []imaplib.Flag) (DraftAppendResult, error) {
 	if err := ValidateDraftMailbox(mailbox); err != nil {
 		return DraftAppendResult{State: DraftStateRejected, Code: "invalid_mailbox"}, err
 	}
@@ -88,7 +119,7 @@ func (c *Client) AppendDraft(ctx context.Context, mailbox string, raw []byte) (D
 			return err
 		}
 		command := conn.Append(mailbox, int64(len(raw)), &imaplib.AppendOptions{
-			Flags: []imaplib.Flag{imaplib.FlagDraft},
+			Flags: flags,
 		})
 		finished := make(chan struct{})
 		var data *imaplib.AppendData
@@ -99,8 +130,9 @@ func (c *Client) AppendDraft(ctx context.Context, mailbox string, raw []byte) (D
 			if appendErr == nil && written != int64(len(raw)) {
 				appendErr = io.ErrShortWrite
 			}
-			if appendErr == nil {
-				appendErr = command.Close()
+			// Close releases the encoder even if APPEND was refused before the literal.
+			if closeErr := command.Close(); appendErr == nil {
+				appendErr = closeErr
 			}
 			if appendErr == nil {
 				data, appendErr = command.Wait()
@@ -123,6 +155,7 @@ func (c *Client) AppendDraft(ctx context.Context, mailbox string, raw []byte) (D
 			var statusErr *imaplib.Error
 			if errors.As(appendErr, &statusErr) &&
 				(statusErr.Type == imaplib.StatusResponseTypeNo || statusErr.Type == imaplib.StatusResponseTypeBad) {
+				c.invalidateConnLocked(conn)
 				result = DraftAppendResult{State: DraftStateRejected, Code: "append_rejected"}
 				return &DraftAppendError{State: result.State, Code: result.Code, Err: errors.New(result.Code)}
 			}

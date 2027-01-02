@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/draftlint"
+	"go.kenn.io/msgvault/internal/emailtags"
 	imaplib "go.kenn.io/msgvault/internal/imap"
 	msgmime "go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
@@ -24,12 +25,13 @@ import (
 type draftLifecycleIntent struct {
 	draftLintOptions
 
-	lint      draftlint.Result
-	Operation string
-	DraftID   string
-	Revision  int64
-	Body      string
-	JSON      bool
+	flagReport draftFlagReport
+	lint       draftlint.Result
+	Operation  string
+	DraftID    string
+	Revision   int64
+	Body       string
+	JSON       bool
 	// Set by delegated authorization, never by CLI arguments.
 	MetadataOnly         bool
 	WithholdVerification bool
@@ -59,7 +61,25 @@ type draftLifecycleObservation struct {
 	UIDPlus     bool     `json:"uidplus"`
 }
 
+type draftFlagReport struct {
+	MissingFlags    []string `json:"missing_flags,omitempty"`
+	UnverifiedFlags []string `json:"unverified_flags,omitempty"`
+}
+
+func (r *draftFlagReport) compare(original, replacement imaplib.DraftObservation) []string {
+	flags := draftFlagNames(replacement)
+	for _, flag := range original.EditFlags() {
+		if !replacement.Present {
+			r.UnverifiedFlags = append(r.UnverifiedFlags, string(flag))
+		} else if !emailtags.Contains(flags, string(flag), true) {
+			r.MissingFlags = append(r.MissingFlags, string(flag))
+		}
+	}
+	return flags
+}
+
 type draftLifecycleOutput struct {
+	draftFlagReport
 	draftEnvelope
 	draftRecipientAdvisory
 
@@ -86,15 +106,19 @@ func draftLifecycleReceiptOutput(receipt store.IMAPDraftReceipt) draftLifecycleR
 	return draftLifecycleReceipt{Mailbox: receipt.Mailbox, UIDValidity: receipt.UIDValidity, UID: receipt.UID}
 }
 
-func draftLifecycleObservationOutput(observation imaplib.DraftObservation) *draftLifecycleObservation {
+func draftFlagNames(observation imaplib.DraftObservation) []string {
 	flags := make([]string, len(observation.Flags))
 	for i, flag := range observation.Flags {
 		flags[i] = string(flag)
 	}
+	return flags
+}
+
+func draftLifecycleObservationOutput(observation imaplib.DraftObservation) *draftLifecycleObservation {
 	return &draftLifecycleObservation{
 		State: observation.State, Code: observation.Code,
 		Mailbox: observation.Mailbox, UIDValidity: observation.UIDValidity,
-		UID: observation.UID, Flags: flags, Present: observation.Present,
+		UID: observation.UID, Flags: draftFlagNames(observation), Present: observation.Present,
 		Draft: observation.Draft, Deleted: observation.Deleted,
 		Complete: observation.Complete, UIDPlus: observation.UIDPlus,
 	}
@@ -200,6 +224,7 @@ func emitDraftLifecycleOutput(
 	intent draftLifecycleIntent,
 	output draftLifecycleOutput,
 ) error {
+	output.draftFlagReport = intent.flagReport
 	appendDraftLint(&output.draftRecipientAdvisory, intent.lint)
 	if emit == nil {
 		return nil
@@ -225,6 +250,12 @@ func emitDraftLifecycleOutput(
 	fmt.Fprintf(&data, "status: %s\n", textutil.SanitizeTerminal(output.Status))
 	fmt.Fprintf(&data, "receipt (revision %d): %s\n",
 		output.Revision, textutil.SanitizeTerminal(formatDraftLifecycleReceipt(output.Receipt)))
+	if len(output.MissingFlags) > 0 {
+		fmt.Fprintf(&data, "flags not kept: %s\n", textutil.SanitizeTerminal(strings.Join(output.MissingFlags, ", ")))
+	}
+	if len(output.UnverifiedFlags) > 0 {
+		fmt.Fprintf(&data, "flags not verified: %s\n", textutil.SanitizeTerminal(strings.Join(output.UnverifiedFlags, ", ")))
+	}
 	output.writeText(&data)
 	fmt.Fprintf(&data, "content:\n%s\n",
 		strings.TrimRight(textutil.SanitizeTerminalMultiline(output.Content), "\n"))
@@ -571,7 +602,7 @@ func (a *storeAPIAdapter) runDraftEdit(
 	if err != nil {
 		return draftReplyError("claim_failed", err)
 	}
-	appendResult, err := client.AppendDraft(ctx, draft.CurrentReceipt.Mailbox, replacement.Raw)
+	appendResult, err := client.AppendDraftReplacement(ctx, inspection, replacement.Raw)
 	if err != nil {
 		code := appendResult.Code
 		if code == "" {
@@ -620,20 +651,30 @@ func (a *storeAPIAdapter) runDraftEdit(
 		return draftReplyError(code, err)
 	}
 	receipt := store.IMAPDraftReceipt{SourceID: write.source.ID, Mailbox: draft.CurrentReceipt.Mailbox, UIDValidity: appendResult.UIDValidity, UID: appendResult.UID}
-	evidenceCtx, cancel := localDraftEvidenceContext(ctx)
+	receiptCtx, cancel := localDraftEvidenceContext(ctx)
 	defer cancel()
-	if err := a.store.RecordIMAPDraftOutcomeContext(evidenceCtx, intent.DraftID, intent.Revision, appendResult.Code, &receipt); err != nil {
+	if err := a.store.RecordIMAPDraftOutcomeContext(receiptCtx, intent.DraftID, intent.Revision, appendResult.Code, &receipt); err != nil {
 		appendObservation := &draftLifecycleObservation{
 			State: "present", Code: appendResult.Code, Mailbox: receipt.Mailbox,
 			UIDValidity: receipt.UIDValidity, UID: receipt.UID, Present: true,
 		}
-		output, outputErr := a.draftLifecycleOutput(evidenceCtx, claimed, "accepted_local_failed", appendObservation, nil)
+		output, outputErr := a.draftLifecycleOutput(receiptCtx, claimed, "accepted_local_failed", appendObservation, nil)
 		if outputErr == nil {
 			output.ManualReconciliation = true
 			_ = emitDraftLifecycleOutput(emit, cliStreamStderr, intent, output)
 		}
 		return draftReplyError("accepted_local_failed", err)
 	}
+	var flags []string
+	if len(inspection.EditFlags()) > 0 {
+		saved, readErr := client.InspectDraft(ctx, draftProviderReceipt(receipt))
+		if readErr != nil {
+			saved = imaplib.DraftObservation{}
+		}
+		flags = intent.flagReport.compare(inspection, saved)
+	}
+	evidenceCtx, cancelPublication := localDraftEvidenceContext(ctx)
+	defer cancelPublication()
 	reportAcceptedLocalFailure := func(cause error) error {
 		output := draftLifecycleOutput{
 			Status: "accepted_local_failed", DraftID: claimed.DraftID, Revision: claimed.Revision,
@@ -661,7 +702,7 @@ func (a *storeAPIAdapter) runDraftEdit(
 		return reportAcceptedLocalFailure(replyToErr)
 	}
 	record := imapReplacementRecord(currentMessage.ConversationID, replyTo, replacement, receipt, attachmentWrites)
-	published, err := a.store.PublishIMAPDraftReplacementContext(evidenceCtx, intent.DraftID, intent.Revision, record.participants(), record.build)
+	published, err := a.store.PublishIMAPDraftReplacementContext(evidenceCtx, intent.DraftID, intent.Revision, record.participants(), record.build, flags...)
 	if err != nil {
 		return reportAcceptedLocalFailure(err)
 	}
@@ -674,7 +715,7 @@ func (a *storeAPIAdapter) runDraftEdit(
 		}
 		return draftReplyError("cancelled", ctx.Err())
 	}
-	removed, err := client.RemoveDraft(ctx, imaplib.DraftReceipt{Mailbox: draft.CurrentReceipt.Mailbox, UIDValidity: draft.CurrentReceipt.UIDValidity, UID: draft.CurrentReceipt.UID})
+	removed, err := client.RemoveDraft(ctx, draftProviderReceipt(draft.CurrentReceipt))
 	evidenceCtx, cancelCleanupEvidence := localDraftEvidenceContext(ctx)
 	defer cancelCleanupEvidence()
 	if err != nil || !removed.Complete {
@@ -1023,6 +1064,7 @@ func (a *storeAPIAdapter) refuseDraftRecovery(
 func (a *storeAPIAdapter) publishRecoveredDraftReplacement(
 	ctx context.Context,
 	draft store.IMAPDraft,
+	flags ...string,
 ) (store.IMAPDraft, error) {
 	if draft.Pending == nil || draft.Pending.Operation != store.IMAPDraftOperationEdit || draft.Pending.ReplacementReceipt == nil {
 		return store.IMAPDraft{}, errors.New("known replacement is required for draft publication")
@@ -1049,7 +1091,7 @@ func (a *storeAPIAdapter) publishRecoveredDraftReplacement(
 		return store.IMAPDraft{}, err
 	}
 	record := imapReplacementRecord(message.ConversationID, replyTo, replacement, receipt, attachmentWrites)
-	return a.store.PublishIMAPDraftReplacementContext(ctx, draft.DraftID, draft.Revision, record.participants(), record.build)
+	return a.store.PublishIMAPDraftReplacementContext(ctx, draft.DraftID, draft.Revision, record.participants(), record.build, flags...)
 }
 
 func (a *storeAPIAdapter) runDraftRecover(
@@ -1135,15 +1177,16 @@ func (a *storeAPIAdapter) runDraftRecover(
 	if draft.Pending.Operation == store.IMAPDraftOperationEdit {
 		replacementReceipt := *draft.Pending.ReplacementReceipt
 		published = draft.CurrentReceipt == replacementReceipt
+		if !published && draft.Pending.OriginalReceipt.UIDValidity != replacementReceipt.UIDValidity {
+			return a.refuseDraftRecovery(
+				ctx, intent, draft, grant, "uidvalidity_mismatch",
+				errors.New("recorded original and replacement generations differ"),
+				&originalObservation, emit,
+			)
+		}
+		replacementObservation, replacementErr := client.InspectDraft(ctx, draftProviderReceipt(replacementReceipt))
+		flags := intent.flagReport.compare(originalObservation, replacementObservation)
 		if !published {
-			if draft.Pending.OriginalReceipt.UIDValidity != replacementReceipt.UIDValidity {
-				return a.refuseDraftRecovery(
-					ctx, intent, draft, grant, "uidvalidity_mismatch",
-					errors.New("recorded original and replacement generations differ"),
-					&originalObservation, emit,
-				)
-			}
-			replacementObservation, replacementErr := client.InspectDraft(ctx, draftProviderReceipt(replacementReceipt))
 			if replacementErr != nil || !replacementObservation.Present || !replacementObservation.Draft || replacementObservation.Deleted {
 				code := draftLifecycleObservationCode(replacementObservation, "provider_refused")
 				if replacementErr == nil {
@@ -1160,7 +1203,7 @@ func (a *storeAPIAdapter) runDraftRecover(
 				return a.refuseDraftRecovery(ctx, intent, draft, grant, code, replacementErr, &replacementObservation, emit)
 			}
 			publicationCtx, cancel := localDraftEvidenceContext(ctx)
-			publishedDraft, publishErr := a.publishRecoveredDraftReplacement(publicationCtx, draft)
+			publishedDraft, publishErr := a.publishRecoveredDraftReplacement(publicationCtx, draft, flags...)
 			if publishErr != nil {
 				output, outputErr := a.draftRecoveryOutput(publicationCtx, draft, "accepted_local_failed", draftLifecycleObservationOutput(replacementObservation), nil, grant)
 				if outputErr == nil {
