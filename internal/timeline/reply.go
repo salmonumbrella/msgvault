@@ -105,7 +105,8 @@ func buildReply(ctx context.Context, src Sources, req Request, loc *time.Locatio
 	if len(reply.Examples) < 3 && messages.ExamplesLimited {
 		reply.ExamplesReason = "candidate_limit"
 	}
-	if out.ActivityPending {
+	// Other conversations never add to a group's lists.
+	if out.ActivityPending && messages.Key != "group" {
 		if reply.HistoryReason != "" {
 			reply.HistoryReason = "activity_pending"
 		}

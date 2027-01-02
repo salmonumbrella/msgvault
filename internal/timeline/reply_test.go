@@ -200,6 +200,31 @@ func TestReplyContextGroups(t *testing.T) {
 	require.NoError(t, f.Store.SetConversationPolicyOverride(t.Context(), src.ID, "equal", conversationpolicy.Cold))
 	_, err = timeline.Build(t.Context(), archive, replyRequest(equal))
 	require.ErrorIs(t, err, timeline.ErrUnknownReference)
+	out, err := timeline.Build(t.Context(), archive, replyRequest(current))
+	require.NoError(t, err)
+	assert.True(t, out.ActivityPending)
+	assert.Equal(t, "group_conversation", out.Reply.HistoryReason)
+}
+
+// Without a configured owner address, Apple Messages still records the owner as
+// the recipient of what they receive.
+func TestReplyContextAppleMessagesWithoutOwnerAddress(t *testing.T) {
+	f := storetest.New(t)
+	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	src, err := f.Store.GetOrCreateSource("apple_messages", "local")
+	require.NoError(t, err)
+	me := f.EnsureParticipant("me@imessage.local", "Me", "imessage.local")
+	a := f.EnsureParticipant(peer, "", "example.com")
+	current := replyChat(t, f, src, "current", "direct_chat", at, me, a)
+	replyChat(t, f, src, "earlier", "direct_chat", at.Add(-time.Hour), me, a)
+	_, err = f.Store.DB().ExecContext(t.Context(), f.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE conversation_id=? AND source_is_from_me=TRUE"), current)
+	require.NoError(t, err)
+	out, err := timeline.Build(t.Context(), projectReplies(t, f), replyRequest(current))
+	require.NoError(t, err)
+	assert.Equal(t, "participant", out.Reply.Key)
+	require.Len(t, out.History, 1)
+	require.Len(t, out.Reply.Examples, 1)
+	assert.Equal(t, "earlier response", out.Reply.Examples[0].Text.Text)
 }
 
 // A reply that adds someone must not bring in what was said without them, even

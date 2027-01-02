@@ -281,11 +281,11 @@ func (s *Store) replyRows(ctx context.Context, tx *loggedTx, query string, args 
 	for i := range result {
 		r := &result[i]
 		r.Counterparts = people[r.ID]
-		// Some native chat imports (including Signal) record the owner's
-		// outbound flag without an account identity for the recipient.
-		// In a direct chat only, resolve the observed sender among the
-		// owner-excluded counterparts. Never choose a group member this way.
-		if r.Direction == activityrecord.DirectionObserved && r.kind == directChatType && len(r.Counterparts) <= 2 {
+		// Some native chat imports (including Signal and Apple Messages) record
+		// the owner as the recipient without an account identity. In a direct
+		// chat only, a received message's sender is the other person. Never
+		// choose a group member this way.
+		if r.Direction != activityrecord.DirectionOutbound && r.kind == directChatType && len(r.Counterparts) <= 2 {
 			r.Counterparts = nil
 			for _, cp := range people[r.ID] {
 				if cp.ParticipantID == r.senderID && r.senderID != 0 ||
