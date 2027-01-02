@@ -1,5 +1,7 @@
 import { directoryPerson, person, mergeResult } from '../../directory/entity-fixtures.test-support';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
+import { personFixtureResponse } from '../people/fixtures.test-support';
+import { entries as timelineEntries } from '../../timeline/fixtures.test-support';
 import { lanes, visualStatus } from '../../../test/operations';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { appShortcuts, MEDIA } from '@kenn-io/kit-ui';
@@ -7,8 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, getContext, mount, tick, unmount, type ComponentProps } from 'svelte';
 
 import { meetingFixtureResponse, meetingMetrics } from '../../meetings/fixtures.test-support';
-import { personFixtureResponse } from '../people/fixtures.test-support';
-import { entries as timelineEntries } from '../../timeline/fixtures.test-support';
 import { createCaptureClient } from '../../telemetry/capture.test-support';
 import { LOAD_THROUGH_END_MAX_PAGES } from '../../explore/paging';
 import { sourceGroup } from '../../explore/fixtures.test-support';
