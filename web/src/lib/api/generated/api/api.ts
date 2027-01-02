@@ -406,6 +406,7 @@ import type {
   PersonFactEvidenceStatusEventsResponse,
   PersonFactPinWrite,
   PersonFactPinsResponse,
+  PersonFactsWithoutEvidenceResponse,
   PersonIdentitiesResponse,
   PersonInboxResponse,
   PersonMatchConsentDecisionRequest,
@@ -4198,6 +4199,19 @@ export const listPersonFactTargets = (
 ) => {
   return orvalFetch<Catalog>(
     { url: `/api/v1/person-fact-targets`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary List automatic attributes and jobs with missing decisions across all people
+ */
+export const listPersonFactsWithoutEvidence = (
+  options?: SecondParameter<
+    typeof orvalFetch<PersonFactsWithoutEvidenceResponse>
+  >,
+) => {
+  return orvalFetch<PersonFactsWithoutEvidenceResponse>(
+    { url: `/api/v1/person-facts-without-evidence`, method: "GET" },
     options,
   );
 };

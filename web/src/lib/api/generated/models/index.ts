@@ -896,6 +896,8 @@ export * from "./personFactPinsResponse";
 export * from "./personFactPinWrite";
 export * from "./personFactResolutionResult";
 export * from "./personFactScoreBreakdown";
+export * from "./personFactsWithoutEvidenceResponse";
+export * from "./personFactWithoutEvidence";
 export * from "./personFileProvenance";
 export * from "./personFileProvenanceDirectionsItem";
 export * from "./personFileProvenanceRolesItem";
