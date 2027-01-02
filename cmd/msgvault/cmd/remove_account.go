@@ -66,8 +66,8 @@ across accounts.
 
 Attachment files on disk that are not shared with another account are deleted.
 Shared attachments (same content hash across multiple accounts) are kept.
-Unique packed attachments become unreachable immediately; their immutable pack
-bytes are reclaimed by attachment maintenance.
+Unique packed attachments become unreachable immediately. Repack can reclaim
+their space only when more than half the files in a pack are unused.
 
 Examples:
   msgvault remove-account you@gmail.com
@@ -482,10 +482,11 @@ func (op removeAccountOperation) remove(cmd *cobra.Command, args []string, crede
 		)
 	}
 	if packedMappingsRemoved > 0 {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(),
-			"Removed %d packed blob mapping(s); physical pack bytes will be reclaimed by repack.\n",
-			packedMappingsRemoved,
-		)
+		next := "run 'msgvault attachment repack' to erase their bytes or see what is left."
+		if cfg.Data.LooseAttachments {
+			next = "to erase their bytes, on the archive host run 'msgvault daemon stop', then 'msgvault attachment unpack'."
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Removed %d packed blob mapping(s); %s\n", packedMappingsRemoved, next)
 	}
 	return nil
 }

@@ -304,7 +304,7 @@ bounded pack first, then bounded repack. Packing first repairs recoverable
 metadata before repack accounts for live bytes. Ingest success is not rolled
 back when best-effort maintenance fails; the command streams or logs a warning
 and the daily job retries. The daily job itself records a failure. Explicit
-maintenance remains fail-fast. `repack-attachments` executes in the parent
+packing remains fail-fast. `repack-attachments` executes in the parent
 daemon because only that process owns the shared reader cache that must be
 retired before Windows file deletion.
 
@@ -433,9 +433,9 @@ A size exactly equal to 64 MiB is eligible; 64 MiB + 1 byte is deferred.
   reconciliation adopts only referenced hashes, so later cleanup cannot
   resurrect logically deleted content.
 - Repack: rewrite a pack when its live fraction (live index rows vs.
-  `attachment_packs.entry_count`) falls below 50%, with hysteresis to avoid
-  churn — only packs older than 24 h (`attachment_packs.created_at`) and
-  with at least 8 MiB of dead stored bytes
+  `attachment_packs.entry_count`) falls below 50%. To avoid frequent rewrites,
+  automatic runs also require a pack age of at least 24 hours
+  (`attachment_packs.created_at`) and at least 8 MiB of dead stored bytes
   (`attachment_packs.stored_bytes` minus the sum of live `stored_len`).
   A live entry means an index row whose hash is still attachment-referenced;
   stale rows are repaired before selection, and accounting/enumeration/CAS use
@@ -459,8 +459,8 @@ A size exactly equal to 64 MiB is eligible; 64 MiB + 1 byte is deferred.
   progress/deferral INFO summary before its existing aggregate warning, so
   successful sibling work remains observable on a failed job. This prevents a
   corrupt oldest pack from consuming every daily budget before useful work
-  starts. Explicit repack
-  remains fail-fast after the zero-live pass. For each rewrite, copy live blobs
+  starts. Explicit repack continues past damaged sources and reports progress
+  before returning the collected errors. For each rewrite, copy live blobs
   to new target-sized packs.
   The production read verifies CRC, decoding, and SHA-256 before append; the
   new writer independently derives the same blob ID, which repack requires to

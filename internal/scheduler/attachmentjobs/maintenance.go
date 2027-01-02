@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -98,12 +99,12 @@ func (m *Maintenance) Close() error {
 	return nil
 }
 
+var ErrPackCreationDisabled = errors.New("attachment pack creation is disabled by [data].loose_attachments")
+
 // Pack performs one packer pass with the requested soft raw-byte budget.
 func (m *Maintenance) Pack(ctx context.Context, maxBytes int64) (packstore.PackStats, error) {
 	if !m.packCreationEnabled {
-		return packstore.PackStats{}, errors.New(
-			"attachment pack creation is disabled by [data].loose_attachments",
-		)
+		return packstore.PackStats{}, ErrPackCreationDisabled
 	}
 	stats, err := m.maintainer.Pack(ctx, packstore.PackOptions{MaxBytes: maxBytes})
 	if err != nil {
@@ -116,15 +117,37 @@ func (m *Maintenance) Pack(ctx context.Context, maxBytes int64) (packstore.PackS
 // cache with the requested soft live-raw-byte budget.
 func (m *Maintenance) Repack(ctx context.Context, maxBytes int64) (packstore.RepackStats, error) {
 	if !m.packCreationEnabled {
-		return packstore.RepackStats{}, errors.New(
-			"attachment pack creation is disabled by [data].loose_attachments",
-		)
+		return packstore.RepackStats{}, ErrPackCreationDisabled
 	}
-	stats, err := m.maintainer.Repack(ctx, packstore.RepackOptions{MaxBytes: maxBytes})
+	opts := packstore.RepackOptions{MaxBytes: maxBytes}
+	if maxBytes == 0 {
+		// Ignore age even if the clock moved back. Zero would select kit's defaults.
+		opts.Now = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+		opts.Selection.MinDeadStored = 1
+		// A positive budget lets kit skip damaged sources and return their
+		// errors after rewriting the healthy packs.
+		opts.MaxBytes = math.MaxInt64
+	}
+	stats, err := m.maintainer.Repack(ctx, opts)
 	if err != nil {
 		return stats, fmt.Errorf("repack attachments: %w", err)
 	}
 	return stats, nil
+}
+
+// UnusedPackBytes reports unreferenced stored bytes and the number of packs containing them.
+func (m *Maintenance) UnusedPackBytes(ctx context.Context) (bytes int64, packs int, err error) {
+	usage, err := m.catalog.ListPackUsage(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("measure unused attachment data: %w", err)
+	}
+	for _, u := range usage {
+		if unused := u.StoredBytes - u.LiveStoredBytes; unused > 0 {
+			bytes += unused
+			packs++
+		}
+	}
+	return bytes, packs, nil
 }
 
 func (m *Maintenance) Unpack(ctx context.Context) (packstore.UnpackStats, error) {

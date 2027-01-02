@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store/packcatalog"
+	"go.kenn.io/msgvault/internal/testutil/dbtest"
 	"go.kenn.io/msgvault/internal/testutil/packfixture"
 )
 
@@ -409,6 +410,32 @@ func TestPostRemovalRepackFailureWarnsWithoutReplacingSuccess(t *testing.T) {
 	} {
 		assert.Contains(logOutput, field, "progress stats field %q", field)
 	}
+}
+
+func TestExplicitRepackDeletesUnusedPackWhenPackingFails(t *testing.T) {
+	dbtest.SkipIfPostgres(t, "SQLite trigger simulates a failed pack write")
+	f := packfixture.New(t, New, true)
+	id := f.MakeZeroLivePack([]byte("removed"))
+	f.AddLoose([]byte("waiting to be packed"))
+	_, err := f.Store.DB().ExecContext(t.Context(), `
+		CREATE TRIGGER reject_pack BEFORE INSERT ON attachment_packs
+		BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	require.NoError(t, err)
+	stats, err := f.Maintenance.Repack(t.Context(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.PacksRemoved)
+	assert.NoFileExists(t, filepath.Join(f.Dir, "packs", id[:2], id+packstore.PackExt))
+}
+
+func TestExplicitRepackRewritesNewSparsePack(t *testing.T) {
+	f := packfixture.New(t, New, true)
+	hash, id := f.MakeSparsePack([]byte("live"), time.Now().Add(time.Hour))
+	require.NoError(t, f.Maintenance.runAutomaticRepack(t.Context(), nil))
+	require.Equal(t, id, f.PackedEntry(hash).PackID)
+	stats, err := f.Maintenance.Repack(t.Context(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.PacksRewritten)
+	assert.NotEqual(t, id, f.PackedEntry(hash).PackID)
 }
 
 func TestAutomaticRepackLogsCommittedSiblingProgressBeforeAggregateWarning(t *testing.T) {

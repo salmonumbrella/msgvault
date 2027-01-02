@@ -39,8 +39,8 @@ func (r Runtime) Command() *cobra.Command {
 		Short: "Reclaim locally stored media excluded by current policy",
 		Long: `Replace locally stored provider attachment occurrences that the current
 media policy excludes with typed skip markers. Shared blobs remain live while
-any retained occurrence references them. Packed dead bytes are reclaimed by
-the daemon's normal attachment repack maintenance.
+any retained occurrence references them. Repack can reclaim space only when
+more than half the files in a pack are unused.
 
 Run with --dry-run to preview occurrence, blob, and logical byte counts.
 Applying the purge requires an interactive confirmation or --yes. This command
@@ -275,7 +275,7 @@ func (r Runtime) run(cmd *cobra.Command, dryRun, confirmed bool) error {
 		cmd.Context(), st, currentConfig.AttachmentsDir(), removeFile,
 	)
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(),
-		"Removed %d unreferenced loose blob file(s); packed dead bytes are eligible for attachment repack.\n", removed)
+		"Removed %d unreferenced loose blob file(s). Repack skips packs still at least half in use.\n", removed)
 	return cleanupErr
 }
 

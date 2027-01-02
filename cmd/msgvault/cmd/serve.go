@@ -2507,17 +2507,13 @@ func (a *storeAPIAdapter) RunCLICommand(
 			return errors.New("attachment maintenance is unavailable")
 		}
 		stats, err := a.attachmentMaintenance.Repack(ctx, 0)
-		if err != nil {
+		if emit == nil || errors.Is(err, attachmentjobs.ErrPackCreationDisabled) {
 			return err
 		}
-		if emit != nil {
-			var output bytes.Buffer
-			writeRepackAttachmentsStats(&output, stats)
-			if err := emit(api.CLIRunEvent{Type: cliStreamStdout, Data: output.String()}); err != nil {
-				return err
-			}
-		}
-		return nil
+		unused, packs, usageErr := a.attachmentMaintenance.UnusedPackBytes(ctx)
+		var output bytes.Buffer
+		writeRepackAttachmentsStats(&output, stats, unused, packs, err != nil)
+		return errors.Join(err, usageErr, emit(api.CLIRunEvent{Type: cliStreamStdout, Data: output.String()}))
 	}
 	if !attachmentProducingCommand(req.Args) {
 		return runCommand(ctx)

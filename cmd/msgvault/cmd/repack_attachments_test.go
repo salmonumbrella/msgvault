@@ -42,16 +42,23 @@ func TestWriteRepackAttachmentsStats(t *testing.T) {
 		MappingsPruned: 2, PacksSelected: 3, PacksRewritten: 2,
 		PacksSealed: 1, PacksRemoved: 3, BlobsRepacked: 4,
 		BytesRepacked: 1024, PacksDeferredOversized: 5, BudgetExhausted: true,
-	})
+	}, 1024, 5, false)
 	assert.Contains(out.String(), "Repacked 4 blob(s) (1.0K) from 2 pack(s) into 1 pack(s); removed 3 old pack(s).")
+	assert.Contains(out.String(), "and skips packs holding an oversized file")
+	assert.NotContains(out.String(), "attachment unpack")
 	assert.Contains(out.String(), "Pruned 2 stale packed blob mapping(s).")
 	assert.Contains(out.String(), "Deferred 5 oversized pack(s)")
 	assert.Contains(out.String(), "Repack byte budget reached")
+
+	out.Reset()
+	writeRepackAttachmentsStats(&out, packstore.RepackStats{PacksDeferredOversized: 1}, 1024, 2, true)
+	assert.Contains(out.String(), "remains in 2 pack(s). Repack rewrites a pack only when more than half of its files are no longer in use "+
+		"and skips packs holding an oversized file; this run also could not finish.\n")
 }
 
 func TestRepackAttachmentsOmitsZeroDeferredStats(t *testing.T) {
 	var out bytes.Buffer
-	writeRepackAttachmentsStats(&out, packstore.RepackStats{})
+	writeRepackAttachmentsStats(&out, packstore.RepackStats{}, 0, 0, false)
 
 	assert.Equal(t,
 		"Repacked 0 blob(s) (0B) from 0 pack(s) into 0 pack(s); removed 0 old pack(s).\n",

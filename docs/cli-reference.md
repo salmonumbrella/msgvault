@@ -4052,11 +4052,29 @@ this command refuses to run.
 
 ## repack-attachments
 
-Reclaim dead bytes from sparse attachment packs:
+Reclaim space after removing attachments:
 
 ```bash
 msgvault repack-attachments
 ```
+
+Repack deletes packs with no files in use and rewrites packs where more than
+half the files are unused, however new or small the pack is. It skips damaged
+packs, continues with the rest, then returns an error. It also reports how much
+unused data remains in cataloged packs.
+
+To clear what a successful run leaves, run these commands on the archive host.
+You need enough free space for a loose copy of every packed file still in use.
+
+```bash
+msgvault daemon stop
+msgvault attachment unpack
+msgvault attachment pack
+```
+
+Unpack stops and keeps every pack if it finds a damaged one. Repack skips a pack
+holding a file over 64 MiB that is still in use, and unpack refuses to run if any
+pack holds one.
 
 Repack always runs through the selected daemon so it can atomically replace live
 blob mappings, retire shared readers, and remove old pack files. You can safely
@@ -8017,7 +8035,7 @@ printed commands to rebuild each enabled analytics or embedding cache. See
 Remove locally stored provider media excluded by your current media policy,
 replacing its occurrences with typed skip markers while keeping the messages
 themselves. Shared blobs stay live as long as a retained occurrence references
-them, and the daemon's normal repack maintenance reclaims packed dead bytes.
+them. Run [attachment repack](#repack-attachments) to reclaim packed space.
 
 ```bash
 msgvault purge-excluded-media --dry-run

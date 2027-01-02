@@ -1222,11 +1222,8 @@ func TestStoreAPIAdapterRejectsExplicitRepackInLooseAttachmentMode(t *testing.T)
 	f := packfixture.New(t, attachmentjobs.New, false)
 	adapter := &storeAPIAdapter{store: f.Store, attachmentMaintenance: f.Maintenance}
 
-	err := adapter.RunCLICommand(
-		t.Context(), api.CLIRunRequest{Args: []string{"repack-attachments"}},
-		nil,
-	)
-
+	out, err := maintenanceOutput(t.Context(), adapter, "repack-attachments")
+	assert.Empty(t, out)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "[data].loose_attachments")
 }
