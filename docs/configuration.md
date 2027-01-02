@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -1360,6 +1360,57 @@ accounts take effect right away. Other settings and embedding provider keys
 take effect after you restart the daemon, and the UI shows a restart banner
 when the running daemon still holds an old value. Changing `server.api_key`
 also requires a restart and invalidates existing browser sessions.
+
+### `[map]` {#map}
+
+On unreleased `main`, show streets and place names on the Web UI's
+[**Map** page](usage/people.md#see-where-saved-people-live) from a map file you
+keep. Without this setting, the page draws the built-in outline.
+
+| Key | Default | Description |
+|---|---|---|
+| `basemap_dir` | — | Folder that holds `basemap.pmtiles`, `fonts/`, and, for map icons, `sprites/`. `~` expands, and a relative path resolves against the config directory |
+
+To set it up on the computer that runs the daemon:
+
+1. Install the [`pmtiles` command](https://docs.protomaps.com/pmtiles/cli).
+2. Pick a recent date from the [Protomaps builds](https://maps.protomaps.com/builds/),
+   since each build is deleted after about a week. Use it in place of `20261230`:
+
+    ```bash
+    pmtiles extract https://build.protomaps.com/20261230.pmtiles world.pmtiles --maxzoom=6
+    pmtiles extract https://build.protomaps.com/20261230.pmtiles region.pmtiles --minzoom=7 --bbox=-9.5,38.6,-9.0,38.9
+    pmtiles merge world.pmtiles region.pmtiles basemap.pmtiles
+    ```
+
+    `--bbox` is the area that gets streets: west, south, east, north. This example
+    makes an 83 MB file with country and city names worldwide when zoomed out.
+    Zoom in closer and you see streets around Lisbon and only the plain outline
+    outside that area.
+
+3. Put `basemap.pmtiles` in a folder of its own. Unpack the
+   [Protomaps fonts and sprites](https://github.com/protomaps/basemaps-assets/archive/refs/heads/main.zip)
+   and move `fonts` and `sprites` beside it.
+4. Set the folder, then run `msgvault daemon restart`:
+
+    ```toml
+    [map]
+    basemap_dir = "~/maps"
+    ```
+
+For a smaller file, run one `extract` with only `--bbox`. Zoomed out, that map
+shows a detailed rectangle beside the plain outline.
+
+`pmtiles extract` tells Protomaps which area you chose. Viewing the map contacts
+nobody: your browser reads the files from msgvault.
+
+If `basemap.pmtiles` or `fonts/` is missing, the daemon logs a warning when it
+starts and the page draws the outline. Once they are back, open **Map** again. A
+link that leads outside the folder counts as missing. Without `sprites/`, only
+the icons are missing.
+
+The map data is © OpenStreetMap contributors; see
+[OpenStreetMap's copyright page](https://www.openstreetmap.org/copyright).
 
 ### `[search]`
 

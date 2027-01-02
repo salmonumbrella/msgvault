@@ -668,7 +668,8 @@ provides the same result. See the [CLI options](/docs/cli-reference/#person-who-
 
 On unreleased `main`, open **Map** in the Web UI sidebar to see who you know in a
 place. The map and its town list are built into msgvault, so no address or map
-view goes to an outside service.
+view goes to an outside service. The built-in map shows only coasts and borders.
+To see streets and place names, [add a map file you keep](../configuration.md#map).
 
 - **See who someone is:** point at a pin, or reach it with `Tab`. Its card shows
   their organization, their place, and how overdue they are or when you were last
@@ -724,6 +725,8 @@ Town names and coordinates come from [GeoNames](https://www.geonames.org/),
 licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 msgvault selects and reformats the GeoNames data. Coasts and borders come from
 [Natural Earth](https://www.naturalearthdata.com/), which is in the public domain.
+Streets and place names from a map file you add are
+[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
 ## Find files related to a person
 

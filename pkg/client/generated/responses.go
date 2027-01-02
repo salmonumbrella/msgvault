@@ -2105,6 +2105,26 @@ type ReconnectGmailSourceResponse = []byte
 
 type ReconnectGmailSourceErrorResponse = ErrorResponse
 
+type GetMapBasemapResponse = runtime.File
+
+type GetMapBasemapResponse206 = runtime.File
+
+type GetMapBasemapErrorResponse = ErrorResponse
+
+type GetMapBasemapErrorResponseText string
+
+type GetMapBasemapErrorResponseJSON = ErrorResponse
+
+type GetMapFontResponse = runtime.File
+
+type GetMapFontResponse206 = runtime.File
+
+type GetMapFontErrorResponse = ErrorResponse
+
+type GetMapFontErrorResponseText string
+
+type GetMapFontErrorResponseJSON = ErrorResponse
+
 type ListMapPeopleResponse = MapPeopleResponse
 
 type ListMapPeopleErrorResponse = ErrorResponse
@@ -2118,6 +2138,16 @@ type SearchMapPlacesErrorResponse = ErrorResponse
 type SearchMapPlacesErrorResponseJSON = ErrorResponse
 
 type SearchMapPlacesErrorResponseJSONDefault = ErrorResponse
+
+type GetMapSpriteResponse = runtime.File
+
+type GetMapSpriteResponse206 = runtime.File
+
+type GetMapSpriteErrorResponse = ErrorResponse
+
+type GetMapSpriteErrorResponseText string
+
+type GetMapSpriteErrorResponseJSON = ErrorResponse
 
 type McpEventsSubscribeResponse = MCPEventsSubscribeResult
 
@@ -6522,6 +6552,24 @@ type ReconnectGmailSourceResp struct {
 	JSONDefault  *ReconnectGmailSourceErrorResponse
 }
 
+type GetMapBasemapResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON404      *GetMapBasemapErrorResponse
+	Text416      *GetMapBasemapErrorResponseText
+	JSONDefault  *GetMapBasemapErrorResponseJSON
+}
+
+type GetMapFontResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON404      *GetMapFontErrorResponse
+	Text416      *GetMapFontErrorResponseText
+	JSONDefault  *GetMapFontErrorResponseJSON
+}
+
 type ListMapPeopleResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -6539,6 +6587,15 @@ type SearchMapPlacesResp struct {
 	JSON400      *SearchMapPlacesErrorResponse
 	JSON503      *SearchMapPlacesErrorResponseJSON
 	JSONDefault  *SearchMapPlacesErrorResponseJSONDefault
+}
+
+type GetMapSpriteResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON404      *GetMapSpriteErrorResponse
+	Text416      *GetMapSpriteErrorResponseText
+	JSONDefault  *GetMapSpriteErrorResponseJSON
 }
 
 type McpEventsSubscribeResp struct {

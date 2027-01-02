@@ -739,6 +739,14 @@ type ClientInterface interface {
 	ReconnectGmailSource(ctx context.Context, options *ReconnectGmailSourceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ReconnectGmailSourceResponse, error)
 	ReconnectGmailSourceWithResponse(ctx context.Context, options *ReconnectGmailSourceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ReconnectGmailSourceResp, error)
 
+	// GetMapBasemap Read the local PMTiles archive in full or by byte range
+	GetMapBasemap(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetMapBasemapResponse206, error)
+	GetMapBasemapWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetMapBasemapResp, error)
+
+	// GetMapFont Read a map font glyph range
+	GetMapFont(ctx context.Context, options *GetMapFontRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapFontResponse206, error)
+	GetMapFontWithResponse(ctx context.Context, options *GetMapFontRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapFontResp, error)
+
 	// ListMapPeople List map locations for saved people from their postal addresses
 	ListMapPeople(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListMapPeopleResponse, error)
 	ListMapPeopleWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListMapPeopleResp, error)
@@ -746,6 +754,10 @@ type ClientInterface interface {
 	// SearchMapPlaces Find up to five towns by name using built-in data
 	SearchMapPlaces(ctx context.Context, options *SearchMapPlacesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchMapPlacesResponse, error)
 	SearchMapPlacesWithResponse(ctx context.Context, options *SearchMapPlacesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchMapPlacesResp, error)
+
+	// GetMapSprite Read a map sprite image or index
+	GetMapSprite(ctx context.Context, options *GetMapSpriteRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapSpriteResponse206, error)
+	GetMapSpriteWithResponse(ctx context.Context, options *GetMapSpriteRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapSpriteResp, error)
 
 	// McpEventsSubscribe Subscribe to native MCP Events
 	McpEventsSubscribe(ctx context.Context, options *McpEventsSubscribeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*McpEventsSubscribeResponse, error)
@@ -12255,6 +12267,131 @@ func (c *Client) ReconnectGmailSource(ctx context.Context, options *ReconnectGma
 	return responseParser(ctx, resp)
 }
 
+// GetMapBasemap Read the local PMTiles archive in full or by byte range
+func (c *Client) GetMapBasemap(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetMapBasemapResponse206, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/map/basemap.pmtiles",
+		Method:     "GET",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetMapBasemapResponse206, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 206 {
+			target := new(GetMapBasemapErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "GetMapBasemapErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(GetMapBasemapResponse206)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "GetMapBasemapResponse206",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/map/basemap.pmtiles")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+// GetMapFont Read a map font glyph range
+func (c *Client) GetMapFont(ctx context.Context, options *GetMapFontRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapFontResponse206, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/map/fonts/{fontstack}/{range}",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetMapFontResponse206, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 206 {
+			target := new(GetMapFontErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "GetMapFontErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(GetMapFontResponse206)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "GetMapFontResponse206",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/map/fonts/{fontstack}/{range}")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
 // ListMapPeople List map locations for saved people from their postal addresses
 func (c *Client) ListMapPeople(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListMapPeopleResponse, error) {
 	var err error
@@ -12374,6 +12511,69 @@ func (c *Client) SearchMapPlaces(ctx context.Context, options *SearchMapPlacesRe
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/map/places")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+// GetMapSprite Read a map sprite image or index
+func (c *Client) GetMapSprite(ctx context.Context, options *GetMapSpriteRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapSpriteResponse206, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/map/sprites/{name}",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetMapSpriteResponse206, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 206 {
+			target := new(GetMapSpriteErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "GetMapSpriteErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(GetMapSpriteResponse206)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "GetMapSpriteResponse206",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/map/sprites/{name}")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}

@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vcard"
@@ -45,6 +48,7 @@ type UnplacedPerson struct {
 }
 
 type MapPeopleResponse struct {
+	Basemap  string           `json:"basemap" enum:"outline,local,missing"`
 	People   []PlacedPerson   `json:"people"`
 	Unplaced []UnplacedPerson `json:"unplaced"`
 }
@@ -64,6 +68,59 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 	places.Responses = apiwire.JSONResponsesFor[MapPlacesResponse](api)
 	apiwire.AddErrorResponses(api, places.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, places, resolve.bind((*Handler).handleMapPlaces))
+
+	registerFile := func(id, path, summary string, name func(*http.Request) string, params ...*huma.Param) {
+		op := apiwire.NewOperation(id, http.MethodGet, path, summary)
+		op.Parameters = params
+		op.Responses = apiwire.BinaryResponsesFor(api, "application/octet-stream", http.StatusNotFound)
+		op.Responses[apiwire.HTTPStatusKey(http.StatusPartialContent)] = &huma.Response{
+			Description: http.StatusText(http.StatusPartialContent),
+			Content:     op.Responses[apiwire.HTTPStatusKey(http.StatusOK)].Content,
+		}
+		op.Responses[apiwire.HTTPStatusKey(http.StatusRequestedRangeNotSatisfiable)] = &huma.Response{
+			Description: http.StatusText(http.StatusRequestedRangeNotSatisfiable),
+			Content: map[string]*huma.MediaType{
+				"text/plain": {Schema: &huma.Schema{Type: huma.TypeString}},
+			},
+		}
+		apiwire.RegisterRawRoute(api, op, resolve.bind(func(s *Handler, w http.ResponseWriter, r *http.Request) {
+			s.serveMapFile(w, r, name(r))
+		}))
+	}
+	registerFile("getMapBasemap", "/map/basemap.pmtiles", "Read the local PMTiles archive in full or by byte range",
+		func(*http.Request) string { return "basemap.pmtiles" })
+	font := regexp.MustCompile(`^fonts/[^/]+/[0-9]+-[0-9]+\.pbf$`)
+	registerFile("getMapFont", "/map/fonts/{fontstack}/{range}", "Read a map font glyph range",
+		func(r *http.Request) string {
+			name := path.Join("fonts", r.PathValue("fontstack"), r.PathValue("range"))
+			if !font.MatchString(name) {
+				return ""
+			}
+			return name
+		},
+		apiwire.PathStringParam("fontstack", "Font stack name"), apiwire.PathStringParam("range", "Glyph range file name"))
+	sprite := regexp.MustCompile(`^(light|dark)(@2x)?\.(json|png)$`)
+	registerFile("getMapSprite", "/map/sprites/{name}", "Read a map sprite image or index",
+		func(r *http.Request) string {
+			name := r.PathValue("name")
+			if !sprite.MatchString(name) {
+				return ""
+			}
+			return path.Join("sprites", "v4", name)
+		},
+		apiwire.PathStringParam("name", "Sprite file name"))
+}
+
+func (s *Handler) serveMapFile(w http.ResponseWriter, r *http.Request, name string) {
+	file, info, err := fileutil.OpenRegularInDir(s.Config.Map.BasemapDir, name)
+	if err != nil {
+		apiwire.WriteError(w, http.StatusNotFound, "map_file_not_found", "Map file not found")
+		return
+	}
+	defer func() { _ = file.Close() }()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
 func (s *Handler) handleMapPlaces(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +149,14 @@ func (s *Handler) handleMapPeople(w http.ResponseWriter, r *http.Request) {
 		s.writePersonError(w, err)
 		return
 	}
-	result := MapPeopleResponse{People: []PlacedPerson{}, Unplaced: []UnplacedPerson{}}
+	result := MapPeopleResponse{Basemap: "outline", People: []PlacedPerson{}, Unplaced: []UnplacedPerson{}}
+	// Checked on every request, so a drive plugged back in works without a restart.
+	if s.Config.Map.BasemapDir != "" {
+		result.Basemap = "local"
+		if s.Config.Map.Validate() != nil {
+			result.Basemap = "missing"
+		}
+	}
 	var pending []PlacedPerson
 	var addresses []geocode.Address
 	for _, row := range rows {

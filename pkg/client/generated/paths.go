@@ -416,6 +416,27 @@ func (s SnoozeLoopPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 
+type GetMapFontPath struct {
+	// Fontstack Font stack name
+	Fontstack string `json:"fontstack" validate:"required"`
+
+	// Range Glyph range file name
+	Range string `json:"range" validate:"required"`
+}
+
+func (g GetMapFontPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
+type GetMapSpritePath struct {
+	// Name Sprite file name
+	Name string `json:"name" validate:"required"`
+}
+
+func (g GetMapSpritePath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
 type GetMessagePath struct {
 	// ID Message ID
 	ID int64 `json:"id"`

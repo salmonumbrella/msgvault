@@ -190,6 +190,8 @@ import type {
   GetImportJobPathParameters,
   GetKataIssueContextParams,
   GetKataIssueContextPathParameters,
+  GetMapFontPathParameters,
+  GetMapSpritePathParameters,
   GetMessageInlinePartParams,
   GetMessageInlinePartPathParameters,
   GetMessagePathParameters,
@@ -2650,6 +2652,33 @@ export const reconnectGmailSource = (
   );
 };
 /**
+ * @summary Read the local PMTiles archive in full or by byte range
+ */
+export const getMapBasemap = (
+  options?: SecondParameter<typeof orvalFetch<Blob>>,
+) => {
+  return orvalFetch<Blob>(
+    { url: `/api/v1/map/basemap.pmtiles`, method: "GET", responseType: "blob" },
+    options,
+  );
+};
+/**
+ * @summary Read a map font glyph range
+ */
+export const getMapFont = (
+  { fontstack, range }: GetMapFontPathParameters,
+  options?: SecondParameter<typeof orvalFetch<Blob>>,
+) => {
+  return orvalFetch<Blob>(
+    {
+      url: `/api/v1/map/fonts/${encodeURIComponent(String(fontstack))}/${encodeURIComponent(String(range))}`,
+      method: "GET",
+      responseType: "blob",
+    },
+    options,
+  );
+};
+/**
  * @summary List map locations for saved people from their postal addresses
  */
 export const listMapPeople = (
@@ -2669,6 +2698,22 @@ export const searchMapPlaces = (
 ) => {
   return orvalFetch<MapPlacesResponse>(
     { url: `/api/v1/map/places`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary Read a map sprite image or index
+ */
+export const getMapSprite = (
+  { name }: GetMapSpritePathParameters,
+  options?: SecondParameter<typeof orvalFetch<Blob>>,
+) => {
+  return orvalFetch<Blob>(
+    {
+      url: `/api/v1/map/sprites/${encodeURIComponent(String(name))}`,
+      method: "GET",
+      responseType: "blob",
+    },
     options,
   );
 };

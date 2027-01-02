@@ -1,16 +1,48 @@
 package cmd
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/config"
 )
+
+func TestServeMapBasemapDir(t *testing.T) {
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.Map.BasemapDir = cfg.HomeDir
+	cfg.Server.APIPort = 0
+	cfg.Analytics.Engine = config.AnalyticsEngineSQL
+	require.NoError(t, prepareServeConfig(cfg))
+
+	var logs bytes.Buffer
+	state := testInvocationWithConfig(cfg)
+	state.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	ctx, cancel := context.WithCancel(withInvocation(t.Context(), state))
+	defer cancel()
+	cmd := &cobra.Command{Use: "serve"}
+	cmd.SetContext(ctx)
+	errCh := make(chan error, 1)
+	go func() { errCh <- runServe(cmd, nil) }()
+	waitForServeHealth(t, cfg.Data.DataDir, errCh)
+	cancel()
+	select {
+	case err := <-errCh:
+		require.NoError(t, err)
+	case <-time.After(serveLifecycleTestTimeout):
+		require.FailNow(t, "runServe did not stop after context cancellation")
+	}
+	assert.Equal(t, 1, strings.Count(logs.String(), "[map] basemap_dir must contain basemap.pmtiles and fonts/"))
+}
 
 func TestServeFlagsOverrideMalformedEnvironment(t *testing.T) { //nolint:paralleltest // process environment and logger
 	assert := assert.New(t)

@@ -230,6 +230,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 			"hint", "Add accounts to config.toml or upload tokens via API first")
 	}
 
+	// A moved folder or unplugged drive must not stop mail sync and backups.
+	if err := cfg.Map.Validate(); err != nil {
+		logger.Warn("local map unavailable - the Map page will show the outline", "error", err)
+	}
+
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 	err := lifecycle.OneShot(ctx, waitForDaemon,

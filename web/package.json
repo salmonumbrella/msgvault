@@ -19,6 +19,7 @@
   "dependencies": {
     "@kenn-io/kit-ui": "github:kenn-io/kit-ui#86210f7e965b16466dbda385b8c51de686451426",
     "@lucide/svelte": "1.26.0",
+    "@protomaps/basemaps": "5.7.2",
     "@tanstack/svelte-virtual": "3.13.32",
     "@videojs/html": "10.1.0",
     "dompurify": "3.5.1",
@@ -27,6 +28,7 @@
     "marked": "18.0.7",
     "papaparse": "5.7.1",
     "pdfjs-dist": "5.4.296",
+    "pmtiles": "4.5.0",
     "shiki": "4.3.1"
   },
   "devDependencies": {
