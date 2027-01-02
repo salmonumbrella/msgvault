@@ -8969,6 +8969,7 @@ components:
           enum:
             - outline
             - local
+            - missing
           type: string
         people:
           items:

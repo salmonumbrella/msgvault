@@ -828,7 +828,7 @@ type MapConfig struct {
 	BasemapDir string `toml:"basemap_dir"`
 }
 
-// Validate checks the local map files at daemon startup and restart.
+// Validate checks that the folder, when one is set, holds the local map files.
 func (m MapConfig) Validate() error {
 	if m.BasemapDir == "" {
 		return nil

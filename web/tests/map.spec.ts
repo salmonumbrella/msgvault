@@ -365,6 +365,18 @@ test('shows pins before the streets and keeps the outline when the map file cann
   await expect(pin(page, 'Eli Fictive')).toBeVisible();
 });
 
+test('keeps the outline and says so when the local map is missing', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => { if (mapFiles.test(request.url())) asked.push(request.url()); });
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people, basemap: 'missing' } }));
+  await openMap(page);
+  await expect(map(page).getByRole('status').filter({ hasText: "Your local map isn't available, so this is the outline." })).toBeVisible();
+  await expect(map(page)).toContainText('Map data: Natural Earth, GeoNames');
+  await pin(page, 'Eli Fictive').click();
+  await expect(card(page)).toContainText('Eli Fictive');
+  expect(asked).toEqual([]);
+});
+
 test('says when the browser cannot draw the map', async ({ page }) => {
   await page.addInitScript(() => {
     const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, ...args: unknown[]) => unknown;

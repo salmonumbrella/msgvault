@@ -8,4 +8,5 @@ export type MapPeopleResponseBasemap =
 export const MapPeopleResponseBasemap = {
   outline: "outline",
   local: "local",
+  missing: "missing",
 } as const;

@@ -162,9 +162,18 @@ func TestMapBasemap(t *testing.T) {
 	assert.Equal(t, string(invalid.Body), string(*invalid.Text416))
 	assert.Contains(t, invalid.HTTPResponse.Header.Get("Content-Type"), "text/plain")
 
-	res := organizationRequest(t, srv, http.MethodGet, base+"people", nil, "")
-	require.Equal(t, http.StatusOK, res.Code)
-	var result directory.MapPeopleResponse
-	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &result))
-	assert.Equal(t, "local", result.Basemap)
+	reported := func() string {
+		t.Helper()
+		res := organizationRequest(t, srv, http.MethodGet, base+"people", nil, "")
+		require.Equal(t, http.StatusOK, res.Code)
+		var result directory.MapPeopleResponse
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &result))
+		return result.Basemap
+	}
+	assert.Equal(t, "local", reported())
+	archive := filepath.Join(dir, "basemap.pmtiles")
+	require.NoError(t, os.Rename(archive, archive+".away"))
+	assert.Equal(t, "missing", reported())
+	require.NoError(t, os.Rename(archive+".away", archive))
+	assert.Equal(t, "local", reported())
 }

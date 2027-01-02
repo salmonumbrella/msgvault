@@ -48,7 +48,7 @@ type UnplacedPerson struct {
 }
 
 type MapPeopleResponse struct {
-	Basemap  string           `json:"basemap" enum:"outline,local"`
+	Basemap  string           `json:"basemap" enum:"outline,local,missing"`
 	People   []PlacedPerson   `json:"people"`
 	Unplaced []UnplacedPerson `json:"unplaced"`
 }
@@ -151,8 +151,12 @@ func (s *Handler) handleMapPeople(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := MapPeopleResponse{Basemap: "outline", People: []PlacedPerson{}, Unplaced: []UnplacedPerson{}}
+	// Checked on every request, so a drive plugged back in works without a restart.
 	if s.Config.Map.BasemapDir != "" {
 		result.Basemap = "local"
+		if s.Config.Map.Validate() != nil {
+			result.Basemap = "missing"
+		}
 	}
 	var pending []PlacedPerson
 	var addresses []geocode.Address

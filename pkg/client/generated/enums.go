@@ -1539,13 +1539,14 @@ type MapPeopleResponseBasemap string
 
 const (
 	Local   MapPeopleResponseBasemap = "local"
+	Missing MapPeopleResponseBasemap = "missing"
 	Outline MapPeopleResponseBasemap = "outline"
 )
 
 // Validate checks if the MapPeopleResponseBasemap value is valid
 func (m MapPeopleResponseBasemap) Validate() error {
 	switch m {
-	case Local, Outline:
+	case Local, Missing, Outline:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid MapPeopleResponseBasemap value, got: %v", m))

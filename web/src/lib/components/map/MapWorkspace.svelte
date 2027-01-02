@@ -12,6 +12,7 @@
   import { reportError } from '../../telemetry/actions';
   import { RowGeometry } from '../../theme/preferences.svelte';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
+  import InlineNotice from '../common/InlineNotice.svelte';
   import type MapCanvas from './MapCanvas.svelte';
 
   interface Props {
@@ -213,6 +214,9 @@
         </Chip>
       {/if}
     </div>
+    {#if mapped && loaded?.basemap === 'missing'}
+      <InlineNotice tone="info" message="Your local map isn't available, so this is the outline." />
+    {/if}
   </div>
 
   <div class="map-page__body" class:map-page__body--split={drawable && listShown}>
