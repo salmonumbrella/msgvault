@@ -344,6 +344,8 @@ describe('MapWorkspace: Add to group', () => {
     ['Café', 'café', [group(7, 'Cafe'), group(8, 'Café')]],
     // Typed as an e and a combining accent, which some keyboards and a paste send.
     ['Café', 'Cafe\u0301', [group(7, 'Cafe'), group(8, 'Café')]],
+    // Both match the filter, which takes ß for ss and drops accents, and the server takes STRASSE for Straße.
+    ['Straße', 'STRASSE', [group(7, 'Stráße'), group(8, 'Straße')]],
   ])('takes %s on Enter after "%s"', async (taken, typed, groups) => {
     const server = daemon({ groups });
     await selectEveryone(server);
@@ -449,7 +451,7 @@ describe('MapWorkspace: Add to group', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('sends one addition however often a group is chosen while it saves', async () => {
+  it('offers nothing to choose while it saves, and sends one addition', async () => {
     let answer!: (response: Response) => void;
     const server = daemon({ answer: (path) => path === '/8/members' ? new Promise((resolve) => (answer = resolve)) : undefined });
     await selectEveryone(server);
@@ -458,8 +460,10 @@ describe('MapWorkspace: Add to group', () => {
     await choose('Lisbon');
     expect(screen.getByRole('button', { name: 'Find or create a group: Adding…' })).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Close' }).disabled).toBe(true);
-    await openList();
-    await choose('Investors');
+    const field = await openList();
+    expect(screen.queryAllByRole('option')).toEqual([]);
+    expect(document.querySelector('.kit-typeahead__status')?.textContent).toBe('Adding…');
+    await fireEvent.keyDown(field, { key: 'Enter' });
     await vi.waitFor(() => expect(server.writes).toHaveLength(1));
     answer(Response.json({ added_person_ids: [1, 2, 3] }));
     expect(await screen.findByText('Added 3 people to Lisbon')).toBeTruthy();
@@ -510,6 +514,7 @@ describe('MapWorkspace: Add to group', () => {
       if (!path.endsWith('/remove')) return undefined;
       if (!failing) return Response.json({ removed_person_ids: [] });
       failing = false;
+      if (error === 'person_group_not_found') server.groups = [group(7, 'Investors')];
       return refuse(code, error);
     } });
     await selectEveryone(server);
@@ -532,9 +537,12 @@ describe('MapWorkspace: Add to group', () => {
     ]);
   });
 
-  it('offers no second Undo for a group that is gone', async () => {
+  it('offers neither a second Undo nor the group itself when the group is gone', async () => {
     await undoRefused(404, 'person_group_not_found');
     expect(await screen.findByText('The group Lisbon no longer exists.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    await openList();
+    await screen.findByRole('option', { name: 'Investors' });
+    expect(screen.queryByRole('option', { name: 'Lisbon' })).toBeNull();
   });
 });

@@ -620,15 +620,21 @@ async function stubGroups(page: Page): Promise<[string, unknown][]> {
     writes.push(['create', name]);
     return route.fulfill({ status: 201, json: group(9, name) });
   });
+  // Who is in which group, so that the answers name only those a write changed.
+  const members = new Set<string>();
+  const member = (url: string, person: number) => `${new URL(url).pathname.split('/')[4]}:${person}`;
   await page.route('**/api/v1/person-groups/*/members', (route) => {
     const { person_ids } = route.request().postDataJSON() as { person_ids: number[] };
     writes.push(['add', person_ids]);
-    return route.fulfill({ json: { added_person_ids: person_ids } });
+    const added = person_ids.filter((id) => !members.has(member(route.request().url(), id)));
+    for (const id of added) members.add(member(route.request().url(), id));
+    return route.fulfill({ json: { added_person_ids: added } });
   });
   await page.route('**/api/v1/person-groups/*/members/remove', (route) => {
     const { person_ids } = route.request().postDataJSON() as { person_ids: number[] };
     writes.push(['remove', person_ids]);
-    return route.fulfill({ json: { removed_person_ids: person_ids } });
+    const removed = person_ids.filter((id) => members.delete(member(route.request().url(), id)));
+    return route.fulfill({ json: { removed_person_ids: removed } });
   });
   return writes;
 }
@@ -755,11 +761,17 @@ test.describe('on a touch phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
     // Results pile up in the dialog, where they cover neither its controls nor, once it is closed, the bar's.
-    for (const [index, name] of ['Investors', 'Lisbon', 'Investors'].entries()) {
+    for (const [name, line] of [
+      ['Investors', 'Added 5 people to Investors'],
+      ['Lisbon', 'Added 5 people to Lisbon'],
+      ['Investors', '5 people are already in Investors'],
+    ] as const) {
       await groupField(page).tap();
       await groupDialog(page).getByRole('option', { name }).tap();
-      await expect(undoButton(page)).toHaveCount(index + 1);
+      await expect(result(page, line)).toBeVisible();
     }
+    // The last one added nobody, so it has no Undo.
+    await expect(undoButton(page)).toHaveCount(2);
     await groupField(page).tap({ trial: true });
     await groupDialog(page).getByRole('button', { name: 'Close' }).tap();
     await expect(groupDialog(page)).toHaveCount(0);

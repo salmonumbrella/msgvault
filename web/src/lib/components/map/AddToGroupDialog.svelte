@@ -25,6 +25,8 @@
 
   const FIELD = 'Find or create a group';
   const count = (people: number) => `${people.toLocaleString()} ${people === 1 ? 'person' : 'people'}`;
+  // NFC, as an accented letter can also arrive as the letter and a combining accent. The case fold is kit's: ß reads as ss.
+  const fold = (text: string) => text.normalize('NFC').replace(/[^ı]+/gu, (s) => s.toUpperCase().toLowerCase());
   const REFUSALS: Record<string, string> = {
     person_group_name_taken: 'A group with this name exists. Choose it from the list.',
     person_group_not_found: 'This group no longer exists.',
@@ -45,9 +47,8 @@
     // Both read the query even with no groups: kit takes Enter only once an edit brings a new list.
     const matches = matchesWords(query);
     const typed = foldText(query.trim());
-    // NFC, as an accented letter can also arrive as the letter and a combining accent.
-    const exact = query.trim().normalize('NFC').toLowerCase();
-    const rank = (name: string) => Number(foldText(name) === typed) + Number(name.normalize('NFC').toLowerCase() === exact);
+    const exact = fold(query.trim());
+    const rank = (name: string) => Number(foldText(name) === typed) + Number(fold(name) === exact);
     return groups
       .filter((group) => matches([group.name]))
       // The group with the typed name comes first, so that Enter takes it, and accents count before they are dropped.
@@ -141,6 +142,7 @@
     }
     Object.assign(result, change);
     writing = '';
+    void load();
   }
 
   // Focus on the closed field lets typing start a search, and raises no touch keyboard.
@@ -153,7 +155,7 @@
   <p class="who">{label}</p>
   <div class="field" {@attach focusField}>
     <FieldPicker remote placeholder={FIELD} fallbackLabel={writing || FIELD} value="" {options}
-      disabled={!people.length} {loading} loadingLabel="Loading groups…" error={failed ? "Couldn't load groups." : ''}
+      disabled={!people.length} loading={loading || !!writing} loadingLabel={writing || 'Loading groups…'} error={failed ? "Couldn't load groups." : ''}
       onretry={() => void load()} emptyLabel="Type a name for a new group" createLabel={'Create group "{query}"'}
       onquery={(text) => (query = text)} onselect={(name) => void add(name)} oncreate={(name) => void add(name)} />
   </div>
