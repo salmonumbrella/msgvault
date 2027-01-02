@@ -46,8 +46,7 @@ func CreateDirectoryPerson(
 	if contactState == "active" {
 		_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_contact_state (
 			person_id, last_contact_at, interaction_count
-		) VALUES (?, CURRENT_TIMESTAMP, 1)
-		ON CONFLICT (person_id) DO UPDATE SET last_contact_at = excluded.last_contact_at, interaction_count = excluded.interaction_count`), person.ID)
+		) VALUES (?, CURRENT_TIMESTAMP, 1)`), person.ID)
 		require.NoError(t, err)
 	}
 	return person

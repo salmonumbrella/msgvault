@@ -185,8 +185,7 @@ func TestDirectoryPeopleLastContactRangeAndCursorOnTheConfiguredBackend(t *testi
 	}{{oldest.ID, oldestAt}, {middle.ID, middleAt}, {newest.ID, newestAt}} {
 		_, err := st.DB().ExecContext(t.Context(), st.Rebind(`INSERT INTO person_contact_state (
 			person_id, last_contact_at, interaction_count
-		) VALUES (?, ?, 1)
-		ON CONFLICT (person_id) DO UPDATE SET last_contact_at = excluded.last_contact_at, interaction_count = excluded.interaction_count`), contact.personID, contact.at)
+		) VALUES (?, ?, 1)`), contact.personID, contact.at)
 		require.NoError(err)
 	}
 

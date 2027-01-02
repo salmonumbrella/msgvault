@@ -47,10 +47,7 @@ func TestSubsetPersonMergePacketRebuildsDerivedActivity(t *testing.T) {
 	_, err = source.DB().ExecContext(ctx, source.Rebind(`INSERT INTO person_contact_state (
 		person_id, first_contact_message_id, last_contact_message_id,
 		last_contact_owner, interaction_count
-	) VALUES (?, 1, 1, 'private-owner@example.com', 1)
-		ON CONFLICT (person_id) DO UPDATE SET
-			first_contact_message_id = 1, last_contact_message_id = 1,
-			last_contact_owner = 'private-owner@example.com', interaction_count = 1`), survivor.ID)
+	) VALUES (?, 1, 1, 'private-owner@example.com', 1)`), survivor.ID)
 	require.NoError(err)
 
 	merged, err := source.MergePersonsContext(ctx, PersonMergeRequest{
