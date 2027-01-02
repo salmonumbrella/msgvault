@@ -47,6 +47,9 @@ func (f *fakePersonAgendaOperations) Link(_ context.Context, _ int64, taskID, li
 }
 func (f *fakePersonAgendaOperations) Unlink(_ context.Context, _ int64, taskID string) (personagenda.Item, error) {
 	f.unlinked = taskID
+	if f.err != nil {
+		return personagenda.Item{}, f.err
+	}
 	return personagenda.Item{UID: "01TASK", Ref: taskID, QualifiedRef: "msgvault#" + taskID, Project: "msgvault", Revision: "3", List: "agenda", Status: "open", State: personagenda.StateOpen}, nil
 }
 func (f *fakePersonAgendaOperations) Update(_ context.Context, _ int64, taskID string, input personagenda.UpdateInput) (personagenda.Item, error) {
@@ -140,6 +143,8 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 		{"Kata unavailable", context.DeadlineExceeded, http.StatusServiceUnavailable, "task_integration_unavailable"},
 		{"missing UID", personagenda.ErrPersonIdentity, http.StatusConflict, "person_identity_required"},
 		{"moved issue", taskclient.ErrOutsideProject, http.StatusUnprocessableEntity, "kata_issue_outside_project"},
+		{"another person", personagenda.ErrAlreadyLinked, http.StatusConflict, "task_already_linked"},
+		{"malformed ref", taskclient.ErrInvalidRef, http.StatusBadRequest, "invalid_ref"},
 		{"lookup failure", personagenda.ErrIdentityLookup, http.StatusServiceUnavailable, "person_identity_unavailable"},
 		{"oversized Kata response", taskclient.ErrResponseTooLarge, http.StatusServiceUnavailable, "task_response_too_large"},
 	} {
@@ -147,13 +152,18 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 			server := newAgendaServer(t, &fakePersonAgendaOperations{err: tc.err})
 			method, path := http.MethodGet, "/api/v1/people/42/agenda"
 			var body []byte
-			if errors.Is(tc.err, taskclient.ErrOutsideProject) {
+			if errors.Is(tc.err, personagenda.ErrAlreadyLinked) {
+				method, path = http.MethodDelete, path+"/ab01"
+			} else if errors.Is(tc.err, taskclient.ErrOutsideProject) || errors.Is(tc.err, taskclient.ErrInvalidRef) {
 				method, path = http.MethodPost, path+"/links"
 				body = []byte(`{"ref":"moved"}`)
 			}
 			response := organizationRequest(t, server, method, path, body, "")
 			require.Equal(t, tc.status, response.Code, response.Body.String())
 			assert.Contains(t, response.Body.String(), tc.code)
+			if errors.Is(tc.err, personagenda.ErrAlreadyLinked) {
+				assert.Contains(t, response.Body.String(), "This task is linked to another person; unlink it from that person first")
+			}
 		})
 	}
 }
@@ -187,7 +197,7 @@ func TestPersonAgendaOpenAPIContract(t *testing.T) {
 	require.NotNil(unlink)
 	assert.Equal("updatePersonAgendaItem", unlink.Patch.OperationID)
 	assert.Equal("unlinkPersonAgendaItem", unlink.Delete.OperationID)
-	for _, status := range []string{"401", "404", "409"} {
+	for _, status := range []string{"400", "401", "404", "409"} {
 		assert.Contains(unlink.Patch.Responses, status)
 		assert.Contains(unlink.Delete.Responses, status)
 	}

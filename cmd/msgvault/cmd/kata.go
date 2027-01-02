@@ -178,11 +178,13 @@ func readKataInput[T any](cmd *cobra.Command, path string) (T, error) {
 }
 
 func writeKataIssue(w io.Writer, result generated.KataIssueResponse) error {
-	replayed := ""
+	suffix := ""
 	if result.Replayed {
-		replayed = fmt.Sprintf(" (already filed, %s)", textutil.SanitizeTerminal(result.Issue.Status))
+		suffix = fmt.Sprintf(" (already filed, %s)", textutil.SanitizeTerminal(result.Issue.Status))
+	} else if result.Issue.Status == "closed" {
+		suffix = " (closed)"
 	}
-	if _, err := fmt.Fprintf(w, "%s\t%s%s\n", textutil.SanitizeTerminal(result.Issue.QualifiedRef), textutil.SanitizeTerminal(result.Issue.Title), replayed); err != nil {
+	if _, err := fmt.Fprintf(w, "%s\t%s%s\n", textutil.SanitizeTerminal(result.Issue.QualifiedRef), textutil.SanitizeTerminal(result.Issue.Title), suffix); err != nil {
 		return fmt.Errorf("write Kata issue: %w", err)
 	}
 	return nil

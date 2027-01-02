@@ -150,6 +150,22 @@ func (s Service) Create(ctx context.Context, personID int64, idempotencyKey stri
 	return itemFromTask(task)
 }
 
+func (s Service) getTask(ctx context.Context, ref string) (taskclient.KataTask, error) {
+	project, id, err := taskclient.SplitRef(s.Project, ref)
+	if err != nil {
+		return taskclient.KataTask{}, err
+	}
+	task, err := s.Tasks.GetTask(ctx, project, id)
+	if errors.Is(err, taskclient.ErrWrongProject) && project != s.Project {
+		return taskclient.KataTask{}, taskclient.ErrNotFound
+	}
+	if err != nil || project == s.Project {
+		return task, err
+	}
+	// Kata resolves the UID here only if the task is in this project or moved out of it.
+	return s.Tasks.GetTask(ctx, s.Project, task.UID)
+}
+
 func (s Service) Link(ctx context.Context, personID int64, taskID, listName string) (Item, error) {
 	uids, err := s.personUIDs(ctx, personID)
 	if err != nil {
@@ -214,7 +230,7 @@ func (s Service) Update(ctx context.Context, personID int64, taskID string, inpu
 	if err != nil {
 		return Item{}, err
 	}
-	task, err := s.Tasks.GetTask(ctx, s.Project, taskID)
+	task, err := s.getTask(ctx, taskID)
 	if err != nil {
 		return Item{}, err
 	}
@@ -241,7 +257,7 @@ func (s Service) Unlink(ctx context.Context, personID int64, taskID string) (Ite
 	if err != nil {
 		return Item{}, err
 	}
-	task, err := s.Tasks.GetTask(ctx, s.Project, taskID)
+	task, err := s.getTask(ctx, taskID)
 	if err != nil {
 		return Item{}, err
 	}
@@ -253,8 +269,11 @@ func (s Service) Unlink(ctx context.Context, personID int64, taskID string) (Ite
 	if err != nil {
 		return Item{}, err
 	}
-	if !slices.Contains(uids, linked) {
+	if linked == "" {
 		return item, nil
+	}
+	if !slices.Contains(uids, linked) {
+		return Item{}, ErrAlreadyLinked
 	}
 	task, err = s.Tasks.MutateMetadataKey(ctx, s.Project, task.UID, PersonMetadataKey, linked, nil)
 	if err != nil {

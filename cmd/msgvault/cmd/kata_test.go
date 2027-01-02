@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
@@ -55,6 +56,59 @@ func TestKataInputRejectedBeforeTransport(t *testing.T) {
 		// Without a daemon configured, input that passes the reader fails opening the client.
 		assert.Equal(t, tc.rejected, strings.Contains(strings.ToLower(err.Error()), "kata input"), "%q: %v", tc.input[:min(len(tc.input), 40)], err)
 	}
+}
+
+func TestKataConnectionErrorsThroughDaemon(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_DB", "")
+	f := storetest.New(t)
+	id := f.CreateMessage("connection-errors")
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(unavailable.Close)
+	for _, tc := range []struct {
+		name string
+		cfg  config.TaskIntegrationConfig
+		want string
+	}{
+		{"disabled", config.TaskIntegrationConfig{}, "Kata integration is not enabled"},
+		{"local", config.TaskIntegrationConfig{Enabled: true}, taskclient.NoLocalKataMessage},
+		{"configured endpoint unavailable", config.TaskIntegrationConfig{Enabled: true, Endpoint: unavailable.URL, APIKey: katatest.Token}, "Kata is unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Integrations.Kata = tc.cfg
+			srv := api.NewServer(cfg, &storeAPIAdapter{store: f.Store}, nil, slog.New(slog.DiscardHandler))
+			// Cleanup runs after the test context is canceled.
+			t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+			daemon := httptest.NewServer(srv.Router())
+			t.Cleanup(daemon.Close)
+			ctx := configureRemoteDaemonForTest(t, daemon.URL)
+			issues := newKataCmd()
+			issues.SetArgs([]string{"issues", "--message", strconv.FormatInt(id, 10)})
+			agenda := profileRuntime.Agenda()
+			agenda.SetArgs([]string{"list", "1"})
+			for code, cmd := range map[string]*cobra.Command{"kata_unavailable": issues, "task_integration_unavailable": agenda} {
+				cmd.SetOut(io.Discard)
+				cmd.SetErr(io.Discard)
+				err := cmd.ExecuteContext(ctx)
+				apiErr, ok := errors.AsType[*daemonclient.APIError](err)
+				require.True(t, ok, "%v", err)
+				assert.Equal(t, http.StatusServiceUnavailable, apiErr.Status)
+				assert.Equal(t, code, apiErr.Code)
+				assert.ErrorContains(t, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestWriteKataIssueClosed(t *testing.T) {
+	var out bytes.Buffer
+	issue := generated.KataIssueReceipt{QualifiedRef: "example#ab12", Title: "Review notes", Status: "closed"}
+	require.NoError(t, writeKataIssue(&out, generated.KataIssueResponse{Issue: issue}))
+	assert.Equal(t, "example#ab12\tReview notes (closed)\n", out.String())
 }
 
 // The daemon adapter, not a bare Store, must carry evidence and the retry

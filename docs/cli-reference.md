@@ -5581,8 +5581,10 @@ still require the provider grant. Clearing a rule restores inheritance.
 
 Read and organize a person's live Kata tasks. Configure
 [`[integrations.kata]`](configuration.md#integrationskata) on the daemon first.
-Tasks belong to one person. If a task moved out of the configured Kata project,
-`person agenda link` returns `kata_issue_outside_project` and leaves the task unchanged.
+Use a short ref such as `ab12`, a qualified ref such as `msgvault#ab12`, or a
+task UID. `link` requires a task in the configured project. If a linked task
+moves to another project, you can still `edit` or `unlink` it using its new
+qualified ref, its old ref, or its UID, if you run Kata v0.21.0 or later.
 
 ```bash
 msgvault person agenda list <person-id> [--json]
@@ -5592,10 +5594,13 @@ msgvault person agenda edit <person-id> <ref> --list follow-up [--json]
 msgvault person agenda unlink <person-id> <ref> [--json]
 ```
 
-`<ref>` is a task reference returned by Kata or an agenda command. `create`
-creates a task and links it to the person, `link` attaches an existing task,
+`create` creates a task and links it to the person, `link` attaches an existing task,
 `edit` changes only its list, and `unlink` removes the person link without
-deleting the task. To complete or reopen tasks, or to edit their title, body,
+deleting the task. If the task belongs to another person, `unlink` fails and
+keeps that link. Repeating `unlink` on an unlinked task succeeds.
+When you link a closed task, the command prints `(closed)` in plain text.
+Only open tasks appear on the agenda.
+To complete or reopen tasks, or to edit their title, body,
 priority, or labels, use Kata directly.
 
 | Flag | Commands | Default | Description |
@@ -5643,7 +5648,8 @@ that `create` and `link` accept. `create` requires `--idempotency-key`, a key
 you choose to identify the issue; running it again with the same key and input
 returns the existing issue instead of filing a duplicate. `link` adds evidence
 to an existing issue in the configured project, given as `project#ref` or a bare
-ref. `issues` lists open and closed issues that already cite a message or one of
+ref. If the issue is closed, `link` prints `(closed)` after its title.
+`issues` lists open and closed issues that already cite a message or one of
 its files, printing one `ref<TAB>status<TAB>title` line per issue. It checks the
 newest 500 evidence-bearing issues (or 20 if the listing exceeds 16 MiB) and
 warns on stderr when the list may be incomplete, setting `truncated` in JSON;

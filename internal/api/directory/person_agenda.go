@@ -236,7 +236,9 @@ func writePersonAgendaError(w http.ResponseWriter, err error) {
 	case errors.Is(err, personagenda.ErrIdentityLookup):
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "person_identity_unavailable", "Person identity lookup failed")
 	case errors.Is(err, personagenda.ErrAlreadyLinked):
-		apiwire.WriteError(w, http.StatusConflict, "task_already_linked", "This task is linked to another person; unlink it before linking it here")
+		apiwire.WriteError(w, http.StatusConflict, "task_already_linked", "This task is linked to another person; unlink it from that person first")
+	case errors.Is(err, taskclient.ErrInvalidRef):
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_ref", "Kata issue ref is malformed")
 	case errors.Is(err, taskclient.ErrNotFound):
 		apiwire.WriteError(w, http.StatusNotFound, "agenda_item_not_found", "Agenda item not found for this person")
 	case errors.Is(err, personagenda.ErrUnsafePersonMetadata), errors.Is(err, personagenda.ErrUnsafeListMetadata):
@@ -254,6 +256,6 @@ func writePersonAgendaError(w http.ResponseWriter, err error) {
 	case errors.Is(err, taskclient.ErrResponseTooLarge):
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "task_response_too_large", "Kata's response exceeds the agenda size limit; view these tasks in Kata")
 	default:
-		apiwire.WriteError(w, http.StatusServiceUnavailable, "task_integration_unavailable", "Task service is unavailable")
+		apiwire.WriteError(w, http.StatusServiceUnavailable, "task_integration_unavailable", taskclient.KataUnavailableMessage(err))
 	}
 }

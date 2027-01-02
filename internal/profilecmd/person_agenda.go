@@ -206,7 +206,11 @@ func validPersonAgendaPriority(priority int64) error {
 }
 
 func writePersonAgendaItem(w io.Writer, item generated.PersonAgendaItem) error {
-	_, err := fmt.Fprintf(w, "%s\t%s\n", textutil.SanitizeTerminal(item.Ref), textutil.SanitizeTerminal(item.Title))
+	suffix := ""
+	if item.Status == "closed" {
+		suffix = " (closed)"
+	}
+	_, err := fmt.Fprintf(w, "%s\t%s%s\n", textutil.SanitizeTerminal(item.Ref), textutil.SanitizeTerminal(item.Title), suffix)
 	if err != nil {
 		return fmt.Errorf("write person agenda item: %w", err)
 	}

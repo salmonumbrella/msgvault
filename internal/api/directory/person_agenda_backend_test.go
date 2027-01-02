@@ -121,15 +121,3 @@ func TestPersonAgendaBackendAcceptsNativeKataService(t *testing.T) {
 	assert.Equal("msgvault", result.Project)
 	assert.Empty(result.Items)
 }
-
-func TestDisabledPersonAgendaIsUnavailable(t *testing.T) {
-	t.Parallel()
-	backend := &personAgendaBackend{config: config.TaskIntegrationConfig{Enabled: false}}
-	_, err := backend.List(t.Context(), 42)
-	require.Error(t, err)
-
-	response := httptest.NewRecorder()
-	writePersonAgendaError(response, err)
-	assert.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
-	assert.Contains(t, response.Body.String(), "task_integration_unavailable")
-}

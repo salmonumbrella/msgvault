@@ -81,17 +81,19 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 
 		_, err = client.MutateMetadataKey(t.Context(), "msgvault", created.UID, "external.key", nil, "kept")
 		require.NoError(err)
-		moved, err := agenda.Update(t.Context(), 1, created.UID, UpdateInput{List: new("Gift ideas")})
+		moved, err := agenda.Update(t.Context(), 1, created.QualifiedRef, UpdateInput{List: new("Gift ideas")})
 		require.NoError(err)
 		assert.Equal("gift ideas", moved.List)
 		_, err = agenda.Update(t.Context(), 2, created.UID, UpdateInput{List: new("work")})
 		require.ErrorIs(err, taskclient.ErrNotFound)
 		_, err = agenda.Unlink(t.Context(), 2, created.UID)
-		require.NoError(err)
+		require.ErrorIs(err, ErrAlreadyLinked)
 		direct, err = client.GetTask(t.Context(), "msgvault", created.UID)
 		require.NoError(err)
 		assert.Equal("person-a", direct.Metadata[PersonMetadataKey])
 
+		_, err = agenda.Unlink(t.Context(), 1, created.QualifiedRef)
+		require.NoError(err)
 		_, err = agenda.Unlink(t.Context(), 1, created.UID)
 		require.NoError(err)
 		direct, err = client.GetTask(t.Context(), "msgvault", created.UID)
@@ -104,25 +106,62 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.Equal("gift ideas", linked.List)
 	})
 
-	t.Run("ref names another project", func(t *testing.T) {
-		_, err := agenda.Link(t.Context(), 1, "other#abcd", "")
+	const other = "01HZNQ7VFPK1XGD8R5MABCD4EY"
+	_, err = native.Service.EnsureProject(t.Context(), kata.ProjectSpec{UID: other, Name: "other"})
+	require.NoError(t, err)
+
+	t.Run("task never in the configured project", func(t *testing.T) {
+		task, err := client.CreateTask(t.Context(), "other", "unrelated", taskclient.KataCreate{Title: "Other project task"})
+		require.NoError(t, err)
+		_, err = agenda.Link(t.Context(), 1, task.QualifiedRef, "")
 		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
+		_, err = agenda.Link(t.Context(), 1, "other#", "")
+		require.ErrorIs(t, err, taskclient.ErrInvalidRef)
+		_, err = agenda.Unlink(t.Context(), 1, "typo#ab01")
+		require.ErrorIs(t, err, taskclient.ErrNotFound)
+		_, err = agenda.Update(t.Context(), 1, "typo#ab01", UpdateInput{List: new("work")})
+		require.ErrorIs(t, err, taskclient.ErrNotFound)
+		item, err := agenda.Unlink(t.Context(), 1, task.QualifiedRef)
+		require.ErrorIs(t, err, taskclient.ErrNotFound)
+		assert.Zero(t, item)
 	})
 
 	t.Run("move after reading a task without a list", func(t *testing.T) {
-		const other = "01HZNQ7VFPK1XGD8R5MABCD4EY"
-		_, err := native.Service.EnsureProject(t.Context(), kata.ProjectSpec{UID: other, Name: "other"})
-		require.NoError(t, err)
 		task, err := client.CreateTask(t.Context(), "msgvault", "move", taskclient.KataCreate{Title: "Review proposal"})
 		require.NoError(t, err)
 		native.Endpoint(server).MoveIssue(t, task.UID, task.Revision, other)
 		_, err = agenda.Link(t.Context(), 1, task.UID, "")
 		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
-
 		stale := agenda
 		stale.Tasks = staleRead{client, task}
 		_, err = stale.Link(t.Context(), 1, task.UID, "")
 		require.ErrorIs(t, err, taskclient.ErrConflict)
+
+		for _, kind := range []string{"short", "current"} {
+			t.Run(kind, func(t *testing.T) {
+				linked, err := agenda.Create(t.Context(), 1, "move-"+kind, CreateInput{Title: "Moved task " + kind})
+				require.NoError(t, err)
+				native.Endpoint(server).MoveIssue(t, linked.UID, linked.Revision, other)
+				ref, wantList := linked.Ref, "agenda"
+				if kind == "current" {
+					current, err := client.GetTask(t.Context(), "other", linked.UID)
+					require.NoError(t, err)
+					require.Equal(t, "other#"+current.Ref, current.QualifiedRef)
+					ref, wantList = current.QualifiedRef, "work"
+					edited, err := agenda.Update(t.Context(), 1, ref, UpdateInput{List: &wantList})
+					require.NoError(t, err)
+					assert.Equal(t, wantList, edited.List)
+					assert.Equal(t, "other", edited.Project)
+				}
+				_, err = agenda.Unlink(t.Context(), 1, ref)
+				require.NoError(t, err)
+				direct, err := client.GetTask(t.Context(), "msgvault", linked.UID)
+				require.NoError(t, err)
+				assert.Equal(t, "other", direct.Project)
+				assert.NotContains(t, direct.Metadata, PersonMetadataKey)
+				assert.Equal(t, wantList, direct.Metadata[ListMetadataKey])
+			})
+		}
 	})
 
 	t.Run("aliases and server filtering", func(t *testing.T) {
