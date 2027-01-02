@@ -1330,7 +1330,6 @@ On unreleased `main`, ask an assistant connected as the owner:
 For both, the assistant reads the `people-review` guide from `msgvault_skills`.
 The guide tells it which tools to call and to name anything it couldn't check.
 If your assistant skips the guide, ask it to read `people-review` first.
-Delegated sessions can read the guide but don't have the people tools.
 
 ## Open loops
 

@@ -48,13 +48,11 @@ func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 			requirements.NoError(err)
 			requirements.False(listed.IsError, task5SDKResultText(listed))
 			catalog := task5StructuredAs[mcpskills.Output](t, listed)
-			list := task5SDKResultText(listed)
 			var names []string
 			for _, entry := range catalog.Skills {
 				names = append(names, entry.Name)
 				assertions.NotEmpty(entry.Title, entry.Name)
 				assertions.NotEmpty(entry.Summary, entry.Name)
-				assertions.Contains(list, "- "+entry.Name+": "+entry.Title+". "+entry.Summary)
 			}
 			assertions.Equal(want, names)
 

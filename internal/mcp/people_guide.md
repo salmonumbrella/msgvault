@@ -9,9 +9,7 @@ If your tool list has none of `find_contact_candidates`, `search_people`, `get_p
 Say that this needs the owner's own session, and stop.
 Don't piece the person together from a message search or `timeline`.
 
-If only some tools are missing, or a call fails, use [When a tool is missing](#when-a-tool-is-missing).
-
-Before you choose from a list or conclude anything from it, read every page, or say the answer is partial. Repeat the call with the same arguments, adding `after_id` from `next_after_id` while `has_more` is true, or `cursor` from `next_cursor` while there is one. For `list_person_reminders`, raise `offset` by 100 while 100 come back. `list_open_loops` has no next page: if `truncated` or `commitments_truncated` is true with `limit=200`, say that part is partial. While `coverage_incomplete` is true (in `get_pulse`, under `replies`), call again with the same arguments; each call checks more. If it is still true after a few calls, say the replies are partial.
+Before you choose from a list or conclude anything from it, read every page, or say the answer is partial. Repeat the call with the same arguments, adding `after_id` from `next_after_id` while `has_more` is true, or `cursor` from `next_cursor` while there is one. For `list_person_reminders`, raise `offset` by 100 while 100 come back. `list_open_loops` has no next page: if `truncated` or `commitments_truncated` is true with `limit=200`, say that part is partial. While `coverage_incomplete` is true (in `get_pulse`, under `replies`), call again with the same arguments. If it is still true after a few calls, say the replies are partial.
 
 `list_open_loops` leaves out `commitments` both when there are no open promises and when reading promises is off, the default. Give that one short line at the end at most, such as "No promises listed; reading them may be off."
 
@@ -20,7 +18,7 @@ Before you choose from a list or conclude anything from it, read every page, or 
 1. Call `find_contact_candidates` with the name as `query` and `limit=100`.
    - One match: use its `person_id` below if its `display_name` has the asked name as whole words. The search also matches inside words ("Ada" finds "Adam"), so otherwise show the name you found and ask whether that is the person.
    - `ambiguous` is true: call `get_person_profile` for each likely match. A profile may list no email, so also call `search_people` with the name and read `identifiers` on the rows with each likely `person_id`. Ask the user which one, showing what tells them apart, such as employer, email and last contact. Wait for the answer.
-   - No match: say no saved person has that name, and ask for another name, an email or a phone number. Look up an email or phone number with `list_directory_people`, as `address`; write a phone number like `+12025550123`. It matches parts of addresses too, so confirm the name with the user, then use the row's `id` as the `person_id`. Never guess an ID.
+   - No match: say no saved person has that name, and ask for another name, an email or a phone number. Look up an email or phone number with `list_directory_people`, as `address`; write a phone number like `+12025550123`. Confirm the name with the user, then use the row's `id` as the `person_id`. Never guess an ID.
 2. Call `get_person_profile` with that `person_id`.
 3. Call `list_person_activity_days` with the `person_id`, `to` set to today and `limit=5`. One page is enough. Open the three newest days with `timeline`, using `with=person:<person_id>` and `date=<local_date>`.
 4. Call `list_open_loops` with the `person_id` and `limit=200`. In `items`, `reply_owed` waits on the user and `awaiting_reply` on the other person. In `commitments`, `owed_by` is a promise the user made and `owed_to` is one made to them.
@@ -52,7 +50,7 @@ Only people on a contact list or with their own contact interval can be overdue.
 
 ## When a tool is missing
 
-A missing tool or failed call never means "nothing due" or "nothing open". Name that part of the answer as not checked. The same goes for warnings such as `stale`, `coverage_incomplete` and `behind_sources`: say what may be missing.
+A missing tool or failed call never means "nothing due" or "nothing open". Name that part of the answer as not checked. The same goes for warnings such as `stale` and `behind_sources`: say what may be missing.
 
 | Missing | Use instead | Say was not checked |
 | --- | --- | --- |
