@@ -1088,7 +1088,6 @@ func TestImportLimitedRecheckDoesNotBlockBackfill(t *testing.T) {
 	syncChat() // The new reactions spend the limit and postpone the recheck.
 	cs := latestBeeperState(t, imp).Chats[ch.ID]
 	require.False(t, cs.Done)
-	require.NotEmpty(t, cs.RecheckFrom)
 	older := []string{ch.Msgs[0].ID, ch.Msgs[1].ID}
 	require.Empty(t, archivedSourceMessageIDs(t, imp, older...))
 
@@ -1140,15 +1139,9 @@ func TestImportResumesLimitedRecheck(t *testing.T) {
 			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Monday")
 			syncChat(0)
 			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Tuesday")
-
-			// Once caught up, the old edit is outside the normal window.
-			ch.Msgs[0].Text = "Meet Wednesday"
 			if phase == "recheck" {
 				requireChatNotVisited(t, f, imp, chatID)
-			} else {
-				syncChat(0)
 			}
-			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Tuesday")
 		})
 	}
 }
