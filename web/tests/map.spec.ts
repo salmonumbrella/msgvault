@@ -224,6 +224,54 @@ test('keeps cards inside a phone held sideways', async ({ page }) => {
   await expectCardInside(page);
 });
 
+test('keeps cards inside an upright phone near either edge', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // At zoom 6 the world is 32768px wide, so each pin stands this many pixels across the map.
+  const across = [30, 130, 260, 360].map((x, index) => ({
+    ...people[4], id: index + 1, display_name: `Pin at ${x}px`, longitude: (x - 195) * 360 / 32768, latitude: 0,
+    // Long enough to give the card its full width.
+    organizations: ['Example Institute of Applied Mathematics and Sample Sciences'],
+  }));
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: across } }));
+  await page.addInitScript(() => localStorage.setItem('msgvault.map.view', '[0,0,6]'));
+  await openMap(page);
+
+  for (const { display_name } of across) {
+    await pin(page, display_name).focus();
+    await expectCardInside(page);
+    await page.keyboard.press('Escape');
+    await expect(card(page)).toHaveCount(0);
+
+    await pin(page, display_name).click();
+    await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
+    await expectCardInside(page);
+    await page.keyboard.press('Escape');
+    await expect(card(page)).toHaveCount(0);
+    // A pin left under the pointer would open its card again, over the next pin.
+    await page.mouse.move(0, 0);
+  }
+});
+
+test('draws a map less than 128px tall', async ({ page }) => {
+  const tall = () => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientHeight);
+  const fitAll = async () => {
+    await page.getByRole('button', { name: 'Fit all' }).first().click();
+    await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  };
+  // Opened that short.
+  await page.setViewportSize({ width: 844, height: 250 });
+  await openMap(page);
+  expect(await tall()).toBeLessThan(128);
+  await fitAll();
+
+  // Shrunk that far while open.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect.poll(tall).toBeGreaterThan(128);
+  await page.setViewportSize({ width: 844, height: 250 });
+  await expect.poll(tall).toBeLessThan(128);
+  await fitAll();
+});
+
 for (const screen of ['desktop', 'phone'] as const) {
   test(`${screen}: keeps the zoom while the list opens and closes`, async ({ page }) => {
     if (screen === 'phone') await page.setViewportSize({ width: 390, height: 844 });
