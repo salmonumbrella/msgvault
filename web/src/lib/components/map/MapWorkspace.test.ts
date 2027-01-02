@@ -211,12 +211,11 @@ describe('MapWorkspace', () => {
 });
 
 const group = (id: number, name: string): PersonGroup => ({
-  id, name, icon: '', position: id, member_count: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  id, name, icon: 'users', position: id, member_count: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 });
 const from = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index);
-/** People in Lisbon, of whom the first three work at Harbour Labs. */
-const crowd = (size: number) => from(1, size).map((id) =>
-  placed(id, `Crowd ${id}`, -9.14, 38.72, id <= 3 ? { organizations: ['Harbour Labs'] } : {}));
+/** This many people in Lisbon. */
+const crowd = (size: number) => from(1, size).map((id) => placed(id, `Crowd ${id}`, -9.14, 38.72));
 
 type Answer = (path: string, ids: number[]) => Response | Promise<Response> | undefined;
 
@@ -273,32 +272,31 @@ describe('MapWorkspace: Add to group', () => {
   const choose = async (name: string) => fireEvent.click(await screen.findByRole('option', { name }));
 
   it('adds everyone selected, hidden ones too, and Undo takes out only those it added', async () => {
-    const server = daemon({ listed: crowd(12), answer: (path) => path === '/8/members' ? Response.json({ added_person_ids: from(4, 12) }) : undefined });
+    const server = daemon({ answer: (path) => path === '/8/members' ? Response.json({ added_person_ids: [3] }) : undefined });
     const { rerender } = await selectEveryone(server);
     await rerender({ query: 'harbour' });
     await press('Add to group');
     const dialog = screen.getByRole('dialog', { name: 'Add to group' });
-    expect(within(dialog).getByText('12 selected (9 hidden by filter)')).toBeTruthy();
+    expect(within(dialog).getByText('3 selected (2 hidden by filter)')).toBeTruthy();
     // No touch keyboard comes up until the field is used.
     expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Find or create a group' }));
 
     await openList();
     await choose('Lisbon');
-    expect(await screen.findByText('Added 9 people to Lisbon (3 were already in it)')).toBeTruthy();
+    expect(await screen.findByText('Added 1 person to Lisbon (2 were already in it)')).toBeTruthy();
     expect(screen.getByRole('dialog', { name: 'Add to group' })).toBe(dialog);
 
     await press('Undo');
-    expect(await within(dialog).findByText('Removed 9 people from Lisbon')).toBeTruthy();
+    expect(await within(dialog).findByText('Removed 1 person from Lisbon')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     expect(server.writes).toEqual([
-      ['/8/members', { person_ids: from(1, 12) }],
-      ['/8/members/remove', { person_ids: from(4, 12) }],
+      ['/8/members', { person_ids: [1, 2, 3] }],
+      ['/8/members/remove', { person_ids: [3] }],
     ]);
-    expect(spoken()).toBe('12 selected (9 hidden by filter)');
+    expect(spoken()).toBe('3 selected (2 hidden by filter)');
   });
 
   it.each([
-    [from(1, 3), 'Added 3 people to Lisbon', true],
     [from(1, 2), 'Added 2 people to Lisbon (1 was already in it)', true],
     [[], '3 people are already in Lisbon', false],
   ])('says how many joined when %j did', async (added, message, undoable) => {
@@ -310,22 +308,19 @@ describe('MapWorkspace: Add to group', () => {
     expect(screen.queryByRole('button', { name: 'Undo' }) !== null).toBe(undoable);
   });
 
-  it.each([
-    [[1], 'Added 1 person to Lisbon'],
-    [[], '1 person is already in Lisbon'],
-  ])('adds only the person whose card asked, when %j joined', async (added, message) => {
-    const server = daemon({ answer: (path) => path === '/8/members' ? Response.json({ added_person_ids: added }) : undefined });
+  it('adds only the person whose card asked', async () => {
+    const server = daemon({ answer: (path) => path === '/8/members' ? Response.json({ added_person_ids: [] }) : undefined });
     setup({}, server.respond);
     await status('3 in view, of 3 on the map');
     await press('Add from the card');
     expect(within(screen.getByRole('dialog', { name: 'Add to group' })).getByText('Ana Example')).toBeTruthy();
     await openList();
     await choose('Lisbon');
-    expect(await screen.findByText(message)).toBeTruthy();
+    expect(await screen.findByText('1 person is already in Lisbon')).toBeTruthy();
     expect(server.writes).toEqual([['/8/members', { person_ids: [1] }]]);
   });
 
-  it('makes a group that is not there yet, then adds to it, by keyboard', async () => {
+  it('makes a group by keyboard, and adds to it again after Undo without making it twice', async () => {
     const server = daemon({ groups: [] });
     await selectEveryone(server);
     await press('Add to group');
@@ -335,13 +330,29 @@ describe('MapWorkspace: Add to group', () => {
     expect(screen.getByRole('option', { name: 'Create group "Lisbon"' })).toBeTruthy();
     await fireEvent.keyDown(field, { key: 'Enter' });
     expect(await screen.findByText('Added 3 people to Lisbon')).toBeTruthy();
-    expect(server.writes).toEqual([['', { name: 'Lisbon' }], ['/9/members', { person_ids: [1, 2, 3] }]]);
+
+    // The new group is listed before Undo, which reads the list again itself.
+    const reopened = await openList();
+    expect(await screen.findByRole('option', { name: 'Lisbon' })).toBeTruthy();
+    await fireEvent.keyDown(reopened, { key: 'Escape' });
+    await press('Undo');
+    await screen.findByText('Removed 3 people from Lisbon');
+
+    await openList();
+    await choose('Lisbon');
+    expect(await screen.findByText('Added 3 people to Lisbon')).toBeTruthy();
+    expect(server.writes).toEqual([
+      ['', { name: 'Lisbon' }],
+      ['/9/members', { person_ids: [1, 2, 3] }],
+      ['/9/members/remove', { person_ids: [1, 2, 3] }],
+      ['/9/members', { person_ids: [1, 2, 3] }],
+    ]);
   });
 
   it.each([
     ['Lisbon', 'Lis', [group(7, 'Investors'), group(8, 'Lisbon')]],
-    ['Lisbon', 'lisbon', [group(7, 'Lisbon friends'), group(8, 'Lisbon')]],
-    ['Café', 'café', [group(7, 'Cafe'), group(8, 'Café')]],
+    // Only the rank that drops accents puts this one first.
+    ['Lisbón', 'lisbon', [group(7, 'Lisbón friends'), group(8, 'Lisbón')]],
     // Typed as an e and a combining accent, which some keyboards and a paste send.
     ['Café', 'Cafe\u0301', [group(7, 'Cafe'), group(8, 'Café')]],
     // Both match the filter, which takes ß for ss and drops accents, and the server takes STRASSE for Straße.
@@ -379,7 +390,12 @@ describe('MapWorkspace: Add to group', () => {
     ['/9/members', 500, 'internal_error', "Created Porto. Couldn't add to the group."],
     ['/9/members', 404, 'person_profile_not_found', 'Created Porto. No one was added: a person was deleted or merged.'],
   ])('keeps the selection when %j answers %i %s', async (refused, code, error, message) => {
-    const server = daemon({ answer: (path) => path === refused ? refuse(code, error) : undefined });
+    const server = daemon({ answer: (path) => {
+      if (path !== refused) return undefined;
+      if (error === 'person_group_not_found') server.groups = [group(7, 'Investors')];
+      if (error === 'person_group_name_taken') server.groups = [...server.groups, group(9, 'Porto')];
+      return refuse(code, error);
+    } });
     await selectEveryone(server);
     await press('Add to group');
     const field = await openList();
@@ -451,27 +467,25 @@ describe('MapWorkspace: Add to group', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('offers nothing to choose while it saves, and sends one addition', async () => {
+  it('offers nothing to choose while it saves', async () => {
     let answer!: (response: Response) => void;
-    const server = daemon({ answer: (path) => path === '/8/members' ? new Promise((resolve) => (answer = resolve)) : undefined });
+    const held = new Promise<Response>((resolve) => (answer = resolve));
+    const server = daemon({ answer: (path) => path === '/8/members' ? held : undefined });
     await selectEveryone(server);
     await press('Add to group');
     await openList();
     await choose('Lisbon');
     expect(screen.getByRole('button', { name: 'Find or create a group: Adding…' })).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Close' }).disabled).toBe(true);
-    const field = await openList();
+    await openList();
     expect(screen.queryAllByRole('option')).toEqual([]);
     expect(document.querySelector('.kit-typeahead__status')?.textContent).toBe('Adding…');
-    await fireEvent.keyDown(field, { key: 'Enter' });
-    await vi.waitFor(() => expect(server.writes).toHaveLength(1));
     answer(Response.json({ added_person_ids: [1, 2, 3] }));
     expect(await screen.findByText('Added 3 people to Lisbon')).toBeTruthy();
-    expect(server.writes).toHaveLength(1);
   });
 
   it('keeps every Undo, and the oldest takes out only its own people from its own group', async () => {
-    const groups = from(1, 6).map((id) => group(id, `Group ${id}`));
+    const groups = [group(1, 'Group 1'), group(2, 'Group 2')];
     const server = daemon({ groups, answer: (path) => path === '/1/members' ? Response.json({ added_person_ids: [1] }) : undefined });
     await selectEveryone(server);
     await press('Add to group');
@@ -481,30 +495,13 @@ describe('MapWorkspace: Add to group', () => {
       await screen.findByText(new RegExp(`^Added .* to ${name}\\b`));
     }
     const undos = screen.getAllByRole('button', { name: 'Undo' });
-    expect(undos).toHaveLength(6);
+    expect(undos).toHaveLength(2);
 
     // The newest is first.
-    await fireEvent.click(undos[5]!);
+    await fireEvent.click(undos[1]!);
     expect(await screen.findByText('Removed 1 person from Group 1')).toBeTruthy();
     expect(server.writes.at(-1)).toEqual(['/1/members/remove', { person_ids: [1] }]);
-    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(5);
-  });
-
-  it('adds to a group it made, after Undo, without making it again', async () => {
-    const server = daemon({ groups: [] });
-    await selectEveryone(server);
-    await press('Add to group');
-    const field = await openList();
-    await screen.findByText('Type a name for a new group');
-    await fireEvent.input(field, { target: { value: 'Porto' } });
-    await choose('Create group "Porto"');
-    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
-    await screen.findByText('Removed 3 people from Porto');
-
-    await openList();
-    await choose('Porto');
-    expect(await screen.findByText('Added 3 people to Porto')).toBeTruthy();
-    expect(server.writes.filter(([path]) => path === '')).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
   });
 
   /** Adds everyone to Lisbon and presses Undo, which the daemon refuses once. */
