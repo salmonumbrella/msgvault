@@ -115,8 +115,10 @@ without TLS. `HttpOnly` and `SameSite=Strict` do not encrypt that traffic.
 
 ## Messages and search
 
-At 640px or narrower, message rows display the sender and time, the subject,
-and a one-line preview, while conversation rows show their participants. Group
+At 640px or narrower, and wherever the message table is too narrow for its
+columns, such as beside a person's details, message rows display the sender and
+time, the subject, and a one-line preview, while conversation rows show their
+participants. Group
 rows show the name, item count, size, and latest date. **Columns** still
 controls which parts appear.
 

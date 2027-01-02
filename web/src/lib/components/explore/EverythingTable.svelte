@@ -102,12 +102,14 @@
     unfiltered = false
   }: Props = $props();
 
-  const compact = new MediaQuery(MEDIA.compact);
+  const phone = new MediaQuery(MEDIA.compact);
   const geometry = new RowGeometry();
+  const stackedGeometry = new RowGeometry('--table-stacked-row-height');
+  // The table's own width. A hidden table reports none and keeps the last one.
+  let tableWidth = $state(0);
   const cards = $derived(layout === 'cards');
   // A card holds a title, two lines of preview and a meta line, with room for a larger phone font.
   const CARD_HEIGHT = 88;
-  const rowHeight = $derived(cards ? (geometry.height === undefined ? undefined : CARD_HEIGHT) : geometry.height);
   const OVERSCAN = 6;
   const NOT_IN_CACHE_REASON = 'Not in the cache yet. Reload after it updates to select this email.';
   // Ask for the next page while this many rows still lie ahead.
@@ -121,13 +123,22 @@
   let renderedRange = $state<[number, number]>([0, 0]);
   let activeKey = $state<string | null>(untrack(() => focusedKey ?? rows[0]?.key ?? null));
   const visibleColumns = $derived(providedColumns);
-  // The cell carrying the deleted mark: the widest text column still shown. A
-  // phone's excerpt has a line to itself, so the mark there leaves the subject whole.
-  const markColumn = $derived(
-    compact.current && visibleColumns.includes('excerpt')
-      ? 'excerpt'
-      : (['title', 'people', 'excerpt', 'time', 'size', 'attachments', 'kind'] as const).find((column) => visibleColumns.includes(column))
+  // The cell carrying the deleted mark: the widest text column still shown.
+  const wideMarkColumn = $derived(
+    (['title', 'people', 'excerpt', 'time', 'size', 'attachments', 'kind'] as const).find((column) => visibleColumns.includes(column))
   );
+  const columnsWidth = $derived(visibleColumns.reduce((sum, column) => {
+    const { width, minWidth } = wideLayout(column);
+    return sum + (width ?? minWidth ?? 0);
+  }, selection ? 32 : 0));
+  // Each row takes three lines on a phone, and wherever the table is too narrow for its columns.
+  const stacked = $derived(phone.current || (!cards && tableWidth > 0 && tableWidth < columnsWidth));
+  // A stacked excerpt has a line to itself, so the mark there leaves the subject whole.
+  const markColumn = $derived(stacked && visibleColumns.includes('excerpt') ? 'excerpt' : wideMarkColumn);
+  const rowHeight = $derived(cards
+    ? (geometry.height === undefined ? undefined : CARD_HEIGHT)
+    // A phone's density tokens already give the stacked height.
+    : stacked && !phone.current ? stackedGeometry.height : geometry.height);
   const columnCount = $derived((cards ? 1 : visibleColumns.length) + (selection ? 1 : 0));
   // Rows show only once the row height is known and no state replaces them.
   const tableRows = $derived(unavailable || error || rowHeight === undefined ? [] : rows);
@@ -155,6 +166,21 @@
     requestAnimationFrame(() => applyDensityRebase(
       element, nextHeight, expectedScrollHeight, rebased, preservedKey
     ));
+  });
+
+  // Rows that stay stacked when a phone turns keep their height, so nothing above moves them.
+  let wasPhone = untrack(() => phone.current);
+  $effect(() => {
+    const onPhone = phone.current;
+    if (onPhone === wasPhone) return;
+    wasPhone = onPhone;
+    untrack(() => {
+      if (!stacked || activeIndex < 0 || rowHeight === undefined) return;
+      // The scroll position and viewport are still the ones from before the turn.
+      const offset = activeIndex * rowHeight - scrollTop;
+      const index = activeIndex;
+      if (offset >= 0 && offset < viewport) requestAnimationFrame(() => scrollActiveIntoView(index));
+    });
   });
 
   $effect(() => {
@@ -252,14 +278,17 @@
   const selectionMode = $derived(selection?.active ?? false);
 
   // How each column takes its width. The text columns share the spare width
-  // as CSS grid `minmax(min, Nfr)` tracks did; a phone shows rows as cards,
-  // so every column there simply fills the box.
+  // as CSS grid `minmax(min, Nfr)` tracks did; stacked rows lay out their own
+  // cells, so every column there simply fills the box.
   function columnLayout(column: ExploreColumn): { width?: number; fill?: number; minWidth?: number } {
-    if (compact.current) return { fill: 1, minWidth: 0 };
+    return stacked ? { fill: 1, minWidth: 0 } : wideLayout(column);
+  }
+
+  function wideLayout(column: ExploreColumn): { width?: number; fill?: number; minWidth?: number } {
     const configured = columnWidths[column];
     if (configured !== undefined) return { width: configured };
     // A narrow column widens when it has to carry the deleted mark.
-    if (column === markColumn && column !== 'title' && column !== 'people' && column !== 'excerpt') return { fill: 1, minWidth: 200 };
+    if (column === wideMarkColumn && column !== 'title' && column !== 'people' && column !== 'excerpt') return { fill: 1, minWidth: 200 };
     if (column === 'kind') return { fill: 0.7, minWidth: 86 };
     if (column === 'people') return { fill: 1.2, minWidth: 150 };
     if (column === 'title') return { fill: 1.5, minWidth: 180 };
@@ -273,7 +302,10 @@
     return EXPLORE_COLUMNS.find((entry) => entry.id === column)?.label;
   }
 
-  onDestroy(() => geometry.destroy());
+  onDestroy(() => {
+    geometry.destroy();
+    stackedGeometry.destroy();
+  });
 
   function rowId(row: EntryRow): string {
     const encoded = row.key.replace(
@@ -493,6 +525,8 @@
   class="everything-table"
   class:selection-mode={selectionMode}
   class:everything-table--cards={cards}
+  class:everything-table--stacked={stacked}
+  bind:clientWidth={null, (width) => { if (width) tableWidth = width; }}
   style:--card-row-height={cards ? `${CARD_HEIGHT}px` : undefined}
   aria-label="Messages table"
 >
@@ -534,12 +568,12 @@
         </TableHeaderCell>
       {:else}{#each visibleColumns as column (column)}
         {@const layout = columnLayout(column)}
-        {@const hidden = compact.current ? ' kit-sr-only' : ''}
+        {@const hidden = stacked ? ' kit-sr-only' : ''}
         {#if column === 'attachments'}
           <TableHeaderCell {...layout} resizable={false} class={`header-cell header-cell--attachments${hidden}`}>
             <span aria-hidden="true">⌕</span><span class="kit-sr-only">Attachments</span>
           </TableHeaderCell>
-        {:else if column === 'time' && onTimeSort && !compact.current}
+        {:else if column === 'time' && onTimeSort && !stacked}
           <TableHeaderCell
             {...layout}
             label={columnLabel(column)}
@@ -605,7 +639,7 @@
               <RowKind kind={row.kind} messageType={row.message_type} />
             {:else if column === 'people'}
               {@const label = people(row)}
-              {#if compact.current}
+              {#if stacked}
                 <span class="phone-sender">{row.kind === 'conversation' ? label : row.sender_label || label}</span>
               {:else}
                 <span class="desktop-people"><Tooltip text={label}><span class="people-label" title={label}>{label}</span></Tooltip></span>
@@ -1041,23 +1075,25 @@
     }
   }
 
-  /* A phone shows each row as a card of three lines. The table lays out as
-   * plain blocks there, since a row laid out as a grid inside a table would
-   * shrink into its first column. */
-  @media (max-width: 640px) {
-    .everything-table :global(.kit-table),
-    .everything-table :global(.kit-table > thead),
-    .everything-table :global(.kit-table > tbody) {
+  /* A stacked row is a card of three lines. The table lays out as plain
+   * blocks there, since a row laid out as a grid inside a table would shrink
+   * into its first column. */
+  .everything-table--stacked {
+    --table-row-height: var(--table-stacked-row-height);
+
+    :global(.kit-table),
+    :global(.kit-table > thead),
+    :global(.kit-table > tbody) {
       display: block;
     }
-    /* Only the select-all checkbox shows in a phone's header. */
-    .everything-table :global(.kit-table > thead > tr) {
+    /* Only the select-all checkbox shows in a stacked header. */
+    :global(.kit-table > thead > tr) {
       display: flex;
       align-items: center;
       padding: 0 var(--pane-pad-x);
     }
-    .everything-table :global(thead th.kit-th) { box-shadow: none; }
-    .everything-table :global(thead th.selection-header) { display: flex; align-items: center; width: 16px !important; }
+    :global(thead th.kit-th) { box-shadow: none; }
+    :global(thead th.selection-header) { display: flex; align-items: center; width: 16px !important; }
     .data-row {
       display: grid;
       width: 100%;
@@ -1069,10 +1105,10 @@
       row-gap: var(--space-1);
       padding: var(--pane-pad-y) var(--pane-pad-x);
     }
-    .everything-table :global(tbody .data-row > td) { display: block; padding: 0; }
+    :global(tbody .data-row > td) { display: block; padding: 0; }
     /* A state row fills the block too, or its message shrinks to the left edge. */
-    .everything-table :global(tbody tr.state-row),
-    .everything-table :global(tbody tr.state-row > td) { display: block; }
+    :global(tbody tr.state-row),
+    :global(tbody tr.state-row > td) { display: block; }
     .data-row:not(:has(.cell--size)) {
       grid-template-columns: 16px minmax(0, 1fr) auto auto;
       grid-template-areas: 'kind people att time' 'title title title title' 'excerpt excerpt excerpt excerpt';
@@ -1080,7 +1116,7 @@
     .selection-cell { grid-area: kind; z-index: 1; }
     /* The tooltip sits inside this cell, so lift the cell over later rows' checkboxes. */
     .selection-cell:has(:global(.kit-tooltip)) { z-index: var(--z-tooltip); }
-    .data-row:hover .selection-cell ~ .cell--kind :global(.row-kind), .data-row:focus-within .selection-cell ~ .cell--kind :global(.row-kind), .everything-table.selection-mode .selection-cell ~ .cell--kind :global(.row-kind) { visibility: hidden; }
+    .data-row:hover .selection-cell ~ .cell--kind :global(.row-kind), .data-row:focus-within .selection-cell ~ .cell--kind :global(.row-kind), &.selection-mode .selection-cell ~ .cell--kind :global(.row-kind) { visibility: hidden; }
     .data-row .cell--kind { grid-area: kind; justify-self: center; color: var(--artifact-ink); }
     .cell--kind :global(.row-kind__label) { display: none; }
     /* With Kind the only column, the mark sits beside the checkbox, across the row. */
@@ -1096,22 +1132,24 @@
     .no-attachments { display: none; }
     .data-row .cell--size { grid-area: size; font-size: var(--font-size-xs); }
     .cell--title { grid-area: title; }
+    /* A third line doesn't fit the row, so the provider status follows the subject and shares its ellipsis. */
+    .cell--title .mailbox-status { display: inline; margin-left: var(--space-3); }
     .data-row .cell--excerpt { grid-area: excerpt; color: var(--text-muted); font-size: var(--font-size-xs); }
     .skeleton-row { display: grid; width: 100%; box-sizing: border-box; grid-template-columns: minmax(0, 1fr); align-items: center; padding: 0 var(--pane-pad-x); }
-    .everything-table :global(tbody .skeleton-row > td) { display: block; padding: 0; }
+    :global(tbody .skeleton-row > td) { display: block; padding: 0; }
     .skeleton-cell:not(:first-child) { display: none; }
     /* A card row keeps the desktop columns: the checkbox column, then the card. */
-    .everything-table--cards .data-row,
-    .everything-table--cards .data-row:not(:has(.cell--size)) {
+    &.everything-table--cards .data-row,
+    &.everything-table--cards .data-row:not(:has(.cell--size)) {
       grid-template-columns: minmax(0, 1fr);
       grid-template-areas: none;
       align-items: center;
       column-gap: 0;
       padding: 0;
     }
-    .everything-table--cards .data-row:has(.selection-cell) { grid-template-columns: 32px minmax(0, 1fr); }
-    .everything-table--cards .selection-cell { grid-area: auto; }
-    .everything-table--cards :global(.kit-table > thead > tr) { padding: 0; }
-    .everything-table--cards :global(thead th.selection-header) { justify-content: center; width: 32px !important; }
+    &.everything-table--cards .data-row:has(.selection-cell) { grid-template-columns: 32px minmax(0, 1fr); }
+    &.everything-table--cards .selection-cell { grid-area: auto; }
+    &.everything-table--cards :global(.kit-table > thead > tr) { padding: 0; }
+    &.everything-table--cards :global(thead th.selection-header) { justify-content: center; width: 32px !important; }
   }
 </style>

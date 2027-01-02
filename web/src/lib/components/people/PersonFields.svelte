@@ -414,12 +414,13 @@
     padding-block: var(--space-box);
   }
 
-  .group:first-child {
+  .group:first-child,
+  .fields > :global(.detail-row:first-child) {
     padding-top: 0;
   }
 
   .group + .group,
-  .fields > :global(.detail-row),
+  .group ~ :global(.detail-row),
   .group ~ .add {
     border-top: 1px solid var(--border-muted);
   }

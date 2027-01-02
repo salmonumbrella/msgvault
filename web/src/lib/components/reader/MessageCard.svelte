@@ -400,6 +400,15 @@
     white-space: nowrap;
   }
 
+  /* A linked name is a button, which the line above would cut without an ellipsis. */
+  .sender :global(button) {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .recipients {
     overflow: hidden;
     color: var(--text-muted);

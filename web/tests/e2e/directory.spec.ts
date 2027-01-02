@@ -134,6 +134,20 @@ test('Details and the open section each scroll beside each other at desktop widt
   const pane = page.getByRole('group', { name: 'Person page' });
   await expect(pane.getByRole('heading', { name: 'Archive Person' })).toBeVisible();
   await expect(pane.getByRole('radio', { name: 'Details', exact: true })).toHaveCount(0);
+
+  // The Messages table is too narrow here for its columns, so its rows stack.
+  await pane.getByRole('radio', { name: 'Messages', exact: true }).click();
+  const grid = pane.getByRole('grid', { name: 'Messages results' });
+  const time = grid.locator('time').first();
+  await expect(time).toBeVisible();
+  // The grid grows with its columns, so measure against the box that holds it.
+  const table = pane.getByRole('region', { name: 'Messages table' });
+  await expect.poll(async () => {
+    const bounds = (await table.boundingBox())!;
+    const box = (await time.boundingBox())!;
+    return box.x + box.width - (bounds.x + bounds.width);
+  }).toBeLessThanOrEqual(0);
+
   await pane.getByRole('radio', { name: 'Dossier', exact: true }).click();
   await expect(pane.getByRole('heading', { name: 'Meetings', exact: true })).toBeAttached();
   const details = pane.getByRole('region', { name: 'Details' });
