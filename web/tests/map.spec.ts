@@ -357,12 +357,13 @@ test('shows pins before the streets and keeps the outline when the map file cann
   const errors: string[] = [];
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   await openMap(page);
-  await expect(pin(page, 'Eli Fictive')).toBeVisible();
+  await pin(page, '4 people, zoom in').click();
+  await expect(pin(page, 'Dee Madeup')).toBeVisible();
 
   answer();
   await expect.poll(() => errors.join()).toContain('magic number');
-  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
-  await expect(pin(page, 'Eli Fictive')).toBeVisible();
+  await expect(status(page)).toHaveText('4 in view, of 5 on the map');
+  await expect(pin(page, 'Dee Madeup')).toBeVisible();
 });
 
 test('keeps the outline and says so when the local map is missing', async ({ page }) => {

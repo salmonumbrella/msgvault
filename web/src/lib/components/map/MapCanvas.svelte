@@ -360,9 +360,7 @@
     });
     instance.on('move', () => moves++);
     instance.on('moveend', report);
-    instance.on('idle', readGroups);
-    // Idle also waits for streets, and the pins shouldn't.
-    instance.on('sourcedata', (event) => { if (event.sourceId === 'people') readGroups(); });
+    instance.on('render', readGroups);
     instance.on('click', (event) => {
       if (!pinLayer.contains(event.originalEvent.target as Node)) card = null;
     });

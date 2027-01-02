@@ -132,7 +132,7 @@ func TestMapBasemap(t *testing.T) {
 	require.NotNil(t, partial)
 	require.Equal(t, http.StatusPartialContent, partial.StatusCode)
 	assert.Equal(t, "bytes 2-4/10", partial.HTTPResponse.Header.Get("Content-Range"))
-	assert.Equal(t, "private, no-cache", partial.HTTPResponse.Header.Get("Cache-Control"))
+	assert.Equal(t, "no-store", partial.HTTPResponse.Header.Get("Cache-Control"))
 	assert.Equal(t, "234", string(partial.Body))
 
 	for path, want := range map[string]string{

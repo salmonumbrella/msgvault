@@ -119,7 +119,6 @@ func (s *Handler) serveMapFile(w http.ResponseWriter, r *http.Request, name stri
 	}
 	defer func() { _ = file.Close() }()
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }

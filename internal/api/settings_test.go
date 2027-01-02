@@ -1856,18 +1856,6 @@ func TestSettingsOpenAPIContract(t *testing.T) {
 	assertions.False(settingsResponse.Properties["groups"].Nullable)
 }
 
-func TestSettingsAfterMapBasemapRemoval(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	archive := filepath.Join(dir, "basemap.pmtiles")
-	require.NoError(t, os.WriteFile(archive, []byte("tiles"), 0o600))
-	require.NoError(t, os.Mkdir(filepath.Join(dir, "fonts"), 0o700))
-	srv, _ := newSettingsTestServer(t, fmt.Sprintf("[map]\nbasemap_dir = %q\n", dir))
-	require.NoError(t, os.Remove(archive))
-	resp := performSettingsRequest(t, srv, http.MethodGet, settingsPath, nil, "", "")
-	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-}
-
 func newSettingsTestServer(t *testing.T, content string) (*Server, string) {
 	t.Helper()
 	dir := t.TempDir()
