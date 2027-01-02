@@ -26,7 +26,7 @@
   const FIELD = 'Find or create a group';
   const count = (people: number) => `${people.toLocaleString()} ${people === 1 ? 'person' : 'people'}`;
   // NFC, as an accented letter can also arrive as the letter and a combining accent. The case fold is kit's: ß reads as ss.
-  const fold = (text: string) => text.normalize('NFC').replace(/[^ı]+/gu, (s) => s.toUpperCase().toLowerCase());
+  const fold = (text: string) => text.normalize('NFC').toLowerCase().replace(/[^ı]+/gu, (s) => s.toUpperCase().toLowerCase());
   const REFUSALS: Record<string, string> = {
     person_group_name_taken: 'A group with this name exists. Choose it from the list.',
     person_group_not_found: 'This group no longer exists.',
@@ -93,9 +93,9 @@
         const { data, error } = await addPersonGroupMembers({ groupId: group.id }, { person_ids: ids }, client);
         if (data) {
           results.unshift(report(group, data.added_person_ids, ids.length));
+          // So that a group just made is in the list. No other write starts until it is, so no older read lands last.
+          await load();
           writing = '';
-          // So that a group just made is in the list.
-          void load();
           return;
         }
         code = error?.error;
@@ -106,9 +106,9 @@
       // No answer reads as any other failure.
     }
     refused = made + refusal;
-    writing = '';
     // The group may have just been made, or deleted elsewhere.
-    void load();
+    await load();
+    writing = '';
   }
 
   function report(group: PersonGroup, added: number[], sent: number): Result {
@@ -141,8 +141,8 @@
       // No answer reads as any other failure.
     }
     Object.assign(result, change);
+    await load();
     writing = '';
-    void load();
   }
 
   // Focus on the closed field lets typing start a search, and raises no touch keyboard.

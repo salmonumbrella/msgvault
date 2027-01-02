@@ -271,6 +271,9 @@ describe('MapWorkspace: Add to group', () => {
 
   const choose = async (name: string) => fireEvent.click(await screen.findByRole('option', { name }));
 
+  /** Until the groups are read again after a write, the dialog stays busy and a press of Undo does nothing. */
+  const idle = () => vi.waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Close' }).disabled).toBe(false));
+
   it('adds everyone selected, hidden ones too, and Undo takes out only those it added', async () => {
     const server = daemon({ answer: (path) => path === '/8/members' ? Response.json({ added_person_ids: [3] }) : undefined });
     const { rerender } = await selectEveryone(server);
@@ -286,6 +289,7 @@ describe('MapWorkspace: Add to group', () => {
     expect(await screen.findByText('Added 1 person to Lisbon (2 were already in it)')).toBeTruthy();
     expect(screen.getByRole('dialog', { name: 'Add to group' })).toBe(dialog);
 
+    await idle();
     await press('Undo');
     expect(await within(dialog).findByText('Removed 1 person from Lisbon')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
@@ -357,6 +361,8 @@ describe('MapWorkspace: Add to group', () => {
     ['Café', 'Cafe\u0301', [group(7, 'Cafe'), group(8, 'Café')]],
     // Both match the filter, which takes ß for ss and drops accents, and the server takes STRASSE for Straße.
     ['Straße', 'STRASSE', [group(7, 'Stráße'), group(8, 'Straße')]],
+    // The capital ẞ is already upper case, and reads as ss all the same.
+    ['STRAẞE', 'strasse', [group(7, 'Stráße'), group(8, 'STRAẞE')]],
   ])('takes %s on Enter after "%s"', async (taken, typed, groups) => {
     const server = daemon({ groups });
     await selectEveryone(server);
@@ -484,6 +490,36 @@ describe('MapWorkspace: Add to group', () => {
     expect(await screen.findByText('Added 3 people to Lisbon')).toBeTruthy();
   });
 
+  it('lets no older read of the groups bring back a deleted one', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const server = daemon({ answer: (path) => {
+      // The read after the addition answers late, with the groups as they were when it was asked.
+      if (path === 'read' && server.reads === 2) {
+        const asked = Response.json({ groups: server.groups });
+        return held.then(() => asked);
+      }
+      return path.endsWith('/remove') ? refuse(404, 'person_group_not_found') : undefined;
+    } });
+    await selectEveryone(server);
+    await press('Add to group');
+    await openList();
+    await choose('Lisbon');
+    await screen.findByText('Added 3 people to Lisbon');
+    // Deleted elsewhere. Undo, pressed while that read is out, must not start another.
+    server.groups = [group(7, 'Investors')];
+    await press('Undo');
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(server.writes).toHaveLength(1);
+    release();
+    await idle();
+    await press('Undo');
+    await screen.findByText('The group Lisbon no longer exists.');
+    await openList();
+    await screen.findByRole('option', { name: 'Investors' });
+    expect(screen.queryByRole('option', { name: 'Lisbon' })).toBeNull();
+  });
+
   it('keeps every Undo, and the oldest takes out only its own people from its own group', async () => {
     const groups = [group(1, 'Group 1'), group(2, 'Group 2')];
     const server = daemon({ groups, answer: (path) => path === '/1/members' ? Response.json({ added_person_ids: [1] }) : undefined });
@@ -498,6 +534,7 @@ describe('MapWorkspace: Add to group', () => {
     expect(undos).toHaveLength(2);
 
     // The newest is first.
+    await idle();
     await fireEvent.click(undos[1]!);
     expect(await screen.findByText('Removed 1 person from Group 1')).toBeTruthy();
     expect(server.writes.at(-1)).toEqual(['/1/members/remove', { person_ids: [1] }]);
@@ -518,13 +555,16 @@ describe('MapWorkspace: Add to group', () => {
     await press('Add to group');
     await openList();
     await choose('Lisbon');
-    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await screen.findByRole('button', { name: 'Undo' });
+    await idle();
+    await press('Undo');
     return server;
   }
 
   it('names the group when Undo fails, and sends the same people on the next try', async () => {
     const server = await undoRefused(500, 'internal_error');
     expect((await screen.findByRole('alert')).textContent).toContain("Couldn't undo adding to Lisbon.");
+    await idle();
     await press('Undo');
     expect(await screen.findByText('No one was removed from Lisbon')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();

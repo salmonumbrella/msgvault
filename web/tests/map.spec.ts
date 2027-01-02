@@ -618,6 +618,7 @@ async function stubGroups(page: Page): Promise<[string, unknown][]> {
     if (route.request().method() === 'GET') return route.fulfill({ json: { groups } });
     const { name } = route.request().postDataJSON() as { name: string };
     writes.push(['create', name]);
+    groups.push(group(9, name));
     return route.fulfill({ status: 201, json: group(9, name) });
   });
   await page.route('**/api/v1/person-groups/*/members', (route) => {
@@ -638,6 +639,8 @@ const groupDialog = (page: Page) => page.getByRole('dialog', { name: 'Add to gro
 const groupField = (page: Page) => groupDialog(page).getByRole('button', { name: 'Find or create a group' });
 const result = (page: Page, text: string) => groupDialog(page).getByRole('status').filter({ hasText: text });
 const undoButton = (page: Page) => groupDialog(page).getByRole('button', { name: 'Undo' });
+/** The dialog takes no Undo or Esc until it has read the groups again. */
+const idle = (page: Page) => expect(groupDialog(page).getByRole('button', { name: 'Close' })).toBeEnabled();
 
 test('adds a lasso selection to a new group and undoes it by keyboard', async ({ page }) => {
   const writes = await stubGroups(page);
@@ -684,12 +687,14 @@ test('adds a lasso selection to a new group and undoes it by keyboard', async ({
   await expect(groupField(page)).toBeFocused();
   await expect(selection(page)).toHaveText('3 selected');
 
+  await idle(page);
   await page.keyboard.press('Tab');
   await expect(undoButton(page)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(result(page, 'Removed 3 people from Walkers')).toBeVisible();
   // Undo is gone, so the title takes its focus.
   await expect(groupDialog(page).getByRole('heading', { name: 'Add to group' })).toBeFocused();
+  await idle(page);
   await page.keyboard.press('Escape');
   await expect(groupDialog(page)).toHaveCount(0);
   await expect(addButton(page)).toBeFocused();
@@ -719,6 +724,7 @@ test('adds one person from a card and returns to their pin', async ({ page }) =>
   await groupField(page).click();
   await groupDialog(page).getByRole('option', { name: 'Lisbon' }).click();
   await expect(result(page, 'Added 1 person to Lisbon')).toBeVisible();
+  await idle(page);
   await page.keyboard.press('Escape');
   await expect(groupDialog(page)).toHaveCount(0);
   await expect(pin(page, 'Eli Fictive')).toBeFocused();
