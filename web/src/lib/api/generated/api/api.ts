@@ -328,6 +328,7 @@ import type {
   Manifest,
   MapPeopleResponse,
   MapPlacesResponse,
+  MapViews,
   MarkLoopDoneParams,
   MarkLoopDonePathParameters,
   MediaSearchResponse,
@@ -2669,6 +2670,34 @@ export const searchMapPlaces = (
 ) => {
   return orvalFetch<MapPlacesResponse>(
     { url: `/api/v1/map/places`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary List saved map views in display order
+ */
+export const listMapViews = (
+  options?: SecondParameter<typeof orvalFetch<MapViews>>,
+) => {
+  return orvalFetch<MapViews>(
+    { url: `/api/v1/map/views`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary Replace the whole list of saved map views
+ */
+export const saveMapViews = (
+  mapViews: MapViews,
+  options?: SecondParameter<typeof orvalFetch<MapViews>>,
+) => {
+  return orvalFetch<MapViews>(
+    {
+      url: `/api/v1/map/views`,
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      data: mapViews,
+    },
     options,
   );
 };

@@ -6,6 +6,12 @@ export type Bounds = [west: number, south: number, east: number, north: number];
 /** A saved view: where the map was centered and how far it was zoomed in. */
 export type Camera = [longitude: number, latitude: number, zoom: number];
 
+// Shift both edges together so a view across the date line keeps its width.
+export function storedArea([west, south, east, north]: Bounds) {
+  const shift = 360 * Math.floor((west + 180) / 360);
+  return { west: west - shift, south, east: east - shift, north };
+}
+
 // Slide a window over two copies of the world so a group can straddle 180°.
 // Break ties by longitude span, then take latitude limits only for the winner.
 export function frame(points: readonly Point[], degrees: number): Bounds | null {

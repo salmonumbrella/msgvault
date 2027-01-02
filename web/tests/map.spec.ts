@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { exploreHistoryState } from './explore-state';
 import { setKitTheme, stubOperationStatus } from './kit-ui';
 
@@ -14,6 +14,8 @@ const people = [
 
 // The map must work from the app's own files, under the daemon's content policy.
 let problems: string[] = [];
+// The saved views, as the daemon keeps them.
+let saved: { revision: number; views: Record<string, unknown>[] };
 
 test.beforeEach(async ({ page, baseURL }) => {
   problems = [];
@@ -34,6 +36,14 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.route('**/api/v1/explore', (route) => route.fulfill({ json: { rows: [], total_count: 0, cache_revision: 'map', search_provenance: {} } }));
   await stubOperationStatus(page);
   await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people } }));
+  saved = { revision: 0, views: [] };
+  await page.route('**/api/v1/map/views', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const { revision, views } = route.request().postDataJSON() as typeof saved;
+      saved = { revision: revision + 1, views: views.map((view) => ({ ...view, id: view.id || revision + 1 })) };
+    }
+    await route.fulfill({ json: saved });
+  });
 });
 
 test.afterEach(() => expect(problems).toEqual([]));
@@ -327,13 +337,22 @@ for (const screen of ['desktop', 'phone'] as const) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`${theme} map, list and card have no axe violations`, async ({ page }) => {
+  test(`${theme} map, list, card, saved views and their dialog have no axe violations`, async ({ page }) => {
+    saved = { revision: 3, views: named(3) };
     await openMap(page);
     await setKitTheme(page, theme);
     await page.getByRole('button', { name: 'People in view' }).click();
     await page.getByRole('button', { name: 'Fit all' }).first().click();
     await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
     await expect(card(page)).toContainText('Eli Fictive');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+    await chooseView(page, 'Place 2');
+    await page.locator('.map-views-button').click();
+    await expect(views(page).getByRole('button', { name: 'Place 2', exact: true })).toHaveAttribute('aria-current', 'true');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await views(page).getByRole('button', { name: 'Save current view…' }).click();
+    await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 }
@@ -347,4 +366,144 @@ test('says when the browser cannot draw the map', async ({ page }) => {
   });
   await openMap(page);
   await expect(status(page)).toHaveText("This browser can't draw the map, which needs WebGL");
+});
+
+const camera = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('msgvault.map.view')!) as number[]);
+const views = (page: Page) => page.getByRole('dialog', { name: 'Saved views' });
+const named = (count: number) => Array.from({ length: count }, (_, index) => ({
+  id: index + 1, name: `Place ${index + 1}`, query: '', west: -10, south: 38, east: -8, north: 40,
+}));
+
+async function saveView(page: Page, name: string): Promise<void> {
+  await page.locator('.map-views-button').click();
+  await views(page).getByRole('button', { name: 'Save current view…' }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill(name);
+  await page.getByRole('textbox', { name: 'Name' }).press('Enter');
+  await expect(page.locator('.map-views-button')).toHaveText(name);
+}
+
+async function chooseView(page: Page, name: string): Promise<void> {
+  await page.locator('.map-views-button').click();
+  await views(page).getByRole('button', { name, exact: true }).click();
+}
+
+/** On screen with nothing over its corners or middle, so no scrolling box clips it. */
+async function expectUncovered(locator: Locator): Promise<void> {
+  await expect.poll(() => locator.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const points = [[box.left + 3, box.top + 3], [box.right - 3, box.top + 3], [box.left + 3, box.bottom - 3],
+      [box.right - 3, box.bottom - 3], [box.left + box.width / 2, box.top + box.height / 2]];
+    return points.every(([x, y]) => element.contains(document.elementFromPoint(x!, y!)));
+  })).toBe(true);
+}
+
+test('saves a view, goes back to it, and reopens it after a reload', async ({ page }) => {
+  await openMap(page);
+  const filter = page.getByRole('searchbox', { name: 'Filter people' });
+  await filter.fill('lisbon');
+  await expect(status(page)).toHaveText('3 in view, of 3 on the map');
+  const home = await camera(page);
+  await page.locator('.map-views-button').click();
+  await views(page).getByRole('button', { name: 'Save current view…' }).click();
+  await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Save current view' })).toBeHidden();
+  await expect(page.locator('.map-views-button')).toBeFocused();
+  await saveView(page, 'Home');
+  expect(saved.views).toMatchObject([{ name: 'Home', query: 'lisbon' }]);
+
+  await page.getByRole('region', { name: 'World map' }).press('Shift+Equal');
+  await expect.poll(() => savedZoom(page)).toBeGreaterThan(home[2]! + 0.5);
+  await filter.fill('');
+  await expect(page.locator('.map-views-button')).toHaveText('Views');
+
+  await chooseView(page, 'Home');
+  expect((await camera(page))[2]).toBeCloseTo(home[2]!, 5);
+  await expect(filter).toHaveValue('lisbon');
+  await expect(page.locator('.map-views-button')).toHaveText('Home');
+
+  await page.getByRole('region', { name: 'World map' }).press('Shift+Equal');
+  await expect.poll(() => savedZoom(page)).toBeGreaterThan(home[2]! + 0.5);
+  await page.reload();
+  await expect(page.locator('.map-views-button')).toHaveText('Home');
+  await expect.poll(() => savedZoom(page)).toBeCloseTo(home[2]!, 5);
+  await expect(filter).toHaveValue('lisbon');
+});
+
+test('keeps the chosen view when the page is left on the way there', async ({ page }) => {
+  // With motion, the map takes a while to get there.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  saved = { revision: 1, views: [{ id: 1, name: 'Toronto', query: '', west: -80, south: 43, east: -79, north: 44 }] };
+  await openMap(page);
+  await chooseView(page, 'Toronto');
+  await page.getByRole('button', { name: 'Messages', exact: true }).click();
+  await expect(map(page)).toBeHidden();
+
+  await page.goBack();
+  await expect(page.locator('.map-views-button')).toHaveText('Toronto');
+  await expect(status(page)).toHaveText(/in view/);
+  const [longitude, latitude] = await camera(page);
+  expect(longitude).toBeCloseTo(-79.5, 1);
+  expect(latitude).toBeCloseTo(43.5, 1);
+});
+
+test('keeps a view across the date line', async ({ page }) => {
+  await openMap(page);
+  await page.evaluate(() => localStorage.setItem('msgvault.map.view', '[179,-17,4]'));
+  await page.reload();
+  await expect(status(page)).toHaveText('No one in view');
+  await saveView(page, 'Pacific');
+  expect(saved.views[0]!.east).toBeGreaterThan(180);
+
+  await page.getByRole('button', { name: 'Fit all' }).first().click();
+  await expect.poll(async () => (await camera(page))[0]).toBeLessThan(100);
+  await chooseView(page, 'Pacific');
+  const [longitude, latitude, zoom] = await camera(page);
+  expect(longitude).toBeCloseTo(179, 5);
+  expect(latitude).toBeCloseTo(-17, 5);
+  expect(zoom).toBeCloseTo(4, 5);
+});
+
+test('drags a view up and down a long list and opens the last one\'s menu outside the list', async ({ page }) => {
+  saved = { revision: 40, views: named(40) };
+  await openMap(page);
+  await page.locator('.map-views-button').click();
+  const rows = views(page).getByRole('listitem');
+  await rows.nth(2).locator('[draggable]').dragTo(rows.nth(0), { targetPosition: { x: 60, y: 4 } });
+  await expect(rows.first()).toContainText('Place 3');
+  expect(saved.views.slice(0, 3).map((view) => view.name)).toEqual(['Place 3', 'Place 1', 'Place 2']);
+  // Dropped on a row, a view takes that row's place, wherever on the row the drop is.
+  await rows.nth(0).locator('[draggable]').dragTo(rows.nth(2), { targetPosition: { x: 60, y: 4 } });
+  await expect(rows.nth(2)).toContainText('Place 3');
+  expect(saved.views.slice(0, 3).map((view) => view.name)).toEqual(['Place 1', 'Place 2', 'Place 3']);
+
+  await expectUncovered(views(page).getByRole('button', { name: 'Save current view…' }));
+  await views(page).getByRole('button', { name: 'Place 40 actions' }).click();
+  await expectUncovered(page.getByRole('menu', { name: 'Place 40 actions' }));
+});
+
+test.describe('on a touch phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('keeps the map its size under a long name and fits the panel', async ({ page }) => {
+    const name = 'A coastline survey with a name far too long for a phone';
+    saved = { revision: 1, views: [{ ...named(1)[0], name }] };
+    await openMap(page);
+    const height = () => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientHeight);
+    const before = await height();
+    await page.locator('.map-views-button').tap();
+    await views(page).getByRole('button', { name, exact: true }).tap();
+    await expect(page.locator('.map-views-button')).toHaveAttribute('title', name);
+    expect(await height()).toBe(before);
+
+    await page.locator('.map-views-button').tap();
+    const panel = (await views(page).boundingBox())!;
+    expect(panel.x).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(390);
+    expect((await views(page).getByRole('button', { name, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(views(page).locator('[draggable]')).toBeHidden();
+    await views(page).getByRole('button', { name: `${name} actions` }).tap();
+    await expectUncovered(page.getByRole('menu', { name: `${name} actions` }));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
 });

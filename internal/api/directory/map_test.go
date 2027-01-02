@@ -1,7 +1,9 @@
 package directory_test
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,11 +11,76 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/directory"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/activityfixture"
+	"go.kenn.io/msgvault/pkg/client/generated"
 )
+
+func TestMapViewsRoutes(t *testing.T) {
+	t.Parallel()
+	// A burst above the default, for the many refused saves below.
+	srv := api.NewServer(&config.Config{Server: config.ServerConfig{APIPort: 8080, RateLimitBurst: 64}},
+		testutil.NewTestStore(t), nil, slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	const path = "/api/v1/map/views"
+	get := func() string {
+		t.Helper()
+		response := organizationRequest(t, srv, http.MethodGet, path, nil, "")
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+		return response.Body.String()
+	}
+	assert.JSONEq(t, `{"revision":0,"views":[]}`, get())
+	for _, tc := range []struct{ body, message string }{
+		// Nothing is saved yet, so a revision read as zero would be accepted.
+		{`{"views":[]}`, "Send the revision you last read."},
+		{`{"revision":null,"views":[]}`, "Send the revision you last read."},
+		{`{"revision":0}`, "Include the list of views."},
+		{`{"revision":0,"views":null}`, "Include the list of views."},
+		{`{"revision":0,"views":[{"id":0,"name":" ","query":"","west":0,"east":1,"south":0,"north":1}]}`, "Give the view a name."},
+	} {
+		response := organizationRequest(t, srv, http.MethodPut, path, []byte(tc.body), "")
+		require.Equal(t, http.StatusBadRequest, response.Code)
+		assert.Contains(t, response.Body.String(), "invalid_map_views")
+		assert.Contains(t, response.Body.String(), tc.message)
+	}
+	body := []byte(`{"revision":0,"views":[{"id":0,"name":" Fiji ","query":"","west":170,"east":190,"south":-20,"north":-14}]}`)
+	response := organizationRequest(t, srv, http.MethodPut, path, body, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.JSONEq(t, `{"revision":1,"views":[{"id":1,"name":"Fiji","query":"","west":170,"east":190,"south":-20,"north":-14}]}`, response.Body.String())
+	assert.JSONEq(t, response.Body.String(), get())
+	var wire generated.SaveMapViewsResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &wire))
+	require.NoError(t, wire.Validate(), "a saved view may have no filter")
+	conflict := organizationRequest(t, srv, http.MethodPut, path, body, "")
+	assert.Equal(t, http.StatusConflict, conflict.Code)
+	assert.Contains(t, conflict.Body.String(), "map_views_changed")
+
+	// Decoded alone, a field left out would pass as an empty filter, an edge at zero or a new view.
+	before := get()
+	for _, field := range []string{"id", "name", "query", "west", "south", "east", "north"} {
+		for _, null := range []bool{false, true} {
+			view := map[string]any{"id": 1, "name": "Fiji", "query": "", "west": -1, "south": -1, "east": 1, "north": 1}
+			if null {
+				view[field] = nil
+			} else {
+				delete(view, field)
+			}
+			body, err := json.Marshal(map[string]any{"revision": 1, "views": []any{view}})
+			require.NoError(t, err)
+			response := organizationRequest(t, srv, http.MethodPut, path, body, "")
+			require.Equal(t, http.StatusBadRequest, response.Code, "%s, null %t: %s", field, null, response.Body.String())
+			assert.Contains(t, response.Body.String(), "invalid_map_views")
+			assert.Contains(t, response.Body.String(), "Every view needs a value for "+field+".")
+			assert.JSONEq(t, before, get())
+		}
+	}
+}
 
 func TestMapRoutes(t *testing.T) {
 	t.Parallel()

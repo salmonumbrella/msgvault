@@ -1,18 +1,20 @@
 <script lang="ts">
-  import { Button, Chip, EmptyState, IconButton, jsonCodec, LoadError, matchesWords, PageHeader, Setting, VirtualList } from '@kenn-io/kit-ui';
+  import { Button, Chip, EmptyState, IconButton, jsonCodec, LoadError, matchesWords, PageHeader, Setting, showFlash, VirtualList } from '@kenn-io/kit-ui';
   import X from '@lucide/svelte/icons/x';
   import type { FeatureCollection } from 'geojson';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { listMapPeople } from '../../api/generated/api/api';
   import type { APIClient } from '../../api/client';
-  import type { PlacedPerson } from '../../api/generated/models';
+  import type { MapView, PlacedPerson } from '../../api/generated/models';
   import { loadFailureFrom, type LoadFailure } from '../../explore/loader.svelte';
-  import { inView, listOrder, placeName, urgentFact, type Bounds, type Camera } from '../../map/view';
+  import { inView, listOrder, placeName, storedArea, urgentFact, type Bounds, type Camera } from '../../map/view';
+  import type { MapViews, ViewLocation } from '../../map/views.svelte';
   import worldURL from '../../map/world.json?url';
   import { reportError } from '../../telemetry/actions';
   import { RowGeometry } from '../../theme/preferences.svelte';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
   import type MapCanvas from './MapCanvas.svelte';
+  import MapViewsMenu from './MapViewsMenu.svelte';
 
   interface Props {
     client: APIClient;
@@ -22,9 +24,17 @@
     chosen: number[];
     onOpenPerson: (id: number) => void;
     onShowEveryone: () => void;
+    views: MapViews;
+    /** The saved view the address names. */
+    view: number | null;
+    /** Commits words still being typed, before the filter is read. */
+    beforeRead: () => void;
+    onViewChange: (patch: { mapView: number | null; mapQuery?: string }, history: 'push' | 'replace') => void;
+    /** A view was deleted, so Undo can be offered. */
+    onViewDeleted: (view: MapView) => void;
   }
 
-  let { client, query, chosen, onOpenPerson, onShowEveryone }: Props = $props();
+  let { client, query, chosen, onOpenPerson, onShowEveryone, views, view, beforeRead, onViewChange, onViewDeleted }: Props = $props();
 
   const savedView = new Setting<Camera | null>('msgvault.map.view', null, jsonCodec(
     (value): value is Camera | null => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite),
@@ -125,6 +135,74 @@
     canvas?.fit();
   }
 
+  const area = ({ west, south, east, north }: MapView): Bounds => [west, south, east, north];
+
+  // The view whose area the map has taken. The view `last` already names is not taken
+  // again, so coming back to the page keeps the camera where it was left.
+  let opened = untrack(() => (views.last?.id === view ? view : null));
+
+  function location(): ViewLocation | null {
+    beforeRead();
+    // Read from the map, not the last report: a flight to another view takes a few seconds.
+    const area = canvas?.visibleArea();
+    return area ? { ...storedArea(area), query } : null;
+  }
+
+  async function chooseView(next: MapView): Promise<void> {
+    beforeRead();
+    await tick(); // The search box takes these words before the view's replace them.
+    views.choose(next);
+    opened = next.id;
+    const target = canvas?.showArea(area(next));
+    // Kept from the start: leaving the page during the flight reports no arrival.
+    if (target) savedView.set(target);
+    if (next.id !== view || next.query !== query.trim()) onViewChange({ mapView: next.id, mapQuery: next.query }, 'push');
+  }
+
+  /** Opens the view a reload, a bookmark or Back names, with its filter as saved now. */
+  function openView(next: MapView): void {
+    beforeRead(); // Words typed while the list loaded have already left the view.
+    if (view !== next.id) return;
+    views.choose(next);
+    opened = next.id;
+    canvas!.showArea(area(next), false);
+    if (next.query !== query.trim()) onViewChange({ mapView: next.id, mapQuery: next.query }, 'replace');
+  }
+
+  /** Names a view just saved from the screen, unless the filter has changed since. */
+  function keepView(saved: MapView): void {
+    beforeRead();
+    if (saved.query !== query.trim()) return;
+    opened = saved.id;
+    onViewChange({ mapView: saved.id }, 'replace');
+  }
+
+  async function deleteView(target: MapView): Promise<void> {
+    // Off the address as the list changes, before it can say the view was deleted elsewhere.
+    const refusal = await views.remove(target, () => {
+      if (view === target.id) onViewChange({ mapView: null }, 'replace');
+    });
+    if (refusal) showFlash(refusal, { tone: 'danger', durationMs: 8000 });
+    else onViewDeleted(target);
+  }
+
+  $effect(() => {
+    const id = view;
+    if (id === null) {
+      opened = null;
+      return;
+    }
+    // A list that couldn't be refreshed can't tell that a view was deleted.
+    if (views.failed || !views.list) return;
+    const found = views.list.find((item) => item.id === id);
+    if (!found) {
+      untrack(() => {
+        onViewChange({ mapView: null }, 'replace');
+        showFlash('That view was deleted.', { durationMs: 8000 });
+      });
+    } else if (canvas && opened !== id) untrack(() => openView(found));
+  });
+
   /** Shows or hides People in view from the keyboard, taking focus with it. */
   export async function toggleList(): Promise<void> {
     if (!mapped) return;
@@ -157,14 +235,19 @@
     const key = chosenKey;
     if (!canvas || key === framedKey) return;
     framedKey = key;
-    if (key) untrack(() => canvas!.fit(limited));
+    // A view in the address sets the area; chosen people then only limit who shows.
+    if (key && untrack(() => view) === null) untrack(() => canvas!.fit(limited));
   });
 
   $effect(() => {
     if (failure) return reportError(() => client, () => 'other');
   });
 
-  onMount(() => { void load(); });
+  onMount(() => {
+    void load();
+    // Beside the people: views that can't load never hold up the map.
+    void views.load();
+  });
   onDestroy(() => {
     request?.abort();
     rowHeight.destroy();
@@ -194,6 +277,8 @@
           <div class="map-page__actions" bind:this={headerActions}>
             <Button surface="outline" label="Fit all" onclick={fitAll} />
             <Button tone={listOpen ? 'info' : 'neutral'} surface={listOpen ? 'soft' : 'outline'} label="People in view" ariaExpanded={listOpen} onclick={() => (listOpen ? closeList(false) : (listOpen = true))} />
+            <MapViewsMenu {views} current={view} chosenPeople={chosen.length} readLocation={location}
+              onChoose={(next) => void chooseView(next)} onSaved={keepView} onDelete={(target) => void deleteView(target)} />
           </div>
         {/if}
       {/snippet}
@@ -223,7 +308,7 @@
       {#if drawable}
         {@const Canvas = loaded.Canvas}
         <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
-          camera={chosen.length ? null : savedView.value} {ringID} onMove={moved} {onOpenPerson}
+          camera={chosen.length && view === null ? null : savedView.value} {ringID} onMove={moved} {onOpenPerson}
           onUnsupported={() => (drawable = false)} onFailed={fail} />
       {/if}
       {#if listShown}

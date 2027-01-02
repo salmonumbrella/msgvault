@@ -8986,6 +8986,54 @@ components:
       required:
         - places
       type: object
+    MapView:
+      additionalProperties: false
+      properties:
+        east:
+          description: Greater than west. It passes 180 when the area crosses the 180° meridian, such as 190 for 170° west.
+          format: double
+          type: number
+        id:
+          description: Use 0 for a new view, at most one per save. Send existing views, and a deleted view you put back, with their own ID.
+          format: int64
+          type: integer
+        name:
+          type: string
+        north:
+          format: double
+          type: number
+        query:
+          type: string
+        south:
+          format: double
+          type: number
+        west:
+          format: double
+          type: number
+      required:
+        - id
+        - name
+        - query
+        - west
+        - south
+        - east
+        - north
+      type: object
+    MapViews:
+      additionalProperties: false
+      properties:
+        revision:
+          description: Send the revision you last read. Each save adds 1.
+          format: int64
+          type: integer
+        views:
+          items:
+            $ref: "#/components/schemas/MapView"
+          type: array
+      required:
+        - revision
+        - views
+      type: object
     MatchSummary:
       properties:
         lexical_match_count:
@@ -28792,6 +28840,77 @@ paths:
       security:
         - apiKey: []
       summary: Find up to five towns by name using built-in data
+      tags:
+        - API
+  /api/v1/map/views:
+    get:
+      operationId: listMapViews
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapViews"
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List saved map views in display order
+      tags:
+        - API
+    put:
+      operationId: saveMapViews
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MapViews"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapViews"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Replace the whole list of saved map views
       tags:
         - API
   /api/v1/mcp-events/subscribe:

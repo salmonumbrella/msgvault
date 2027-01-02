@@ -3,6 +3,9 @@ package directory
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,6 +21,8 @@ import (
 
 type MapStore interface {
 	MapPeopleContext(ctx context.Context) ([]store.MapPersonRow, error)
+	MapViewsContext(ctx context.Context) (store.MapViews, error)
+	SaveMapViewsContext(ctx context.Context, views store.MapViews) (store.MapViews, error)
 }
 
 type MapPerson struct {
@@ -64,6 +69,74 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 	places.Responses = apiwire.JSONResponsesFor[MapPlacesResponse](api)
 	apiwire.AddErrorResponses(api, places.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, places, resolve.bind((*Handler).handleMapPlaces))
+
+	list := apiwire.NewOperation("listMapViews", http.MethodGet, "/map/views", "List saved map views in display order")
+	list.Responses = apiwire.JSONResponsesFor[store.MapViews](api)
+	apiwire.AddErrorResponses(api, list.Responses, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, list, resolve.bind((*Handler).handleMapViews))
+
+	save := apiwire.NewOperation("saveMapViews", http.MethodPut, "/map/views", "Replace the whole list of saved map views")
+	save.RequestBody = apiwire.JSONRequestBodyFor[store.MapViews](api)
+	save.Responses = apiwire.JSONResponsesFor[store.MapViews](api)
+	apiwire.AddErrorResponses(api, save.Responses, http.StatusBadRequest, http.StatusConflict, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, save, resolve.bind((*Handler).handleMapViews))
+}
+
+func (s *Handler) handleMapViews(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.Store.(MapStore)
+	if !ok {
+		apiwire.WriteError(w, http.StatusServiceUnavailable, "map_unavailable", "The people map is unavailable")
+		return
+	}
+	var views store.MapViews
+	var err error
+	if r.Method == http.MethodPut {
+		fields, ok := apiwire.DecodeEntityRequestFields(w, r, &views, "map views")
+		if !ok {
+			return
+		}
+		// Decoded alone, no revision would read as that of an archive with nothing saved.
+		if value, ok := fields["revision"]; !ok || apiwire.IsJSONNull(value) {
+			apiwire.WriteError(w, http.StatusBadRequest, "invalid_map_views", "Send the revision you last read.")
+			return
+		}
+		if field := missingMapViewField(fields["views"]); field != "" {
+			apiwire.WriteError(w, http.StatusBadRequest, "invalid_map_views", "Every view needs a value for "+field+".")
+			return
+		}
+		views, err = st.SaveMapViewsContext(r.Context(), views)
+	} else {
+		views, err = st.MapViewsContext(r.Context())
+	}
+	invalid, badInput := errors.AsType[store.InvalidMapViewsError](err)
+	switch {
+	case badInput:
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_map_views", invalid.Error())
+	case errors.Is(err, store.ErrMapViewsChanged):
+		apiwire.WriteError(w, http.StatusConflict, "map_views_changed", "The saved map views have changed since you read them. Read them again, then retry.")
+	case err != nil:
+		s.writePersonError(w, err)
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		apiwire.WriteJSON(w, http.StatusOK, views)
+	}
+}
+
+// missingMapViewField names a field that a view leaves out or sends as null. Decoding
+// alone would read it as an empty filter, a map edge at zero or a new view.
+func missingMapViewField(list jsontext.Value) string {
+	var views []map[string]jsontext.Value
+	if err := json.Unmarshal(list, &views); err != nil {
+		return "" // There is no list, which the store refuses.
+	}
+	for _, view := range views {
+		for _, field := range []string{"id", "name", "query", "west", "south", "east", "north"} {
+			if value, ok := view[field]; !ok || apiwire.IsJSONNull(value) {
+				return field
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Handler) handleMapPlaces(w http.ResponseWriter, r *http.Request) {

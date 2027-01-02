@@ -10,6 +10,14 @@
   export function show(id: number): void { asked = `show ${id}`; }
   export function fit(shown = people): void { asked = `fit ${shown.map((person) => person.id).join(',')}`; }
 
+  export function showArea(area: number[], animate = true): void {
+    asked = `area ${area.join(',')}${animate ? '' : ' at once'}`;
+  }
+
+  export function visibleArea(): [number, number, number, number] {
+    return [-10, 35, -8, 42];
+  }
+
   onMount(() => onMove([-180, -85.051129, 180, 85.051129], [0, 20, 1]));
 </script>
 

@@ -153,6 +153,7 @@ func RewriteGeneratedValidators(source []byte) ([]byte, error) {
 		{"LoopCounterparty", "DisplayName", "l"},
 		{"LoopCounterparty", "Address", "l"},
 		{"LoopItem", "Summary", "l"},
+		{"MapView", "Query", "m"},
 		{"MeetingLink", "Start", "m"},
 		{"MeetingLink", "End", "m"},
 	} {
@@ -175,10 +176,10 @@ func RewriteGeneratedValidators(source []byte) ([]byte, error) {
 			result = append(append(append([]byte(nil), result[:start]...), rewritten...), result[end:]...)
 		case 0:
 			// Types without other validators check required fields through struct tags.
-			tagged := regexp.MustCompile(`(?m)(^type ` + typeName + ` struct \{\n(?:\t[^\n]*\n)*?\t` + field + `\s+(?:string|\*time\.Time)\s+` + "`" + `json:"[^"]+")\s+validate:"required"` + "`")
+			tagged := regexp.MustCompile(`(?m)(^type ` + typeName + ` struct \{\n(?:\t[^\n]*\n|\n)*?\t` + field + `\s+(?:string|\*time\.Time)\s+` + "`" + `json:"[^"]+")\s+validate:"required"` + "`")
 			if loc := tagged.FindSubmatchIndex(result); loc != nil {
 				result = append(append(append([]byte(nil), result[:loc[3]]...), '`'), result[loc[1]:]...)
-			} else if !regexp.MustCompile(`(?m)^type ` + typeName + ` struct \{\n(?:\t[^\n]*\n)*?\t` + field + `\s+(?:string|\*time\.Time)`).Match(result) {
+			} else if !regexp.MustCompile(`(?m)^type ` + typeName + ` struct \{\n(?:\t[^\n]*\n|\n)*?\t` + field + `\s+(?:string|\*time\.Time)`).Match(result) {
 				return nil, shapeErr
 			}
 		default:

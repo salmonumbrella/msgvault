@@ -22,6 +22,7 @@ searchable.
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
 | See who you know in a place | [Map](#see-where-saved-people-live) |
+| Go back to a place on the map | [Saved places](#save-places-on-the-map) |
 | Find files you exchanged | [Person files](#find-files-related-to-a-person) |
 | Keep profile facts current from messages | [Profile automation](/docs/usage/people-automation/) |
 | Look up public profile information | [External enrichment](/docs/usage/people-enrichment/) |
@@ -684,8 +685,36 @@ view goes to an outside service.
   first. Choose a name to move the map to that person. Opening the list makes the
   map smaller, so people near its edges can drop out until you choose **Fit all**.
 
-The map opens where you last left it in that browser. If the browser can't draw
-it, you get the list of people instead.
+The map opens where you last left it in that browser, unless the address names a
+[saved view](#save-places-on-the-map). If the browser can't draw the map, you get
+the list of people instead.
+
+### Save places on the map
+
+A view keeps the visible area and the words in **Filter people** under a name.
+Views are saved in your archive, so every browser signed in to this msgvault shows
+the same list in the same order.
+
+- **Save a view:** move the map, choose **Views**, then **Save current view…**.
+- **Go back to it:** choose **Views**, then its name. The button then shows that
+  name until you change the filter. Moving the map keeps it.
+- **Open it from a link:** bookmark the page while the button shows the view's name.
+- **Change what it keeps:** choose the view, move the map or change the filter, then
+  choose **Views** and **Update “Lisbon” to this map**. The panel offers the view
+  you last chose or saved.
+- **Rename or delete it:** use the **…** menu beside its name. After you delete a
+  view, you have 10 seconds to choose **Undo**.
+- **Reorder views:** drag the handle beside a name onto the view whose place it
+  should take, press `Alt+Up` or `Alt+Down` on the name, or use **Move up** and
+  **Move down** in the **…** menu.
+
+You can keep up to 100 views. Each needs its own name of up to 60 characters, and a
+filter can have up to 200. If your views changed somewhere else first, such as in
+another browser, msgvault doesn't save your change. It reads the new list and asks
+you to try again.
+
+A view doesn't keep the people a link limits the map to. Choosing a view moves the
+map but still shows only those people.
 
 ### How a person gets a pin
 

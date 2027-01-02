@@ -3089,6 +3089,14 @@ func (a *storeAPIAdapter) MapPeopleContext(ctx context.Context) ([]store.MapPers
 	return a.store.MapPeopleContext(ctx)
 }
 
+func (a *storeAPIAdapter) MapViewsContext(ctx context.Context) (store.MapViews, error) {
+	return a.store.MapViewsContext(ctx)
+}
+
+func (a *storeAPIAdapter) SaveMapViewsContext(ctx context.Context, views store.MapViews) (store.MapViews, error) {
+	return a.store.SaveMapViewsContext(ctx, views)
+}
+
 func (a *storeAPIAdapter) PreviewPersonTiersContext(
 	ctx context.Context, options store.PersonTierOptions,
 ) (*store.PersonTierPreview, error) {

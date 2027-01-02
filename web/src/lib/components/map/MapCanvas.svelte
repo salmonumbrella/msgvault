@@ -2,7 +2,7 @@
   import { Button, escapeLayer } from '@kenn-io/kit-ui';
   import type { Feature, FeatureCollection, Point } from 'geojson';
   import {
-    GPUInitializationError, Map as MapLibreMap, MercatorCoordinate, Popup, setWorkerUrl, type GeoJSONSource,
+    GPUInitializationError, LngLat, Map as MapLibreMap, MercatorCoordinate, Popup, setWorkerUrl, type GeoJSONSource,
   } from 'maplibre-gl';
   import workerURL from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
   import { onMount, tick } from 'svelte';
@@ -257,6 +257,25 @@
     if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: FIT_PADDING, maxZoom: FIT_ZOOM, animate });
   }
 
+  /** Shows the area a saved view names, and returns where that takes the map. */
+  export function showArea([west, south, east, north]: Bounds, animate = true): Camera | undefined {
+    card = null;
+    if (!map) return;
+    const box: [[number, number], [number, number]] = [[west, south], [east, north]];
+    const target = map.cameraForBounds(box, { padding: 0 });
+    map.fitBounds(box, { padding: 0, animate });
+    if (!target) return;
+    const { lng, lat } = LngLat.convert(target.center!).wrap();
+    return [lng, lat, target.zoom!];
+  }
+
+  /** The area on screen now, which `onMove` reports only once the map stops. */
+  export function visibleArea(): Bounds | null {
+    if (!map) return null;
+    const [[west, south], [east, north]] = map.getBounds().toArray() as [[number, number], [number, number]];
+    return [west, south, east, north];
+  }
+
   // The farthest zoom, where the world is as tall as the map, so no one is cut off north or south.
   // MapLibre goes no farther than -2, a world 128px tall.
   function farthestZoom(): number {
@@ -326,9 +345,8 @@
       .setDOMContent(cardBody);
 
     const report = () => {
-      const [[west, south], [east, north]] = instance.getBounds().toArray() as [[number, number], [number, number]];
       const center = instance.getCenter().wrap();
-      onMove([west, south, east, north], [center.lng, center.lat, instance.getZoom()]);
+      onMove(visibleArea()!, [center.lng, center.lat, instance.getZoom()]);
     };
     const paint = () => {
       for (const [layer, property, color] of colors()) instance.setPaintProperty(layer, property, color);

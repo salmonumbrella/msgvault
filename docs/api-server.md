@@ -1338,6 +1338,48 @@ blank `q`, or one longer than 120 characters, returns `400` / `invalid_q`.
 
 ---
 
+### Saved map views {#get-apiv1mapviews}
+
+**Endpoints:** `GET /api/v1/map/views` and `PUT /api/v1/map/views`
+
+On unreleased `main`, reads or replaces the list of
+[places saved on the Map page](usage/people.md#save-places-on-the-map). Both
+routes are owner-only, so restricted agent tokens cannot use them. They return the
+views in display order:
+
+```json
+{
+  "revision": 4,
+  "views": [
+    {"id": 1, "name": "Lisbon", "query": "", "west": -9.5, "south": 38.6, "east": -9.0, "north": 38.9},
+    {"id": 3, "name": "Fiji", "query": "example labs", "west": 170, "south": -22, "east": 190, "north": -12}
+  ]
+}
+```
+
+To add, edit, reorder, or delete views, change the list you read and send all of it
+back with `PUT`, including its `revision`. The response is the saved list with the
+next revision. An archive with no saved views returns revision `0` and an empty
+list. Every view you send needs all seven fields shown above. A field that is
+missing or `null` returns `400` / `invalid_map_views` with a message naming it.
+
+| Field | Rule |
+| --- | --- |
+| `revision` | The revision you last read. A missing or `null` one returns `400` / `invalid_map_views`. |
+| `views` | At most 100. Required, even when empty. |
+| `id` | `0` for a new view, at most one per save; the response has its ID. Otherwise the view's own ID, including when you put back a deleted view. |
+| `name` | 1 to 60 characters, used once. Names are case-sensitive. |
+| `query` | The filter words, at most 200 characters. May be empty. |
+| `west`, `east` | `west` is between -180 and 180, and less than `east`. `east` passes 180 when the area crosses the 180° meridian. |
+| `south`, `north` | Between -90 and 90, with `south` less than `north`. |
+
+Spaces around `name` and `query` are removed. Breaking a rule returns `400` /
+`invalid_map_views` with a message naming the rule. If the list has changed since
+you read it, the request returns `409` / `map_views_changed` and saves nothing:
+read the list again, then reapply your change.
+
+---
+
 ### Person brief enrollment {#get-apiv1peopleidbrief-enrollment}
 
 **Endpoint:** `GET /api/v1/people/{id}/brief-enrollment`

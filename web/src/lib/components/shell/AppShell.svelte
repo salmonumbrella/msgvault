@@ -71,6 +71,7 @@
   import FilesWorkspace from '../files/FilesWorkspace.svelte';
   import FileViewer from '../files/FileViewer.svelte';
   import MapWorkspace from '../map/MapWorkspace.svelte';
+  import { MapViews } from '../../map/views.svelte';
   import PeopleWorkspace from '../people/PeopleWorkspace.svelte';
   import TimelineWorkspace from '../timeline/TimelineWorkspace.svelte';
   import { TimelineController } from '../../timeline/controller.svelte';
@@ -101,7 +102,7 @@
   import { ShellData, viewIncompatibility, viewState } from './shell-data.svelte';
   import { readerPosition } from '../../explore/reader-position.svelte';
   import type { JobTarget } from '../../jobs/jobs';
-  import type { SavedView } from '../../api/generated/models';
+  import type { MapView, SavedView } from '../../api/generated/models';
   import RunHistoryDialog from './RunHistoryDialog.svelte';
   import PersonBindingConflictModal from '../directory/PersonBindingConflictModal.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
@@ -291,6 +292,26 @@
   let sourcesPage = $state<{ refresh: () => void }>();
   let filesPage = $state<{ reloadListing: () => void }>();
   let mapPage = $state<MapWorkspace>();
+  // The shell keeps these, so the view chosen last and a pending Undo outlast the Map page.
+  const mapViews = new MapViews(untrack(() => client));
+  /** Other filter words leave the saved view the address names. */
+  function mapFilter(mapQuery: string): Partial<ExploreURLState> {
+    return mapQuery.trim() === exploreState.current.mapQuery.trim() ? { mapQuery } : { mapQuery, mapView: null };
+  }
+  function offerMapViewUndo(view: MapView): void {
+    const end: () => void = stageUndo(`Deleted “${view.name}”`, () => { end(); return restoreMapView(view); }, () => end(), 10_000);
+  }
+  async function restoreMapView(view: MapView): Promise<void> {
+    const refusal = await mapViews.restore(view);
+    if (refusal) {
+      // Undo holds the only copy left, so it is offered again.
+      offerMapViewUndo(view);
+      return void showFlash(refusal, { tone: 'danger', durationMs: 8000 });
+    }
+    await tick();
+    (shellRoot?.querySelector<HTMLElement>(`[data-map-view-id="${view.id}"] .view__open`)
+      ?? shellRoot?.querySelector<HTMLElement>('.map-views-button'))?.focus();
+  }
 
   // Registration saves the account before setup shows its first sync or its
   // registration error, so hold setup from registration start until Done or
@@ -483,9 +504,9 @@
   });
 
   /** The flash only offers Undo; the timer and pagehide make the staged change final. */
-  function stageUndo(message: string, undo: () => Promise<void>, expire: () => void): () => void {
-    const flashID = showFlash(message, { durationMs: 8000, action: { label: 'Undo', onclick: () => void undo() } });
-    const timer = setTimeout(expire, 8000);
+  function stageUndo(message: string, undo: () => Promise<void>, expire: () => void, durationMs = 8000): () => void {
+    const flashID = showFlash(message, { durationMs, action: { label: 'Undo', onclick: () => void undo() } });
+    const timer = setTimeout(expire, durationMs);
     const refocus = (target: () => HTMLElement | null | undefined) => void tick().then(() => document.activeElement === document.body && target()?.focus());
     window.addEventListener('pagehide', expire);
     refocus(() => [...flashRoot?.querySelectorAll<HTMLElement>('.kit-flash-banner__action') ?? []].at(-1));
@@ -628,7 +649,7 @@
     loader.submitted = true;
     loader.retry();
     if (workspace === 'relationships') { commitNavigation({ identityQuery: query }); return; }
-    if (workspace === 'map') { commitNavigation({ mapQuery: query }); return; }
+    if (workspace === 'map') { commitNavigation(mapFilter(query)); return; }
     if (workspace === exploreState.current.workspace && (workspace === 'everything' || workspace === 'files')) {
       commitSearch(query, mode);
       focusGrid();
@@ -1429,7 +1450,7 @@
         compact={narrow}
         bind:inputEl={searchInput}
         onDraft={(query, mode) => exploreState.current.workspace === 'relationships' ? debouncedSearchPatch({ identityQuery: query })
-          : exploreState.current.workspace === 'map' ? debouncedSearchPatch({ mapQuery: query }) : exploreState.replaceSearchDraft(query, mode)}
+          : exploreState.current.workspace === 'map' ? debouncedSearchPatch(mapFilter(query)) : exploreState.replaceSearchDraft(query, mode)}
         onSubmit={submitGlobalSearch}
         filterLabel={exploreState.current.workspace === 'relationships' && exploreState.current.relationshipFacet === 'domains' ? 'Filter domains' : 'Filter people'}
       />
@@ -1491,7 +1512,9 @@
         <DeletionsWorkspace {client} controller={shellData.deletions} onChanged={() => void shellData.refreshDeletions()} />
       {:else if exploreState.current.workspace === 'map'}
         <MapWorkspace bind:this={mapPage} {client} query={exploreState.current.mapQuery} chosen={exploreState.current.mapPeople}
-          onOpenPerson={openDirectoryPerson} onShowEveryone={() => commitNavigation({ mapPeople: [] })} />
+          onOpenPerson={openDirectoryPerson} onShowEveryone={() => commitNavigation({ mapPeople: [] })}
+          views={mapViews} view={exploreState.current.mapView} beforeRead={beforeCommit} onViewDeleted={offerMapViewUndo}
+          onViewChange={(patch, history) => (history === 'push' ? commitNavigation(patch) : replaceCommittedNavigation(patch))} />
       {:else if exploreState.current.workspace === 'relationships'}
         <PeopleWorkspace
           onMessagesTableChange={(table) => personMessages = table}

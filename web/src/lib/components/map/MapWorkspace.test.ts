@@ -1,9 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { dismissFlash, getFlashes } from '@kenn-io/kit-ui';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import type { MapView } from '../../api/generated/models';
+import { MapViews } from '../../map/views.svelte';
 import MapWorkspace from './MapWorkspace.svelte';
-import { placed } from './people.test-support';
+import { fiji, lisbon as savedLisbon, placed } from './people.test-support';
 
 vi.mock('./MapCanvas.svelte', () => import('./MapCanvas.test-support.svelte'));
 
@@ -15,12 +18,36 @@ const people = [
   placed(3, '', 178.44, -18.14, { address: '1 Example Road, Suva', pin_source: 'saved_point' }),
 ];
 
-function setup(props: { query?: string; chosen?: number[] } = {}, respond = () => Response.json({ people })) {
-  const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn() };
-  const client = createAPIClient(async () => respond());
-  const view = render(MapWorkspace, { client, query: '', chosen: [], ...handlers, ...props });
-  return { ...handlers, ...view };
+const lisbon = { ...savedLisbon, query: 'harbour' };
+
+type Props = { query?: string; chosen?: number[]; view?: number | null };
+type SavedViews = { revision: number; views: MapView[] };
+
+const accept = (saved: SavedViews) => Response.json({ ...saved, revision: saved.revision + 1 });
+const conflict = () => Response.json({ error: 'map_views_changed' }, { status: 409 });
+
+function setup(props: Props = {}, respond = () => Response.json({ people }),
+  respondViews: () => Response | Promise<Response> = () => Response.json({ revision: 2, views: [lisbon, fiji] }),
+  respondSave = accept) {
+  const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn(), beforeRead: vi.fn(), onViewChange: vi.fn(), onViewDeleted: vi.fn() };
+  const client = createAPIClient(async (input) => {
+    const request = input as Request;
+    if (!new URL(request.url).pathname.endsWith('/map/views')) return respond();
+    if (request.method !== 'PUT') return respondViews();
+    const saved = await request.json();
+    // Refused as the store refuses it.
+    if (saved.views.some((view: { name: string }) => !view.name.trim())) {
+      return Response.json({ error: 'invalid_map_views', message: 'Give the view a name.' }, { status: 400 });
+    }
+    return respondSave(saved);
+  });
+  const views = new MapViews(client);
+  const view = render(MapWorkspace, { client, query: '', chosen: [], views, view: null, ...handlers, ...props });
+  return { ...handlers, ...view, views };
 }
+
+/** The saved view's own button, which the header's button shares a name with once it is chosen. */
+const row = async (name: string) => within(await screen.findByRole('dialog', { name: 'Saved views' })).findByRole('button', { name });
 
 const status = (text: string) => screen.findByText(text, { selector: '[role="status"]' });
 const canvas = () => screen.getByRole('region', { name: 'World map' });
@@ -28,7 +55,10 @@ const press = (name: string) => fireEvent.click(screen.getByRole('button', { nam
 const names = (list: HTMLElement) => [...list.querySelectorAll('.row__name')].map((name) => name.textContent);
 
 describe('MapWorkspace', () => {
-  beforeEach(() => vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] })));
+  beforeEach(() => {
+    vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] }));
+    for (const flash of getFlashes()) dismissFlash(flash.id);
+  });
 
   it('counts the people in view, offers to fit them when there are none, and keeps the view', async () => {
     setup();
@@ -119,6 +149,140 @@ describe('MapWorkspace', () => {
     expect(onShowEveryone).toHaveBeenCalledOnce();
     const list = screen.getByRole('complementary', { name: 'People' });
     expect(list.contains(document.activeElement)).toBe(true);
+  });
+
+  it('moves the map to a chosen view and asks for its address and filter', async () => {
+    const { onViewChange, views } = setup();
+    await status('3 in view, of 3 on the map');
+
+    await press('Views');
+    await fireEvent.click(await row('Fiji'));
+    expect(canvas().textContent).toContain('area 170,-20,190,-14');
+    expect(canvas().textContent).not.toContain('at once');
+    expect(onViewChange).toHaveBeenLastCalledWith({ mapView: 2, mapQuery: '' }, 'push');
+    expect(views.last).toEqual(fiji);
+    expect(screen.queryByRole('dialog', { name: 'Saved views' })).toBeNull();
+  });
+
+  it('opens the view in the address at once, over a link\'s people, with its filter as saved now', async () => {
+    const { onViewChange, views, rerender } = setup();
+    await status('3 in view, of 3 on the map');
+    await waitFor(() => expect(views.list).not.toBeNull());
+
+    // A link followed while the page is open names the view and the people together.
+    await rerender({ view: 1, chosen: [1, 3] });
+    await waitFor(() => expect(canvas().textContent).toContain('area -10,38,-9,39 at once'));
+    expect(onViewChange).toHaveBeenLastCalledWith({ mapView: 1, mapQuery: 'harbour' }, 'replace');
+    expect(screen.getByRole('button', { name: 'Lisbon' })).toBeTruthy();
+    expect(screen.getByText('2 chosen people')).toBeTruthy();
+  });
+
+  it('drops a deleted view from the address and says so, but not over a list it could not refresh', async () => {
+    let failing = false;
+    const { onViewChange, views, rerender } = setup({ view: 9 }, undefined,
+      () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ revision: 2, views: [fiji] })));
+    await waitFor(() => expect(getFlashes().map((flash) => flash.message)).toContain('That view was deleted.'));
+    expect(onViewChange).toHaveBeenCalledWith({ mapView: null }, 'replace');
+    expect(canvas().textContent).not.toContain('area');
+
+    for (const flash of getFlashes()) dismissFlash(flash.id);
+    onViewChange.mockClear();
+    failing = true;
+    await views.load();
+    await rerender({ view: 8 });
+    expect(onViewChange).not.toHaveBeenCalled();
+    expect(getFlashes()).toEqual([]);
+  });
+
+  it('offers Retry while the views cannot load, keeping the address and any rows already listed', async () => {
+    let failing = true;
+    const { onViewChange } = setup({ view: 2 }, undefined, () => (failing ? Response.json({ message: 'No archive' }, { status: 500 })
+      : Response.json({ revision: 2, views: [lisbon, fiji] })), conflict);
+    await status('3 in view, of 3 on the map');
+
+    await press('Views');
+    expect(await screen.findByText("Couldn't load your views.")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save current view…' }).disabled).toBe(true);
+    expect(onViewChange).not.toHaveBeenCalled();
+
+    failing = false;
+    await press('Retry');
+    await waitFor(() => expect(canvas().textContent).toContain('area 170,-20,190,-14 at once'));
+    const button = await row('Lisbon');
+
+    // A refused save reads the list again.
+    failing = true;
+    await fireEvent.keyDown(button, { key: 'ArrowDown', altKey: true });
+    expect(await screen.findByText("Couldn't load your views.")).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(await row('Fiji')).toBeTruthy();
+
+    failing = false;
+    await press('Retry');
+    await waitFor(() => expect(screen.queryByText("Couldn't load your views.")).toBeNull());
+    expect(await row('Fiji')).toBeTruthy();
+  });
+
+  it('moves a view with Alt+Down, keeps focus on it and says where it went', async () => {
+    const { views } = setup();
+    await status('3 in view, of 3 on the map');
+    await press('Views');
+    const button = await row('Lisbon');
+    button.focus();
+
+    await fireEvent.keyDown(button, { key: 'ArrowDown', altKey: true });
+    expect(await screen.findByText('Lisbon, 2 of 2')).toBeTruthy();
+    expect(views.list!.map((view) => view.name)).toEqual(['Fiji', 'Lisbon']);
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it('refuses a move made in a panel that another browser has since reordered', async () => {
+    let stored = { revision: 2, views: [lisbon, fiji] };
+    const save = vi.fn((sent: SavedViews) => {
+      if (sent.revision !== stored.revision) return conflict();
+      stored = { ...sent, revision: sent.revision + 1 };
+      return Response.json(stored);
+    });
+    const { views } = setup({}, undefined, () => Response.json(stored), save);
+    await status('3 in view, of 3 on the map');
+    await waitFor(() => expect(views.list).not.toBeNull());
+    // Another browser reorders after this page's read, and opening the panel does not read again.
+    stored = { revision: 3, views: [fiji, lisbon] };
+
+    await press('Views');
+    await fireEvent.keyDown(await row('Lisbon'), { key: 'ArrowDown', altKey: true });
+
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(stored.views.map((view) => view.name)).toEqual(['Fiji', 'Lisbon']);
+    await waitFor(() => expect(getFlashes().map((flash) => flash.message))
+      .toContain('Your views have changed. Open Views to check them, then try again.'));
+    expect(views.list!.map((view) => view.name)).toEqual(['Fiji', 'Lisbon']);
+  });
+
+  it.each([
+    ['Rename view', 'Lisbon actions', 'Rename', '   '],
+    ['Save current view', null, 'Save', ''],
+  ])('says why %s refuses the name and keeps it open', async (title, actions, submit, name) => {
+    setup();
+    await status('3 in view, of 3 on the map');
+    await press('Views');
+    await row('Lisbon');
+    if (actions) {
+      await press(actions);
+      await fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename…' }));
+    } else await press('Save current view…');
+
+    const dialog = await screen.findByRole('dialog', { name: title });
+    const input = within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Name' });
+    await fireEvent.input(input, { target: { value: name } });
+    const button = within(dialog).getByRole<HTMLButtonElement>('button', { name: submit });
+    expect(button.disabled).toBe(false);
+    // A new view is submitted as Enter submits it, through the form and its validation.
+    if (actions) await fireEvent.click(button);
+    else input.form!.requestSubmit();
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Give the view a name.');
+    expect(input.value).toBe(name);
+    expect(dialog.isConnected).toBe(true);
   });
 
   it('says how to place a person when no one is on the map', async () => {

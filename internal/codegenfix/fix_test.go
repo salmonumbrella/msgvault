@@ -64,6 +64,7 @@ func TestRewriteGeneratedValidatorsAllowsEmptyAndNullableFields(t *testing.T) {
 	assertions.NotContains(string(got), `typesValidator.Var(m.TabTitle, "required")`)
 	assertions.NotContains(string(got), `typesValidator.Var(p.AliasReason, "required")`)
 	assertions.NotContains(string(got), `typesValidator.Var(c.DisplayName, "required")`)
+	assertions.Contains(string(got), "Query string `json:\"query\"`\n")
 	assertions.NotContains(string(got), "RemoteUID string `json:\"remote_uid\" validate:\"required\"`")
 	assertions.Contains(string(got), "Address       string `json:\"address\"`\n")
 	assertions.Contains(string(got), "DisplayName   string `json:\"display_name\"`\n")
@@ -234,7 +235,9 @@ func (c CreateDailyNoteEntryRequest) Validate() error {
 }
 
 ` + contactRouteEmptyStringValidatorFixture() + contactCandidateEmptyStringValidatorFixture() + cardDAVBindingEmptyRemoteUIDValidatorFixture() +
-		loopCounterpartyEmptyStringValidatorFixture() + messageSummaryEmptyStringValidatorFixture()
+		loopCounterpartyEmptyStringValidatorFixture() + messageSummaryEmptyStringValidatorFixture() +
+		"type MapView struct {\n\tEast float64\n\n\t// ID identifies a view.\n\tID int64\n\tQuery string `json:\"query\" validate:\"required\"`\n}\n" +
+		"func (m MapView) Validate() error {\n\treturn runtime.ConvertValidatorError(typesValidator.Struct(m))\n}\n"
 }
 
 func contactRouteEmptyStringValidatorFixture() string {

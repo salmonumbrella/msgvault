@@ -8768,6 +8768,47 @@ func (m MapPlacesResponse) Validate() error {
 	return errors
 }
 
+type MapView struct {
+	// East Greater than west. It passes 180 when the area crosses the 180° meridian, such as 190 for 170° west.
+	East float64 `json:"east"`
+
+	// ID Use 0 for a new view, at most one per save. Send existing views, and a deleted view you put back, with their own ID.
+	ID    int64   `json:"id"`
+	Name  string  `json:"name" validate:"required"`
+	North float64 `json:"north"`
+	Query string  `json:"query"`
+	South float64 `json:"south"`
+	West  float64 `json:"west"`
+}
+
+func (m MapView) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(m))
+}
+
+type MapViews struct {
+	// Revision Send the revision you last read. Each save adds 1.
+	Revision int64     `json:"revision"`
+	Views    []MapView `json:"views" validate:"required"`
+}
+
+func (m MapViews) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(m.Views, "required"); err != nil {
+		errors = errors.Append("Views", err)
+	}
+	for i, item := range m.Views {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Views[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type MatchSummary struct {
 	LexicalMatchCount *int64   `json:"lexical_match_count,omitempty"`
 	SemanticScore     *float64 `json:"semantic_score,omitempty"`
