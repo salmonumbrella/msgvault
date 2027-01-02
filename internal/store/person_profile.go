@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -18,17 +19,30 @@ type PersonProfile struct {
 	Media         []PersonMedia        `json:"media"`
 }
 
+// VCardNames hides inferred formatted names while a saved name supplies FN.
+func VCardNames(names []PersonName) []PersonName {
+	for _, name := range names {
+		if !provenanceIsInferred(name.Envelope.Source) && personNameRendersFullName(name) {
+			return slices.DeleteFunc(slices.Clone(names), func(n PersonName) bool {
+				return n.NameKind == PersonNameFormatted && provenanceIsInferred(n.Envelope.Source)
+			})
+		}
+	}
+	return names
+}
+
 // DerivedVCardFullName returns the full name the vCard projector uses when
 // the profile has no rendered formatted name. A nonzero sourceNameID means
 // the value comes from a structured name; otherwise it comes from display_name.
 func (profile PersonProfile) DerivedVCardFullName() (value string, sourceNameID int64, inferred bool, ok bool) {
-	for _, name := range profile.Names {
+	names := VCardNames(profile.Names)
+	for _, name := range names {
 		projection, renders := name.VCardProjection()
 		if renders && projection.Property == "FN" {
 			return "", 0, false, false
 		}
 	}
-	for _, name := range profile.Names {
+	for _, name := range names {
 		if name.NameKind != PersonNameStructured {
 			continue
 		}

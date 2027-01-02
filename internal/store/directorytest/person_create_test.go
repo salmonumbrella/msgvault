@@ -12,6 +12,8 @@ import (
 	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
+	"go.kenn.io/msgvault/internal/vcard"
+	"go.kenn.io/msgvault/internal/vcardmap"
 )
 
 func TestStandalonePersonDuplicateRefusal(t *testing.T) {
@@ -664,38 +666,95 @@ func TestDisplayNameEditsRetireEnrichmentCreatedName(t *testing.T) {
 	}
 }
 
+func TestDisplayNameEditRequiresReviewAfterSavedNameRemoval(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Alex Example"})
+	require.NoError(t, err)
+	saved, err := st.AddPersonNameContext(ctx, person.ID, store.PersonNameInput{
+		NameKind: store.PersonNameFormatted, Formatted: new("Alex Example"), OriginalValue: "Alex Example",
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	person, err = st.GetPersonContext(ctx, person.ID)
+	require.NoError(t, err)
+	person, err = st.UpdatePersonDisplayNameWithSourceContext(ctx, person.ID, person.Revision, new("Alex Renamed"), store.ProvenanceEnrichment)
+	require.NoError(t, err)
+	require.Zero(t, inferenceRevision(t, st, person.ID))
+
+	_, err = st.ApplyPersonProfilePatchContext(ctx, person.ID, person.Revision, store.PersonProfilePatch{
+		Names: &store.PersonNamePatch{Supersede: []int64{saved.Envelope.ID}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), inferenceRevision(t, st, person.ID))
+}
+
 func TestDisplayNameEditPreservesEqualSavedNames(t *testing.T) {
+	setup := func(t *testing.T, owner store.Provenance, input store.PersonNameInput) (*store.Store, *store.Person, *store.PersonName) {
+		t.Helper()
+		st := storetest.New(t).Store
+		person, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{
+			Name: "Alex Example", Source: owner,
+		})
+		require.NoError(t, err)
+		saved, err := st.AddPersonNameContext(t.Context(), person.ID, input)
+		require.NoError(t, err)
+		person, err = st.GetPersonContext(t.Context(), person.ID)
+		require.NoError(t, err)
+		return st, person, saved
+	}
 	for _, source := range []store.Provenance{store.ProvenanceUser, store.ProvenanceEnrichment} {
 		for _, owner := range []store.Provenance{store.ProvenanceUser, store.ProvenanceEnrichment} {
 			for _, clearLabel := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/clear=%t", source, owner, clearLabel), func(t *testing.T) {
-					f := storetest.New(t)
-					person, err := f.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{
-						Name: "Alex Example", Source: owner,
-					})
-					require.NoError(t, err)
-					saved, err := f.Store.AddPersonNameContext(t.Context(), person.ID, store.PersonNameInput{
+					st, person, saved := setup(t, owner, store.PersonNameInput{
 						NameKind: store.PersonNameFormatted, Formatted: new("Alex Example"),
 						Language: new("en"), OriginalValue: "Alex Example",
 						Envelope: store.ValueEnvelopeInput{Source: source, VCard: store.VCardIdentity{Property: "FN", PropID: new("saved")}},
 					})
-					require.NoError(t, err)
-					person, err = f.Store.GetPersonContext(t.Context(), person.ID)
-					require.NoError(t, err)
 					var label *string
 					if !clearLabel {
 						label = new("Alex Renamed")
 					}
-					person, err = f.Store.UpdatePersonDisplayNameContext(t.Context(), person.ID, person.Revision, label)
+					person, err := st.UpdatePersonDisplayNameContext(t.Context(), person.ID, person.Revision, label)
 					require.NoError(t, err)
 					assert.Equal(t, label, person.DisplayName)
-					names, err := f.Store.ListPersonNamesContext(t.Context(), person.ID, true)
+					names, err := st.ListPersonNamesContext(t.Context(), person.ID, true)
 					require.NoError(t, err)
 					require.Len(t, names, 1)
 					assert.Equal(t, *saved, names[0])
 				})
 			}
 		}
+	}
+	for _, input := range []store.PersonNameInput{
+		{NameKind: store.PersonNameFormatted, Formatted: new("Alex Example")},
+		{NameKind: store.PersonNameStructured, GivenName: new("Alex"), FamilyName: new("Example")},
+	} {
+		t.Run("agent/"+string(input.NameKind), func(t *testing.T) {
+			input.Envelope.Source = store.ProvenanceUser
+			st, person, saved := setup(t, store.ProvenanceUser, input)
+			render := func() []byte {
+				t.Helper()
+				envelope, err := vcard.ParseResourceEnvelope([]byte("BEGIN:VCARD\r\nVERSION:4.0\r\nEND:VCARD\r\n"))
+				require.NoError(t, err)
+				card, err := vcardmap.ProjectPersonEnvelope(*storetest.MustPersonSnapshot(t, st, person.ID), envelope)
+				require.NoError(t, err)
+				return card.StoredBody
+			}
+			before := render()
+			renamed, err := st.UpdatePersonDisplayNameWithSourceContext(t.Context(), person.ID, person.Revision, new("Alex Renamed"), store.ProvenanceEnrichment)
+			require.NoError(t, err)
+			assert.Equal(t, new("Alex Renamed"), renamed.DisplayName)
+			assert.Zero(t, inferenceRevision(t, st, person.ID))
+			names, err := st.ListPersonNamesContext(t.Context(), person.ID, true)
+			require.NoError(t, err)
+			assert.Contains(t, names, *saved)
+			after := render()
+			assert.Equal(t, before, after)
+			assert.Equal(t, 1, strings.Count(string(after), "\r\nFN"))
+			assert.Contains(t, string(after), ":Alex Example\r\n")
+		})
 	}
 }
 

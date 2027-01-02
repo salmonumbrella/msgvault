@@ -40,8 +40,15 @@ func TestPatchPersonRejectsInvalidDisplayName(t *testing.T) {
 	response := personRequest(t, srv, http.MethodGet, path, nil, "")
 	require.Equal(t, http.StatusOK, response.Code)
 
-	response = personRequest(t, srv, http.MethodPatch, path, []byte(`{"display_name":"Alex\rExample"}`), response.Header().Get("ETag"))
-	assert.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	for _, tc := range []struct{ name, body string }{
+		{"invalid name", `{"display_name":"Alex\rExample"}`},
+		{"invalid source", `{"display_name":"Alex","source":"system"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := personRequest(t, srv, http.MethodPatch, path, []byte(tc.body), response.Header().Get("ETag"))
+			assert.Equal(t, http.StatusBadRequest, result.Code, result.Body.String())
+		})
+	}
 }
 
 func TestCreatePersonRejectsInvalidDisplayName(t *testing.T) {

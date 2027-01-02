@@ -233,7 +233,7 @@ func projectPersonProperties(
 func projectNames(
 	snapshot store.PersonVCardSnapshot,
 ) ([]projectedProperty, []retainedOwner, error) {
-	names := snapshot.Profile.Names
+	names := store.VCardNames(snapshot.Profile.Names)
 	properties := make([]projectedProperty, 0, len(names))
 	retained := make([]retainedOwner, 0)
 	for _, name := range names {

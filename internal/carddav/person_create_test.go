@@ -219,7 +219,8 @@ func TestDisplayNameEditKeepsSavedNameOnPublishedCard(t *testing.T) {
 				return string(fixture.body)
 			}
 			body := publish()
-			assert.Equal(t, 2, strings.Count(body, "FN:Alex Example\r\n"), body)
+			assert.Equal(t, 1, strings.Count(body, "\r\nFN"), body)
+			assert.Contains(t, body, "FN:Alex Example\r\n")
 
 			person, err = st.GetPersonContext(t.Context(), person.ID)
 			require.NoError(t, err)

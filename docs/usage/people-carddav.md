@@ -644,6 +644,12 @@ them, including through profile edits, requires a new review. A merge or split
 that moves an inferred fact to another person requires a review of that
 person's card too.
 
+Review covers names an MCP agent sets with `promote_person` or changes or
+clears with `set_person_display_name`. A formatted or structured name you saved
+or imported takes precedence. If you remove it and the agent's name appears
+on the card, review is required then. Saving the same name again or promoting
+an existing profile needs no new review.
+
 To review and approve changes, preview the card and then publish with its
 token:
 

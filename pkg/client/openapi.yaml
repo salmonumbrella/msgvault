@@ -4047,6 +4047,15 @@ components:
         participant_id:
           format: int64
           type: integer
+        source:
+          description: Source of the display name, defaulting to user
+          enum:
+            - user
+            - enrichment
+          type: string
+          x-enum-names:
+            - CreatePersonRequestSourceUser
+            - CreatePersonRequestSourceEnrichment
       required:
         - participant_id
       type: object
@@ -12232,6 +12241,15 @@ components:
           x-oapi-codegen-extra-tags:
             validate: omitempty
           x-omitempty: false
+        source:
+          description: Source of the display name, defaulting to user
+          enum:
+            - user
+            - enrichment
+          type: string
+          x-enum-names:
+            - PatchPersonRequestSourceUser
+            - PatchPersonRequestSourceEnrichment
       required:
         - display_name
       type: object

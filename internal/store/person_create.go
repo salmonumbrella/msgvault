@@ -279,20 +279,31 @@ func (s *Store) addStandalonePersonValuesTx(
 		return nil
 	}
 	if !opts.skipName {
-		name := strings.TrimSpace(input.Name)
-		nameRow, err := s.addPersonNameTx(ctx, tx, personID, PersonNameInput{
-			NameKind: PersonNameFormatted, Formatted: &name, OriginalValue: name,
-			Envelope: ValueEnvelopeInput{Source: source, SourceRef: opts.sourceRef},
-		})
-		if err != nil {
+		envelope := ValueEnvelopeInput{Source: source, SourceRef: opts.sourceRef}
+		if err := s.addInferredDisplayNameTx(ctx, tx, personID, strings.TrimSpace(input.Name), envelope); err != nil {
 			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE persons SET display_name_source_name_id = ? WHERE id = ?`,
-			nameRow.Envelope.ID, personID); err != nil {
-			return fmt.Errorf("record inferred display name owner for person %d: %w", personID, err)
 		}
 	}
 	return s.advancePersonInferenceExportRevisionTx(ctx, tx, personID)
+}
+
+// Link the display name to its formatted row so renames retire only that
+// row and exact splits restore the name with its provenance.
+func (s *Store) addInferredDisplayNameTx(
+	ctx context.Context, tx *loggedTx, personID int64, name string, envelope ValueEnvelopeInput,
+) error {
+	nameRow, err := s.addPersonNameTx(ctx, tx, personID, PersonNameInput{
+		NameKind: PersonNameFormatted, Formatted: &name, OriginalValue: name,
+		Envelope: envelope,
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE persons SET display_name_source_name_id = ? WHERE id = ?`,
+		nameRow.Envelope.ID, personID); err != nil {
+		return fmt.Errorf("record inferred display name owner for person %d: %w", personID, err)
+	}
+	return nil
 }
 
 func (s *Store) addStandalonePersonDetailsTx(

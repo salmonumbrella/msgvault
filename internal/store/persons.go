@@ -152,6 +152,12 @@ func (s *Store) CreatePersonFromParticipantContext(
 func (s *Store) CreatePersonFromParticipantWithDisplayNameContext(
 	ctx context.Context, participantID int64, displayName *string,
 ) (*Person, bool, error) {
+	return s.PromotePersonWithSourceContext(ctx, participantID, displayName, ProvenanceUser)
+}
+
+func (s *Store) PromotePersonWithSourceContext(
+	ctx context.Context, participantID int64, displayName *string, source Provenance,
+) (*Person, bool, error) {
 	if participantID <= 0 {
 		return nil, false, fmt.Errorf("promote participant %d: %w", participantID, ErrInvalidParticipantID)
 	}
@@ -196,6 +202,11 @@ func (s *Store) CreatePersonFromParticipantWithDisplayNameContext(
 			}
 		}
 		person, created, err = s.createPersonFromComponentTx(ctx, tx, members, personIDs, displayName)
+		if err == nil && created && displayName != nil && person.DisplayName != nil && provenanceIsInferred(source) {
+			return s.reviewInferenceExportChangesTx(ctx, tx, person.ID, func() error {
+				return s.addInferredDisplayNameTx(ctx, tx, person.ID, *person.DisplayName, ValueEnvelopeInput{Source: source})
+			})
+		}
 		return err
 	})
 	if err != nil {
@@ -924,6 +935,12 @@ func (s *Store) UpdatePersonDisplayName(
 func (s *Store) UpdatePersonDisplayNameContext(
 	ctx context.Context, id, expectedRevision int64, displayName *string,
 ) (*Person, error) {
+	return s.UpdatePersonDisplayNameWithSourceContext(ctx, id, expectedRevision, displayName, ProvenanceUser)
+}
+
+func (s *Store) UpdatePersonDisplayNameWithSourceContext(
+	ctx context.Context, id, expectedRevision int64, displayName *string, source Provenance,
+) (*Person, error) {
 	if displayName != nil {
 		if err := validatePersonNameText("display_name", *displayName); err != nil {
 			return nil, err
@@ -936,12 +953,12 @@ func (s *Store) UpdatePersonDisplayNameContext(
 	// deadlock victim starts over from a clean transaction.
 	return retryContendedWrite(ctx, s, "update person display name",
 		func() (*Person, error) {
-			return s.updatePersonDisplayNameOnce(ctx, id, expectedRevision, displayName)
+			return s.updatePersonDisplayNameOnce(ctx, id, expectedRevision, displayName, source)
 		})
 }
 
 func (s *Store) updatePersonDisplayNameOnce(
-	ctx context.Context, id, expectedRevision int64, displayName *string,
+	ctx context.Context, id, expectedRevision int64, displayName *string, source Provenance,
 ) (*Person, error) {
 	var person *Person
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
@@ -970,8 +987,9 @@ func (s *Store) updatePersonDisplayNameOnce(
 		if nameChanged {
 			releaseOwner = "display_name_source_name_id = NULL,"
 		}
+		inferredChange := nameChanged && provenanceIsInferred(source)
 		var updatedID int64
-		if err := s.reviewInferenceExportChangesTx(ctx, tx, id, func() error {
+		rename := func() error {
 			err := tx.QueryRowContext(ctx, fmt.Sprintf(`
 				UPDATE persons
 				SET display_name = ?, %s
@@ -992,11 +1010,25 @@ func (s *Store) updatePersonDisplayNameOnce(
 					return fmt.Errorf("supersede formatted name for person %d: %w", id, err)
 				}
 			}
+			if inferredChange && displayName != nil {
+				if err := s.addInferredDisplayNameTx(ctx, tx, id, *displayName, ValueEnvelopeInput{Source: source}); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET owns_display_name = FALSE WHERE person_id = ?`, updatedID); err != nil {
 				return fmt.Errorf("retain local display-name ownership: %w", err)
 			}
 			return nil
-		}); err != nil {
+		}
+		// Clearing an unowned name changes no inferred row for review to detect.
+		if inferredChange && displayName == nil && !ownerID.Valid {
+			if err := rename(); err != nil {
+				return err
+			}
+			if err := s.advancePersonInferenceExportRevisionTx(ctx, tx, id); err != nil {
+				return err
+			}
+		} else if err := s.reviewInferenceExportChangesTx(ctx, tx, id, rename); err != nil {
 			return err
 		}
 

@@ -1134,6 +1134,14 @@ the privileged engine.
 
 ---
 
+### Person display names
+
+`POST /api/v1/people` and `PATCH /api/v1/people/{id}` accept an optional
+`source` for `display_name`. Use `user` (the default) for your own edits and
+`enrichment` for agent edits. Other sources return HTTP 400.
+An agent's name needs [CardDAV review](usage/people-carddav.md#review-inferred-changes-before-they-are-exported)
+when it appears on the card, even if you remove a saved name later.
+
 ### Person creation conflicts {#person-creation-conflicts}
 
 `ensure` belongs to the shared `Person` response schema, but is emitted only

@@ -24,15 +24,15 @@ const PeoplePath = "/api/v1/people"
 // PersonProfileStore is the feature-local capability for durable curated
 // people. The daemon adapter passes these calls directly to *store.Store.
 type PersonProfileStore interface {
-	CreatePersonFromParticipantWithDisplayNameContext(
-		ctx context.Context, participantID int64, displayName *string,
+	PromotePersonWithSourceContext(
+		ctx context.Context, participantID int64, displayName *string, source store.Provenance,
 	) (*store.Person, bool, error)
 	GetPersonContext(ctx context.Context, id int64) (*store.Person, error)
 	GetPersonByUIDContext(ctx context.Context, uid string) (*store.Person, error)
 	ListPersonsContext(ctx context.Context) ([]store.Person, error)
 	DirectoryPeoplePageContext(ctx context.Context, query store.DirectoryPeopleQuery) (*store.DirectoryPeoplePage, error)
-	UpdatePersonDisplayNameContext(
-		ctx context.Context, id, expectedRevision int64, displayName *string,
+	UpdatePersonDisplayNameWithSourceContext(
+		ctx context.Context, id, expectedRevision int64, displayName *string, source store.Provenance,
 	) (*store.Person, error)
 	DeletePersonContext(ctx context.Context, id, expectedRevision int64) error
 	PersonForParticipantsContext(ctx context.Context, participantIDs []int64) (*store.Person, error)
@@ -49,12 +49,14 @@ type PersonProfileStore interface {
 }
 
 type CreatePersonRequest struct {
-	ParticipantID int64   `json:"participant_id"`
-	DisplayName   *string `json:"display_name,omitzero" nullable:"true"`
+	ParticipantID int64            `json:"participant_id"`
+	DisplayName   *string          `json:"display_name,omitzero" nullable:"true"`
+	Source        store.Provenance `json:"source,omitzero" enum:"user,enrichment" doc:"Source of the display name, defaulting to user"`
 }
 
 type PatchPersonRequest struct {
-	DisplayName *string `json:"display_name" nullable:"true"`
+	DisplayName *string          `json:"display_name" nullable:"true"`
+	Source      store.Provenance `json:"source,omitzero" enum:"user,enrichment" doc:"Source of the display name, defaulting to user"`
 }
 
 type PeopleResponse struct {
@@ -140,21 +142,29 @@ func (resolve Routes) RegisterPersonProfileRoutes(api huma.API) {
 	apiwire.RegisterRawRoute(api, remove, resolve.bind((*Handler).handleDeletePerson))
 }
 
+func validDisplayNameSource(w http.ResponseWriter, source store.Provenance) bool {
+	if source != store.ProvenanceUser && source != store.ProvenanceEnrichment {
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_source", "source must be user or enrichment")
+		return false
+	}
+	return true
+}
+
 func (s *Handler) handleCreatePerson(w http.ResponseWriter, r *http.Request) {
 	profiles, ok := s.personProfileStore(w)
 	if !ok {
 		return
 	}
-	var request CreatePersonRequest
-	if !DecodePersonRequest(w, r, &request) {
+	request := CreatePersonRequest{Source: store.ProvenanceUser}
+	if !DecodePersonRequest(w, r, &request) || !validDisplayNameSource(w, request.Source) {
 		return
 	}
 	if request.ParticipantID <= 0 {
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_participant_id", "participant_id must be a positive integer")
 		return
 	}
-	person, created, err := profiles.CreatePersonFromParticipantWithDisplayNameContext(
-		r.Context(), request.ParticipantID, request.DisplayName,
+	person, created, err := profiles.PromotePersonWithSourceContext(
+		r.Context(), request.ParticipantID, request.DisplayName, request.Source,
 	)
 	if err != nil {
 		s.writePersonError(w, err)
@@ -346,9 +356,9 @@ func (s *Handler) handlePatchPerson(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var request PatchPersonRequest
+	request := PatchPersonRequest{Source: store.ProvenanceUser}
 	fields, ok := DecodePersonRequestFields(w, r, &request)
-	if !ok {
+	if !ok || !validDisplayNameSource(w, request.Source) {
 		return
 	}
 	raw, present := fields["display_name"]
@@ -360,7 +370,7 @@ func (s *Handler) handlePatchPerson(w http.ResponseWriter, r *http.Request) {
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		displayName = nil
 	}
-	person, err := profiles.UpdatePersonDisplayNameContext(r.Context(), id, revision, displayName)
+	person, err := profiles.UpdatePersonDisplayNameWithSourceContext(r.Context(), id, revision, displayName, request.Source)
 	if err != nil {
 		s.writePersonError(w, err)
 		return
